@@ -1,0 +1,230 @@
+# Twitch Witch — 共用資料模型與 REST API 契約規格
+
+本文件為 `feat/frontend`、`feat/backend`、`feat/database` 三個分支的單一事實來源（Single Source of Truth），確保各層獨立開發後合併串接時欄位名稱與型別完全一致。
+
+---
+
+## 1. 核心命名與列舉值規範
+
+- **時間格式**：一律使用 ISO 8601 UTC 字串（例如 `"2026-11-05T06:30:00Z"`），前端依本地時區格式化顯示。
+- **事件類型（`event_type`）**：
+  - `"cheer"`：Bits 小奇點打賞
+  - `"follow"`：追隨頻道
+  - `"unfollow"`：取消追隨（系統比對產生，`event_source = "system"`）
+  - `"sub"`：新訂閱（`tier` 為 `"1000"` | `"2000"` | `"3000"`）
+  - `"sub_end"`：訂閱權益到期
+  - `"gifting_sub"`：批次贈送訂閱
+  - `"message"`：聊天室訊息（含一般訊息與回覆 `reply_to_event_id`）
+- **角色視角（Role Context）**：
+  - `viewer`（一般使用者 User）：使用 `viewer_user_id` 進行個人事件統計、收藏管理、關鍵字追蹤與全站訊息查詢。
+  - `broadcaster`（實況主 Broadcaster）：使用 `broadcaster_id` 查看頻道儀表板、頻道事件查詢、場次與自訂 Tag 管理、頻道互動深度分析。
+- **依據助教回饋修正**：
+  - 移除實況主手動硬刪除歷史事件之 API。
+  - `tag` 與 `stream_tag` 拆分為獨立表與複合外鍵，確保同頻道標籤唯一且不跨頻道混用。
+  - `message_event.reply_to_event_id` 直接參照 `message_event(event_id)`。
+  - 新增 `tracked_keyword` 資料表支援關鍵字追蹤功能。
+
+---
+
+## 2. REST API 端點規格（Base URL: `http://localhost:8000/api`）
+
+### 2.1 健康檢查與身份切換
+- **`GET /api/health`**
+  - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
+- **`GET /api/users`**
+  - 取得可切換體驗之平台使用者與實況主清單（方便雙開視窗展示不同角色或併行操作）。
+  - 回傳：
+    ```json
+    {
+      "users": [
+        {
+          "user_id": "u_streamer_abc",
+          "user_login": "streamer_abc",
+          "user_name": "Streamer_ABC",
+          "is_broadcaster": true,
+          "collection_status": "active"
+        }
+      ]
+    }
+    ```
+
+### 2.2 Dashboard（總覽儀表板）
+- **`GET /api/dashboard?broadcaster_id={id}&period=7d|15d|30d`**
+  - 回傳：
+    ```json
+    {
+      "broadcaster_id": "u_streamer_abc",
+      "period": "7d",
+      "metrics": {
+        "total_events": { "value": 12480, "change_pct": 12.5 },
+        "messages": { "value": 8521, "change_pct": 8.2 },
+        "followers": { "value": 2340, "change_pct": 5.1 },
+        "total_subscriptions": { "value": 486, "change_pct": 3.4 }
+      },
+      "event_activity": [
+        { "date": "2026-11-01", "label": "Mon", "count": 1420 }
+      ],
+      "recent_events": [
+        {
+          "event_id": 1001,
+          "event_type": "follow",
+          "user_id": "u_viewer_01",
+          "user_name": "viewer_01",
+          "broadcaster_id": "u_streamer_abc",
+          "broadcaster_name": "streamer_abc",
+          "summary": "Started following the channel",
+          "occurred_at": "2026-11-05T14:30:00Z"
+        }
+      ]
+    }
+    ```
+
+### 2.3 Message Search & Recursive Thread（訊息搜尋與對話樹）
+- **`GET /api/messages`**
+  - Query 參數：`keyword`、`broadcaster_id`、`chatter_id`、`start_date`、`end_date`、`viewer_user_id`、`limit`（預設 30）、`offset`（預設 0）
+  - 副作用（接上 DB 後）：於 MongoDB `search_logs` 寫入一筆搜尋行為紀錄。
+  - 回傳：
+    ```json
+    {
+      "total": 128,
+      "items": [
+        {
+          "event_id": 502,
+          "message_id": "550e8400-e29b-41d4-a716-446655440001",
+          "user_id": "u_viewer_01",
+          "user_name": "viewer_01",
+          "color": "#A970FF",
+          "broadcaster_id": "u_streamer_abc",
+          "broadcaster_name": "streamer_abc",
+          "message": "That was an amazing play!",
+          "reply_to_event_id": 501,
+          "has_thread": true,
+          "is_collected": false,
+          "occurred_at": "2026-11-05T14:32:00Z"
+        }
+      ]
+    }
+    ```
+- **`GET /api/messages/{event_id}/thread?viewer_user_id={uid}`**
+  - 使用 PostgreSQL `WITH RECURSIVE` 向上追溯對話根節點並向下展開所有回覆樹。
+  - 副作用（接上 DB 後）：於 MongoDB `thread_view_logs` 寫入一筆對話串點閱紀錄。
+  - 回傳：
+    ```json
+    {
+      "root_event_id": 501,
+      "focal_event_id": 502,
+      "nodes": [
+        {
+          "event_id": 501,
+          "reply_to_event_id": null,
+          "depth": 0,
+          "user_id": "u_streamer_abc",
+          "user_name": "streamer_abc",
+          "broadcaster_id": "u_streamer_abc",
+          "broadcaster_name": "streamer_abc",
+          "message": "Did you see that play?",
+          "is_collected": true,
+          "occurred_at": "2026-11-05T14:30:00Z"
+        }
+      ]
+    }
+    ```
+
+### 2.4 Event Search（事件查詢與參與度／貢獻統計）
+- **`GET /api/events`**
+  - Query 參數：`role`（`viewer` | `broadcaster`）、`viewer_user_id`、`broadcaster_id`、`event_type`（可選：`follow`, `sub`, `gifting_sub`, `cheer`, `unfollow`, `sub_end`）、`query`（發起者名稱或附帶文字）、`start_date`、`end_date`、`limit`、`offset`
+  - 回傳：
+    ```json
+    {
+      "total": 84,
+      "items": [
+        {
+          "event_id": 601,
+          "event_type": "cheer",
+          "user_id": "u_viewer_03",
+          "user_name": "viewer_03",
+          "is_anonymous": false,
+          "broadcaster_id": "u_streamer_abc",
+          "broadcaster_name": "streamer_abc",
+          "summary": "Cheered 100 Bits: PogChamp clutch!",
+          "bits": 100,
+          "tier": null,
+          "gift_total": null,
+          "is_collected": false,
+          "occurred_at": "2026-11-05T14:35:00Z"
+        }
+      ],
+      "statistics": {
+        "follow_days": 185,
+        "sub_months_est": 6,
+        "total_subscriptions": 12,
+        "total_bits": 77777,
+        "total_gifted_subs": 48
+      }
+    }
+    ```
+
+### 2.5 Collections（事件與訊息收藏）
+- **`GET /api/collections?user_id={uid}&event_type={all|message|follow|sub|cheer|gifting_sub}&sort={collected_at|occurred_at|broadcaster}`**
+  - 回傳：`{ "total": 3, "items": [ ...含 event 摘要、collected_at、has_thread... ] }`
+- **`POST /api/collections`**
+  - Body：`{ "user_id": "u_viewer_01", "event_id": 501 }`
+  - 具備交易與 Row Lock 保護（重複收藏或取消後重收藏會安全更新 `status = 'in_collection'` 與 `collected_at`）。
+- **`DELETE /api/collections/{event_id}?user_id={uid}`**
+  - 將 `collects.status` 更新為 `'removed'`（軟移除，保留歷史狀態）。
+
+### 2.6 Keyword Tracking（關鍵字追蹤）
+- **`GET /api/keywords?user_id={uid}`**
+  - 回傳：
+    ```json
+    {
+      "summary": {
+        "tracked_keywords": 4,
+        "total_matches": 2456,
+        "matches_today": 184
+      },
+      "items": [
+        {
+          "keyword_id": 1,
+          "user_id": "u_viewer_01",
+          "keyword": "GG",
+          "broadcaster_id": "u_streamer_abc",
+          "broadcaster_name": "streamer_abc",
+          "status": "active",
+          "total_matches": 856,
+          "today_matches": 64,
+          "latest_matches": [
+            { "event_id": 510, "user_name": "viewer_03", "message": "GG everyone!", "occurred_at": "2026-11-05T14:35:00Z" }
+          ]
+        }
+      ]
+    }
+    ```
+- **`POST /api/keywords`** — Body：`{ "user_id": "...", "keyword": "...", "broadcaster_id": "..." | null }`
+- **`PATCH /api/keywords/{keyword_id}`** — Body：`{ "user_id": "...", "status": "active" | "paused" }`
+- **`DELETE /api/keywords/{keyword_id}?user_id={uid}`** — 將狀態設為 `'deleted'` 或移除追蹤。
+
+### 2.7 Stream Management（直播場次與自訂 Tag 管理）
+- **`GET /api/streams?broadcaster_id={id}&tag_id={optional}`**
+  - 回傳場次列表（含標題、分類、起迄時間、`vod_status`、已套用的 `tags` 陣列，以及該場次的即時互動摘要 `message_count`, `cheer_bits`, `new_follows`, `new_subs`）。
+- **`GET /api/tags?broadcaster_id={id}`** — 取得該頻道所有自訂標籤。
+- **`POST /api/tags`** — Body：`{ "broadcaster_id": "...", "tag_name": "聯動", "description": "與其他實況主合作直播" }`
+- **`PUT /api/tags/{tag_id}`** — Body：`{ "broadcaster_id": "...", "tag_name": "...", "description": "...", "expected_updated_at": "..." }`（支援樂觀鎖／Row Lock 併行控制驗證）。
+- **`POST /api/streams/{stream_id}/tags`** — Body：`{ "broadcaster_id": "...", "tag_id": 1 }`
+- **`DELETE /api/streams/{stream_id}/tags/{tag_id}?broadcaster_id={id}`**
+
+### 2.8 Analytics & Channel Interaction Extensions（頻道互動分析）
+- **`GET /api/analytics/overview?broadcaster_id={id}&period=7d|15d|30d`**
+  - 回傳 Figma `Analytics` 頁面所需的 4 大指標、每日訊息折線圖、5 類事件分佈長條圖、今昨日摘要，以及 `follower_changes`（新增／流失／淨增追隨者名單）。
+- **`GET /api/analytics/stream-timeline/{stream_id}?bucket_minutes=5`**（延伸互動分析 1：單場直播高光時間軸）
+  - 回傳每 N 分鐘的聊天訊息數、回覆訊息數、Bits 數與訂閱／追隨峰值，自動標註互動高光時刻（Highlight Buckets）。
+- **`GET /api/analytics/tag-performance?broadcaster_id={id}`**（延伸互動分析 2：自訂 Tag 與遊戲分類成效比較）
+  - 比較各 `tag`（如「工商」「聯動」「歌回」）與 `stream_category` 的場次數、每小時訊息熱度、對話回覆率、場均 Bits 與場均新訂閱。
+- **`GET /api/analytics/top-interactors?broadcaster_id={id}&period=30d`**（延伸互動分析 3：核心互動觀眾榜）
+  - 統計發言數、引發回覆數（被 Reply 次數）、Bits 打賞、贈訂數與綜合互動分數排行。
+- **`GET /api/analytics/behavior-insights?broadcaster_id={id}`**（延伸互動分析 4：MongoDB 觀眾行為分析）
+  - 透過 MongoDB Aggregation 統計熱搜關鍵字排行與最常被點閱回顧的對話串（Hot Threads）。
+
+### 2.9 EventSub Webhook 與即時事件模擬器
+- **`POST /api/webhooks/eventsub`** — 接收標準格式 EventSub 通知（透過 `notification_id` 去重寫入）。
+- **`POST /api/simulator/emit`** — 供展示與雙視窗測試一鍵發送模擬事件（`message`、`cheer`、`follow`、`sub`、`gifting_sub`）。
