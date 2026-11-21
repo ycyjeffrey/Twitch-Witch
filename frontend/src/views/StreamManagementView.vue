@@ -62,7 +62,7 @@ async function createTag() {
 }
 
 async function removeTagDef(tag) {
-  await api.deleteTag(tag.tag_id)
+  await api.deleteTag(tag.tag_id, { broadcaster_id: state.broadcasterId })
   notify(`Deleted tag "${tag.tag_name}"`, 'info')
   await load()
 }
@@ -71,7 +71,7 @@ async function attachTag(st) {
   const tagId = selectedTagByStream.value[st.stream_id]
   if (!tagId) return
   try {
-    await api.addStreamTag(st.stream_id, { tag_id: tagId })
+    await api.addStreamTag(st.stream_id, { broadcaster_id: state.broadcasterId, tag_id: tagId })
     selectedTagByStream.value[st.stream_id] = ''
     notify('Attached tag to stream!', 'success')
     await load()
@@ -81,7 +81,7 @@ async function attachTag(st) {
 }
 
 async function detachTag(st, tagId) {
-  await api.removeStreamTag(st.stream_id, tagId)
+  await api.removeStreamTag(st.stream_id, tagId, { broadcaster_id: state.broadcasterId })
   notify('Removed tag from stream', 'info')
   await load()
 }
