@@ -11,7 +11,7 @@ from app.main import app
 
 @pytest.fixture
 def client():
-    if os.getenv("DATA_BACKEND", "mock").lower() == "mock":
+    if os.getenv("DATA_BACKEND", "database").strip().lower() == "mock":
         from app.deps import get_repo
         get_repo().reset()
     with TestClient(app) as test_client:

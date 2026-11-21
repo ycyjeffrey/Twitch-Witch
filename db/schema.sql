@@ -68,6 +68,7 @@ CREATE TABLE event (
 
 CREATE TABLE message_event (
     event_id VARCHAR(64) PRIMARY KEY REFERENCES event(event_id) ON DELETE CASCADE,
+    twitch_chat_message_id VARCHAR(128) UNIQUE,
     message TEXT NOT NULL CHECK (btrim(message) <> ''),
     color VARCHAR(16),
     reply_to_event_id VARCHAR(64) REFERENCES message_event(event_id) ON DELETE SET NULL,

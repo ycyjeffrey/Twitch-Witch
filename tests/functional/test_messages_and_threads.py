@@ -104,3 +104,25 @@ def test_unknown_message_or_nonmessage_thread_returns_404(client, emit):
     event = emit("cheer")
     assert client.get(f'/api/messages/{event["event_id"]}/thread').status_code == 404
     assert client.get("/api/messages", params={"broadcaster_id": "missing"}).status_code == 404
+
+
+def test_search_treats_sql_wildcards_and_quotes_as_literal_text(client, chat, token):
+    literal = f"{token} 100%_ready\\done ' OR 1=1 --"
+    expected = chat(literal)
+    chat(f"{token} 100xxready done")
+    response = client.get("/api/messages", params={"keyword": literal})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["event_id"] == expected["event_id"]
+
+
+def test_seed_message_id_round_trips_into_eventsub_parent_lookup(client, chat, token):
+    messages = client.get("/api/messages", params={
+        "keyword": "clutch", "broadcaster_id": "u_shroud", "limit": 500,
+    }).json()["items"]
+    parent = next(item for item in messages if item["event_id"] == "ev_msg_1")
+    child = chat(token, parent_message_id=parent["message_id"])
+    tree = client.get(f'/api/messages/{child["event_id"]}/thread').json()
+    assert tree["root_event_id"] == "ev_msg_1"
+    assert next(node["reply_to_event_id"] for node in tree["nodes"]
+                if node["event_id"] == child["event_id"]) == "ev_msg_1"

@@ -6,7 +6,7 @@ import pytest
 def test_health_contract(client):
     response = client.get("/api/health")
     assert response.status_code == 200
-    expected_mode = "mock" if os.getenv("DATA_BACKEND", "mock").lower() == "mock" else "database"
+    expected_mode = "mock" if os.getenv("DATA_BACKEND", "database").strip().lower() == "mock" else "database"
     assert response.json() == {"status": "ok", "mode": expected_mode, "postgres": True, "mongodb": True}
 
 

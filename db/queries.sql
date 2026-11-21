@@ -6,7 +6,8 @@
 -- name: Q1
 -- Message search. Parameters: keyword, broadcaster_id, chatter_id, start_date,
 -- end_date, viewer_user_id, limit, offset. Empty pages carry no total row.
-SELECT e.event_id, e.event_id AS message_id, e.user_id, u.display_name AS user_name,
+SELECT e.event_id, COALESCE(m.twitch_chat_message_id, e.event_id) AS message_id,
+       e.user_id, u.display_name AS user_name,
        e.broadcaster_id, b.display_name AS broadcaster_name, m.message, m.color,
        m.reply_to_event_id, e.occurred_at,
        (m.reply_to_event_id IS NOT NULL OR EXISTS (
