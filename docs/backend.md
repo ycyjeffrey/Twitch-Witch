@@ -1,0 +1,172 @@
+# Twitch Witch 後端（Phase 2）
+
+## 架構與啟動
+
+以 [`api-contract.md`](api-contract.md) 為 API 契約，使用 FastAPI、Pydantic v2 與可替換的 Repository。此階段預設使用記憶體 mock；重新啟動程序後會重新建立展示資料。
+
+```text
+backend/
+├── requirements.txt
+└── app/
+    ├── main.py                 # FastAPI、CORS、健康檢查及統一錯誤回應
+    ├── config.py               # 程序環境變數設定
+    ├── deps.py                 # get_repo() 儲存層注入點
+    ├── schemas.py              # 請求／回應型別與 OpenAPI 規格
+    ├── repositories/
+    │   ├── base.py             # Repository Protocol 與領域錯誤
+    │   └── mock_repo.py        # 範例資料、查詢、寫入、分析與 reset()
+    └── routers/
+        ├── users.py
+        ├── dashboard.py
+        ├── messages.py
+        ├── events.py
+        ├── collections.py
+        ├── keywords.py
+        ├── streams.py
+        ├── analytics.py
+        └── webhooks.py
+tests/functional/              # 僅透過 HTTP 驗證功能
+```
+
+在此工作樹根目錄執行（Python 3.10 以上）：
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+PYTHONPATH=backend DATA_BACKEND=mock .venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+開啟 **http://localhost:8000/docs**，即可用 Swagger UI 的 **Try it out** 操作所有端點。OpenAPI JSON 位於 `/openapi.json`；API 路徑統一以 `/api` 開頭。
+
+### 設定
+
+設定直接讀取程序環境變數，**不讀取任何 `.env` 檔案**：
+
+| 變數 | 預設值／用途 |
+|---|---|
+| `DATA_BACKEND` | `mock`；`db` 保留給 Phase 5 |
+| `DATABASE_URL` | 空字串；未啟用 PostgreSQL 連線 |
+| `MONGO_URL` | 空字串；未啟用 MongoDB 連線 |
+| `MONGO_DB` | `twitch_witch` |
+| `CORS_ORIGINS` | `*`；可用逗號分隔允許的來源 |
+
+預設 CORS 允許所有來源、方法與標頭，不開啟跨來源憑證。Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。目前設定 `DATA_BACKEND=db` 時，資料端點回傳 `503`，健康檢查顯示 `mode:"database"` 且兩個資料庫旗標為 `false`，不會偷偷退回 mock。
+
+## API 摘要
+
+以下路徑均需加上 `/api`；詳細欄位請參閱契約與 `/docs`。
+
+| 方法 | 路徑 | 功能／主要參數 |
+|---|---|---|
+| GET | `/health`、`/users` | 健康狀態、可切換角色 |
+| GET | `/dashboard` | `broadcaster_id`、`period=7d|15d|30d` |
+| GET | `/messages` | `keyword`、頻道、發言者、日期、收藏視角及分頁 |
+| GET | `/messages/{event_id}/thread` | `viewer_user_id`；往上找根、往下展開整棵對話樹 |
+| GET | `/events` | `role`、使用者／頻道、事件類型、`query`、日期及分頁 |
+| GET／POST | `/collections` | 個人收藏清單／新增或重新收藏 |
+| DELETE | `/collections/{event_id}` | 必填 `user_id`；軟移除 |
+| GET／POST | `/keywords` | 個人關鍵字清單／新增追蹤 |
+| PATCH／DELETE | `/keywords/{keyword_id}` | 暫停、啟用／刪除追蹤 |
+| GET | `/streams` | 必填 `broadcaster_id`，可用 `tag_id` 篩選 |
+| GET／POST | `/tags` | 頻道標籤清單／建立標籤 |
+| PUT | `/tags/{tag_id}` | 更新標籤，須帶 `expected_updated_at` |
+| POST | `/streams/{stream_id}/tags` | 指派同頻道標籤 |
+| DELETE | `/streams/{stream_id}/tags/{tag_id}` | 移除指派，須帶 `broadcaster_id` |
+| GET | `/analytics/overview` | 四項指標、每日訊息、五類分佈、今昨日摘要、追隨變化 |
+| GET | `/analytics/followers/changes` | 新增／流失名單與淨增數 |
+| GET | `/analytics/stream-timeline/{stream_id}` | `bucket_minutes`（預設 5）與高光區間 |
+| GET | `/analytics/tag-performance` | 標籤與遊戲分類成效 |
+| GET | `/analytics/top-interactors` | `broadcaster_id`、`period`；互動排行榜 |
+| GET | `/analytics/behavior-insights` | 熱搜與熱門對話 |
+| POST | `/webhooks/eventsub` | EventSub 通知、驗證與去重 |
+| POST | `/simulator/emit` | 即時產生並寫入展示事件 |
+
+任務指定的 `/analytics/interactions` 與 `/analytics/streams/{stream_id}/timeline` 分別是 `/analytics/behavior-insights` 與 `/analytics/stream-timeline/{stream_id}` 的相容別名，回應相同。
+
+### 回應與錯誤慣例
+
+- 成功查詢與更新、收藏操作、Webhook、Simulator：`200`。
+- 建立關鍵字及標籤：`201`。
+- 找不到使用者、頻道、訊息、事件、場次或標籤：`404`；其他使用者的關鍵字亦回傳 `404`。
+- 重複的使用者／頻道／關鍵字組合、同頻道重複標籤名稱或標籤版本過期：`409`。
+- 跨頻道標籤指派／移除、跨頻道訊息回覆、不合法 EventSub 內容：`400`。
+- 缺少必填參數、錯誤列舉、無效日期、負分頁值：`422`。
+- 錯誤回應使用 FastAPI 的 `detail` 欄位。沒有硬刪除歷史事件的 API。
+
+契約未展開的回應在此階段補充如下，供後續整合遵循：
+
+- 場次、標籤及收藏清單：`{total, items}`；單筆建立／更新直接回傳物件。
+- 收藏寫入：`{user_id, event_id, status, collected_at}`。收藏清單項目含事件摘要、`message`、`collected_at`、`has_thread`、`is_collected`。
+- 標籤：`{tag_id, broadcaster_id, tag_name, description, updated_at}`；指派或移除回傳更新後的場次物件。
+- 場次：`stream_id`、頻道資訊、`title`、`stream_category`、`started_at`、`ended_at`、`vod_status`、`tags` 與四個互動統計欄位。
+- 互動分析：`{broadcaster_id, trending_searches:[{keyword,count}], hot_threads:[{root_event_id,message,view_count}]}`。
+- 時間軸：`{stream_id,bucket_minutes,buckets,highlights}`；每個區間含 `started_at`、`message_count`、`reply_count`、`cheer_bits`、`new_subs`、`new_follows`、`is_highlight`。
+- 分析總覽：`{broadcaster_id,period,metrics,daily_messages,event_distribution,today,yesterday,follower_changes}`。指標與 Dashboard 一致；今昨日摘要為 `messages/events/bits/subscriptions/follows`。
+- 追隨變化：`{broadcaster_id,period,new_followers,lost_followers,net_change}`。
+- 標籤成效：`{broadcaster_id,tags,categories}`，每組提供場次數、每小時訊息數、回覆率、平均 Bits、平均新訂閱。
+- 互動排行榜：`{broadcaster_id,period,items}`；每列含使用者、發言數、收到回覆數、Bits、贈訂與綜合分數。
+
+## Mock 資料與行為
+
+- 三位實況主：`u_shroud`、`u_pokimane`、`u_xqc`；五位觀眾：`u_viewer1`、`u_gamer99`、`u_chatfan`、`u_nightowl`、`u_subking`。
+- `st_101`、`st_102` 屬於 Shroud；`st_103` 屬於 Pokimane。`tag_1`／`tag_2` 屬於 Shroud、`tag_3` 屬於 Pokimane、`tag_4` 屬於 xQc。
+- `ev_msg_1 → ev_msg_2 → ev_msg_3 → ev_msg_4` 是四層對話，另有分支與獨立訊息；查詢任一節點都會回傳同一棵完整樹，父節點先於子節點。
+- 時間以啟動／重設當下 UTC 為基準產生，使 7／15／30 天展示不會隨固定日期過期。`reset()` 清除修改、收藏狀態、行為紀錄及去重索引，重建固定 ID 的種子資料。
+- 日期可傳 `YYYY-MM-DD` 或 ISO 8601 時間；僅日期的 `end_date` 包含整個 UTC 當日，無時區時間視為 UTC。訊息及事件依發生時間由新到舊；`total` 與統計在分頁前計算。預設 `limit=30`、`offset=0`，每頁最多 500 筆。
+- `viewer` 事件查詢須有 `viewer_user_id`，只含該使用者發起的非訊息事件；`broadcaster` 須有 `broadcaster_id`，可看到匿名事件。匿名事件一律 `user_id:null`、`user_name:"Anonymous"`。
+- 收藏採 `in_collection`／`removed` 軟狀態；重複 POST 不增加列數，會更新收藏時間；重複 DELETE 安全。收藏者與事件發起者是不同概念。
+- 收藏的 `collected_at`／`occurred_at` 排序由新到舊，`broadcaster` 依頻道名稱遞增；支援 `event_type` 篩選。
+- 關鍵字去除前後空白、比對時忽略大小寫；`null` 頻道代表全站。計數每次從訊息重新計算，回應依契約命名為 **`total_matches`／`today_matches`**，不是 `match_count`。暫停項目仍可檢視歷史及目前匹配；刪除後不列出，可重新建立。
+- 標籤更新以 `updated_at` 做樂觀鎖；全域可重入鎖讓 mock 的版本檢查、去重與寫入成為原子操作。此鎖只適用單一程序，展示請勿使用多 worker。
+- Dashboard 與分析依 UTC 日曆日統計；變化百分比比較前一段等長期間，前期為零時有新事件顯示 100%，兩期皆零則顯示 0%。追隨者指標表示期間內新增追隨事件數，淨增另由追隨變化提供。
+- 事件統計依目前篩選結果計算；`follow_days` 為距最早符合條件追隨事件的天數，`sub_months_est` 以符合條件的訂閱事件數估算，並非完整帳務或訂閱權益狀態。
+- 每次非空白關鍵字查詢寫入搜尋紀錄；全站搜尋歸入有命中結果的頻道。每次成功查看對話記錄根節點及焦點節點；熱門對話以根節點彙總，熱搜／熱門對話各回傳前十名。
+- 時間軸包含空區間；高光分數為「訊息數＋回覆數＋Bits／100＋新訂閱數×3＋新追隨數」，達峰值 80% 且非零標為高光。互動榜分數為「訊息數＋收到回覆數×2＋Bits 每滿 100 的點數＋贈訂數×5」。
+
+## EventSub 與 Simulator
+
+Webhook 支援：
+
+| EventSub 類型 | 儲存事件 |
+|---|---|
+| `channel.chat.message` | `message` |
+| `channel.follow` | `follow` |
+| `channel.subscribe` | `sub` |
+| `channel.subscription.gift` | `gifting_sub` |
+| `channel.cheer` | `cheer` |
+
+從 `Twitch-Eventsub-Subscription-Type` 或 `subscription.type` 判斷類型；`Twitch-Eventsub-Message-Type: webhook_callback_verification` 時直接以 `text/plain` 回傳 `challenge`。
+
+通知以 `Twitch-Eventsub-Message-Id` 優先，否則使用 body 的 `notification_id` 去重。兩者皆未提供時產生新識別碼，因此無法辨識重送。成功寫入才記錄去重鍵，無效事件不會消耗識別碼；重送及併行重送都回傳原本的事件：
+
+```json
+{"status":"accepted","duplicate":true,"event_id":"ev_..."}
+```
+
+未知發言者會建立平台使用者；頻道必須已存在。聊天使用 Twitch 的 `message.text`、`message_id`、`chatter_user_id` 等欄位；回覆以 `reply.parent_message_id` 對應已儲存訊息，找不到父訊息回傳 `404`，不同頻道回傳 `400`。這是展示用接收器，尚未實作簽章驗證、認證授權、失序訊息重試或外部訂閱建立，**不可直接作為公開正式環境 Webhook**。
+
+Simulator 與 Webhook 共用同一條寫入流程，因此訊息搜尋、事件查詢、關鍵字計數、場次摘要及分析會立即反映新事件：
+
+```bash
+curl -X POST http://localhost:8000/api/simulator/emit \
+  -H 'Content-Type: application/json' \
+  -d '{"broadcaster_id":"u_shroud","event_type":"cheer"}'
+```
+
+回傳 `{"status":"emitted","event":{...}}`。允許 `message`、`cheer`、`sub`、`follow`、`gifting_sub`；使用 `u_viewer1` 作為模擬發起者。
+
+## 功能測試與 Phase 5 接軌
+
+從工作樹根目錄執行：
+
+```bash
+PYTHONPATH=backend DATA_BACKEND=mock .venv/bin/pytest tests/functional -v
+```
+
+五個測試檔涵蓋健康檢查／儀表板、訊息與遞迴對話、事件與收藏、關鍵字與場次、分析與 Webhook；亦測試日期邊界、匿名化、重送、資料隔離、錯誤狀態碼及併行衝突。
+
+`conftest.py` 使用 `TestClient(app)`，**只有 `DATA_BACKEND=mock` 才呼叫 `reset()`**。測試主體不讀取 Repository 私有資料、SQL 或 MongoDB，新增資料均經 HTTP；採唯一測試名稱，避免與先前測試的關鍵字／標籤衝突。測試會產生永久事件，請只對專用測試資料庫執行；資料庫應預先載入上述 anchor 使用者、場次、標籤與對話樹。
+
+Phase 5 實作 `Repository` 介面、在 `get_repo()` 接上 PostgreSQL 16／MongoDB 7、補上真實健康檢查後，即可不修改這套功能測試，改以 `DATA_BACKEND=db` 執行。資料庫端需保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 去重與 MongoDB 行為紀錄語意。
+
+`.venv/`、`.pytest_cache/` 與 `__pycache__/` 已由既有 `.gitignore` 排除，不納入提交。
