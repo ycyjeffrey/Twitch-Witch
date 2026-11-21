@@ -1,0 +1,107 @@
+from datetime import datetime, timezone
+
+import pytest
+
+
+def test_viewer_event_scope_and_statistics(client):
+    response = client.get("/api/events", params={"role": "viewer", "viewer_user_id": "u_viewer1", "limit": 500})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] > 0
+    assert all(item["user_id"] == "u_viewer1" and item["event_type"] != "message" for item in data["items"])
+    assert data["statistics"]["total_bits"] == sum(item["bits"] or 0 for item in data["items"])
+    assert data["statistics"]["total_subscriptions"] == sum(item["event_type"] == "sub" for item in data["items"])
+
+
+def test_broadcaster_events_include_anonymous_and_all_channel_types(client):
+    data = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()
+    assert {"follow", "unfollow", "sub", "sub_end", "cheer", "gifting_sub"} <= {item["event_type"] for item in data["items"]}
+    anonymous = [item for item in data["items"] if item["is_anonymous"]]
+    assert anonymous
+    assert all(item["user_id"] is None and item["user_name"] == "Anonymous" for item in anonymous)
+    assert all(item["broadcaster_id"] == "u_shroud" for item in data["items"])
+
+
+def test_event_search_filters_date_and_statistics_ignore_pagination(client, emit):
+    event = emit("cheer")
+    today = datetime.now(timezone.utc).date().isoformat()
+    params = {"role": "broadcaster", "broadcaster_id": "u_shroud", "event_type": "cheer",
+              "query": "bits", "start_date": today, "end_date": today, "limit": 500}
+    full = client.get("/api/events", params=params).json()
+    page = client.get("/api/events", params={**params, "limit": 1}).json()
+    assert event["event_id"] in {item["event_id"] for item in full["items"]}
+    assert all(item["event_type"] == "cheer" for item in full["items"])
+    assert page["total"] == full["total"]
+    assert page["statistics"] == full["statistics"]
+    assert page["statistics"]["total_bits"] == sum(item["bits"] for item in full["items"])
+
+
+@pytest.mark.parametrize("params", [
+    {"role": "viewer"}, {"role": "broadcaster"}, {"role": "invalid"},
+    {"viewer_user_id": "u_viewer1", "event_type": "message"},
+])
+def test_event_role_and_type_validation(client, params):
+    assert client.get("/api/events", params=params).status_code == 422
+
+
+def test_collection_idempotency_soft_remove_and_recollect(client, emit):
+    event_id = emit()["event_id"]
+    payload = {"user_id": "u_viewer1", "event_id": event_id}
+    for _ in range(2):
+        response = client.post("/api/collections", json=payload)
+        assert response.status_code == 200 and response.json()["status"] == "in_collection"
+    items = client.get("/api/collections", params={"user_id": "u_viewer1"}).json()["items"]
+    assert sum(item["event_id"] == event_id for item in items) == 1
+    for _ in range(2):
+        removed = client.delete(f"/api/collections/{event_id}", params={"user_id": "u_viewer1"})
+        assert removed.status_code == 200 and removed.json()["status"] == "removed"
+    assert event_id not in {item["event_id"] for item in client.get("/api/collections", params={"user_id": "u_viewer1"}).json()["items"]}
+    assert client.get(f"/api/messages/{event_id}/thread").status_code == 200
+    assert client.post("/api/collections", json=payload).json()["status"] == "in_collection"
+    client.delete(f"/api/collections/{event_id}", params={"user_id": "u_viewer1"}).raise_for_status()
+
+
+def test_collection_user_isolation_and_message_flags(client, chat, token):
+    event_id = chat(token)["event_id"]
+    client.post("/api/collections", json={"user_id": "u_viewer1", "event_id": event_id}).raise_for_status()
+    try:
+        for viewer, expected in [("u_viewer1", True), ("u_gamer99", False)]:
+            item = client.get("/api/messages", params={"keyword": token, "viewer_user_id": viewer}).json()["items"][0]
+            assert item["is_collected"] is expected
+        client.delete(f"/api/collections/{event_id}", params={"user_id": "u_gamer99"}).raise_for_status()
+        assert event_id in {item["event_id"] for item in client.get("/api/collections", params={"user_id": "u_viewer1"}).json()["items"]}
+    finally:
+        client.delete(f"/api/collections/{event_id}", params={"user_id": "u_viewer1"})
+
+
+def test_collection_filter_and_sort(client, emit):
+    events = [emit("message"), emit("cheer"), emit("follow", "u_pokimane")]
+    for event in reversed(events):
+        client.post("/api/collections", json={"user_id": "u_chatfan", "event_id": event["event_id"]}).raise_for_status()
+    try:
+        for sort, key in [("collected_at", "collected_at"), ("occurred_at", "occurred_at"), ("broadcaster", "broadcaster_name")]:
+            response = client.get("/api/collections", params={"user_id": "u_chatfan", "sort": sort})
+            assert response.status_code == 200
+            items = response.json()["items"]
+            values = [item[key].casefold() for item in items]
+            assert values == sorted(values, reverse=sort != "broadcaster")
+        filtered = client.get("/api/collections", params={"user_id": "u_chatfan", "event_type": "cheer"}).json()
+        assert events[1]["event_id"] in {item["event_id"] for item in filtered["items"]}
+        assert all(item["event_type"] == "cheer" for item in filtered["items"])
+    finally:
+        for event in events:
+            client.delete(f'/api/collections/{event["event_id"]}', params={"user_id": "u_chatfan"})
+
+
+def test_collection_missing_entities_and_invalid_sort(client):
+    assert client.post("/api/collections", json={"user_id": "u_viewer1", "event_id": "missing"}).status_code == 404
+    assert client.delete("/api/collections/missing", params={"user_id": "u_viewer1"}).status_code == 404
+    assert client.get("/api/collections", params={"user_id": "missing"}).status_code == 404
+    assert client.get("/api/collections", params={"user_id": "u_viewer1", "sort": "invalid"}).status_code == 422
+
+
+def test_historical_events_cannot_be_hard_deleted(client, emit):
+    event_id = emit("follow")["event_id"]
+    assert client.delete(f"/api/events/{event_id}").status_code in (404, 405)
+    items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()["items"]
+    assert event_id in {item["event_id"] for item in items}
