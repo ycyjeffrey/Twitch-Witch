@@ -1,13 +1,24 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .config import get_settings
+from .db import close_db_clients, ping_databases
 from .repositories.base import RepositoryError
 from .routers import analytics, collections, dashboard, events, keywords, messages, streams, users, webhooks
 from .schemas import Health
 
-app = FastAPI(title="Twitch Witch API", version="0.2.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        yield
+    finally:
+        close_db_clients()
+
+
+app = FastAPI(title="Twitch Witch API", version="0.5.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -24,7 +35,9 @@ async def repository_error_handler(request: Request, exc: RepositoryError):
 @app.get("/api/health", response_model=Health, tags=["health"])
 def health():
     mock = get_settings().data_backend == "mock"
-    return {"status": "ok", "mode": "mock" if mock else "database", "postgres": mock, "mongodb": mock}
+    postgres, mongodb = (True, True) if mock else ping_databases()
+    return {"status": "ok" if postgres and mongodb else "degraded",
+            "mode": "mock" if mock else "database", "postgres": postgres, "mongodb": mongodb}
 
 
 for router in (

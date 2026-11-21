@@ -1,8 +1,8 @@
-# Twitch Witch 後端（Phase 2）
+# Twitch Witch 後端（Phase 5）
 
 ## 架構與啟動
 
-以 [`api-contract.md`](api-contract.md) 為 API 契約，使用 FastAPI、Pydantic v2 與可替換的 Repository。此階段預設使用記憶體 mock；重新啟動程序後會重新建立展示資料。
+以 [`api-contract.md`](api-contract.md) 為 API 契約，使用 FastAPI、Pydantic v2 與可替換的 Repository。預設使用 PostgreSQL／MongoDB；明確設定 `DATA_BACKEND=mock` 可使用重新啟動即重設的記憶體展示資料。
 
 ```text
 backend/
@@ -10,11 +10,13 @@ backend/
 └── app/
     ├── main.py                 # FastAPI、CORS、健康檢查及統一錯誤回應
     ├── config.py               # 程序環境變數設定
+    ├── db.py                   # Thread-safe PG pool／Mongo client 與 shutdown
     ├── deps.py                 # get_repo() 儲存層注入點
     ├── schemas.py              # 請求／回應型別與 OpenAPI 規格
     ├── repositories/
     │   ├── base.py             # Repository Protocol 與領域錯誤
-    │   └── mock_repo.py        # 範例資料、查詢、寫入、分析與 reset()
+    │   ├── mock_repo.py        # 範例資料、查詢、寫入、分析與 reset()
+    │   └── db_repo.py          # Native SQL、Mongo aggregation、交易與 row lock
     └── routers/
         ├── users.py
         ├── dashboard.py
@@ -26,6 +28,7 @@ backend/
         ├── analytics.py
         └── webhooks.py
 tests/functional/              # 僅透過 HTTP 驗證功能
+tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗證
 ```
 
 在此工作樹根目錄執行（Python 3.10 以上）：
@@ -44,13 +47,34 @@ PYTHONPATH=backend DATA_BACKEND=mock .venv/bin/uvicorn app.main:app --reload --p
 
 | 變數 | 預設值／用途 |
 |---|---|
-| `DATA_BACKEND` | `mock`；`db` 保留給 Phase 5 |
-| `DATABASE_URL` | 空字串；未啟用 PostgreSQL 連線 |
-| `MONGO_URL` | 空字串；未啟用 MongoDB 連線 |
+| `DATA_BACKEND` | `database`；`db` 為同義值，`mock` 為離線展示 |
+| `DATABASE_URL` | 空字串；DB 模式必須提供 PostgreSQL URI |
+| `MONGO_URL` | 空字串；DB 模式必須提供 MongoDB URI |
 | `MONGO_DB` | `twitch_witch` |
 | `CORS_ORIGINS` | `*`；可用逗號分隔允許的來源 |
 
-預設 CORS 允許所有來源、方法與標頭，不開啟跨來源憑證。Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。目前設定 `DATA_BACKEND=db` 時，資料端點回傳 `503`，健康檢查顯示 `mode:"database"` 且兩個資料庫旗標為 `false`，不會偷偷退回 mock。
+預設 CORS 允許所有來源、方法與標頭，不開啟跨來源憑證。Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。DB 模式分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`，任一失效時 `status:"degraded"`，不會偷偷退回 mock。資料端點連線失敗回傳 `503`。
+
+真實資料庫的建置、測試與實測計畫見 [`performance-concurrency.md`](performance-concurrency.md)。
+先對空庫載入 `schema.sql`、Seed 與 `indexes.sql`，再啟動：
+
+```bash
+DATA_BACKEND=database \
+DATABASE_URL=postgresql://twitch:twitch_pw@localhost:55432/twitch_witch \
+MONGO_URL=mongodb://localhost:57017 MONGO_DB=twitch_witch \
+PYTHONPATH=backend .venv/bin/uvicorn app.main:app --port 8000
+```
+
+如果沿用 Phase 3 既有資料庫，請先備份，再執行以下相容性 DDL；不要重新跑整份 schema：
+
+```sql
+ALTER TABLE message_event
+ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
+```
+
+舊訊息的 `message_id` 退回 `event_id`；原始聊天 UUID 無法從舊通知 ID 推回。
+新的 EventSub 通知與 Seed 都會保存明確聊天 ID。既有 Seed 資料不會被重複播種覆寫；
+完整對照功能測試請使用 Phase 5 新建的專用測試庫。
 
 ## API 摘要
 
@@ -155,7 +179,7 @@ curl -X POST http://localhost:8000/api/simulator/emit \
 
 回傳 `{"status":"emitted","event":{...}}`。允許 `message`、`cheer`、`sub`、`follow`、`gifting_sub`；使用 `u_viewer1` 作為模擬發起者。
 
-## 功能測試與 Phase 5 接軌
+## 功能測試與資料庫整合
 
 從工作樹根目錄執行：
 
@@ -167,6 +191,8 @@ PYTHONPATH=backend DATA_BACKEND=mock .venv/bin/pytest tests/functional -v
 
 `conftest.py` 使用 `TestClient(app)`，**只有 `DATA_BACKEND=mock` 才呼叫 `reset()`**。測試主體不讀取 Repository 私有資料、SQL 或 MongoDB，新增資料均經 HTTP；採唯一測試名稱，避免與先前測試的關鍵字／標籤衝突。測試會產生永久事件，請只對專用測試資料庫執行；資料庫應預先載入上述 anchor 使用者、場次、標籤與對話樹。
 
-Phase 5 實作 `Repository` 介面、在 `get_repo()` 接上 PostgreSQL 16／MongoDB 7、補上真實健康檢查後，即可不修改這套功能測試，改以 `DATA_BACKEND=db` 執行。資料庫端需保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 去重與 MongoDB 行為紀錄語意。
+Phase 5 已實作完整 `Repository`，可改以 `DATA_BACKEND=database` 或 `db` 執行相同契約。
+資料庫端保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 原子去重與 MongoDB 行為紀錄。
+Seed 的歷史時間固定在 2026 年 10–11 月；日期範圍外的儀表板可能為零，可用 Simulator 產生即時資料。
 
 `.venv/`、`.pytest_cache/` 與 `__pycache__/` 已由既有 `.gitignore` 排除，不納入提交。

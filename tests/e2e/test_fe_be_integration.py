@@ -1,6 +1,7 @@
 """Phase 4 Frontend <-> Backend contract & CORS integration tests."""
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from app.main import app
 
 @pytest.fixture
 def client():
-    if os.getenv("DATA_BACKEND", "mock").lower() == "mock":
+    if os.getenv("DATA_BACKEND", "database").strip().lower() == "mock":
         get_repo().reset()
     with TestClient(app) as c:
         yield c
@@ -122,7 +123,7 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     )
     assert detach.status_code == 200
 
-    end_res = client.patch(f"/api/streams/{stream_id}", json={"ended_at": "2026-11-21T16:00:00Z"})
+    end_res = client.patch(f"/api/streams/{stream_id}", json={"ended_at": datetime.now(timezone.utc).isoformat()})
     assert end_res.status_code == 200
     assert end_res.json()["ended_at"] is not None
 

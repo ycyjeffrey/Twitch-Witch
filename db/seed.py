@@ -29,7 +29,7 @@ COLUMNS = {
     "tag": ("tag_id", "broadcaster_id", "tag_name", "description", "created_at", "updated_at"),
     "stream_tag": ("stream_id", "tag_id", "broadcaster_id", "created_at"),
     "event": ("event_id", "broadcaster_id", "user_id", "stream_id", "event_type", "occurred_at", "twitch_message_id"),
-    "message_event": ("event_id", "message", "color", "reply_to_event_id"),
+    "message_event": ("event_id", "message", "color", "reply_to_event_id", "twitch_chat_message_id"),
     "follow_event": ("event_id", "followed_at"),
     "unfollow_event": ("event_id", "unfollowed_at"),
     "sub_event": ("event_id", "tier", "is_gift", "cumulative_months", "streak_months", "duration_months"),
@@ -76,7 +76,9 @@ def append_event(data, event_id, broadcaster, actor, stream_id, kind, occurred_a
             (notification, "notification", SUBSCRIPTIONS[kind], occurred_at, None)
         )
     data["event"].append((event_id, broadcaster, actor, stream_id, kind, occurred_at, notification))
-    data[f"{kind}_event"].append((event_id, *detail))
+    data[f"{kind}_event"].append(
+        (event_id, *detail, f"chat_{event_id}") if kind == "message" else (event_id, *detail)
+    )
 
 
 def anchor_data():
@@ -86,18 +88,18 @@ def anchor_data():
         broadcaster = user_id in BROADCASTERS
         data["users"].append((user_id, login, login.capitalize(), "partner" if broadcaster else "",
                               broadcaster, BASE, BASE))
-    for i, broadcaster in enumerate(BROADCASTERS):
+    for i, broadcaster in enumerate(("u_shroud", "u_shroud", "u_pokimane", "u_xqc")):
         start = BASE + timedelta(days=i)
         data["stream"].append((f"st_{101 + i}", broadcaster,
-                               ("Ranked clutch night", "Cozy community chat", "Variety marathon")[i],
-                               ("VALORANT", "Just Chatting", "Minecraft")[i],
+                               ("Ranked clutch night", "Community games", "Cozy community chat", "Variety marathon")[i],
+                               ("VALORANT", "Counter-Strike 2", "Just Chatting", "Minecraft")[i],
                                start, start + timedelta(hours=4)))
     for i, (broadcaster, name) in enumerate((
         ("u_shroud", "Ranked"), ("u_shroud", "Collab"),
         ("u_pokimane", "Community"), ("u_xqc", "Variety"),
     ), 1):
         data["tag"].append((f"tag_{i}", broadcaster, name, f"Demo {name}", BASE, BASE))
-        data["stream_tag"].append((f"st_{101 + BROADCASTERS.index(broadcaster)}",
+        data["stream_tag"].append(({"u_shroud": "st_101", "u_pokimane": "st_103", "u_xqc": "st_104"}[broadcaster],
                                    f"tag_{i}", broadcaster, BASE))
     messages = (
         ("u_viewer1", "GG! Did you see that clutch?"),
@@ -109,8 +111,10 @@ def anchor_data():
         append_event(data, f"ev_msg_{i}", "u_shroud", actor, "st_101", "message",
                      BASE + timedelta(minutes=30 + i),
                      (message, "#A970FF", f"ev_msg_{i-1}" if i > 1 else None))
-    append_event(data, "ev_msg_poki", "u_pokimane", "u_chatfan", "st_102", "message",
-                 BASE + timedelta(days=1, minutes=30), ("PogChamp community hype!", "#00FF7F", None))
+    append_event(data, "ev_msg_5", "u_shroud", "u_nightowl", "st_101", "message",
+                 BASE + timedelta(minutes=35), ("Can we watch that replay?", "#00FF7F", "ev_msg_1"))
+    append_event(data, "ev_msg_poki", "u_pokimane", "u_chatfan", "st_103", "message",
+                 BASE + timedelta(days=2, minutes=30), ("PogChamp community hype!", "#00FF7F", None))
     examples = [
         ("ev_follow_1", "follow", "u_viewer1", (BASE + timedelta(minutes=10),)),
         ("ev_unfollow_1", "unfollow", "u_chatfan", (BASE + timedelta(minutes=55),)),
@@ -230,8 +234,11 @@ def seed_mongo(database, scale):
         channel = i % 3
         searches.append(ReplaceOne({"_id": f"seed_search_{i:06d}"}, {
             "_id": f"seed_search_{i:06d}", "user_id": VIEWERS[i % len(VIEWERS)],
+            "viewer_user_id": VIEWERS[i % len(VIEWERS)],
             "broadcaster_id": BROADCASTERS[channel] if i % 5 else None,
             "keyword": ("GG", " gg ", "PogChamp", "clutch", "hype")[i % 5],
+            "keyword_norm": ("GG", " gg ", "PogChamp", "clutch", "hype")[i % 5].strip().casefold(),
+            "result_broadcaster_ids": [BROADCASTERS[channel]],
             "searched_at": BASE + timedelta(days=channel, minutes=i % 240),
             "result_count": 1 + i % 40,
         }, upsert=True))
@@ -239,6 +246,7 @@ def seed_mongo(database, scale):
         poki = i % 4 == 0
         views.append(ReplaceOne({"_id": f"seed_thread_{i:06d}"}, {
             "_id": f"seed_thread_{i:06d}", "user_id": VIEWERS[i % len(VIEWERS)],
+            "viewer_user_id": VIEWERS[i % len(VIEWERS)],
             "broadcaster_id": "u_pokimane" if poki else "u_shroud",
             "root_event_id": "ev_msg_poki" if poki else "ev_msg_1",
             "focal_event_id": "ev_msg_poki" if poki else f"ev_msg_{1 + i % 4}",

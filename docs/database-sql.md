@@ -10,7 +10,7 @@ API 邊界注意事項：
 
 - `users.login`／`display_name` 對應 API 的 `user_login`／`user_name`，後端負責命名轉換。
 - ID 一律輸出字串；API 範例中的數字不應被前端強制轉型。
-- Q1 的 `message_id` 是平台 `event_id` 的別名，**不是 Twitch 原始 message UUID**。目前 schema 沒有獨立 UUID 欄位。
+- Phase 5 新增 `message_event.twitch_chat_message_id VARCHAR(128) UNIQUE` 保存 Twitch 聊天 UUID。Q1 的 `message_id` 優先回傳此欄位，舊資料才退回 `event_id`；不與傳輸通知 ID 混用。
 - `tracked_keyword.status` 只有 `active`／`paused`；刪除追蹤採 `DELETE`，不可寫入 `deleted`。
 - 本階段不保存 `collection_status`、`vod_status`；不得將推定值當成來源資料。
 - `occurred_at`、`sub_end_event.ended_at` 在沒有來源精確時間時是專案採用的通知／觀測時間；`stream.ended_at` 亦不代表 Twitch 提供的精確下播時間。
@@ -27,7 +27,7 @@ API 邊界注意事項：
 | 4 | `tag` | `tag_id` → `users` | 非空標籤名、說明及版本時間；同頻道名稱唯一；另有 `(tag_id,broadcaster_id)` 唯一鍵 |
 | 5 | `stream_tag` | `(stream_id,tag_id)` | 兩個含 `broadcaster_id` 的複合 FK，確保 M:N 標記不跨頻道 |
 | 6 | `event` | `event_id` → 頻道／發起者／場次／通知 | 七種事件 supertype；`user_id`、`stream_id`、通知可空；通知 ID 唯一 |
-| 7 | `message_event` | `event_id` → `event` | 非空文字、顏色；父訊息直接參照 `message_event(event_id)`，不可指向自己 |
+| 7 | `message_event` | `event_id` → `event` | 可空且唯一的 Twitch 聊天 UUID、非空文字、顏色；父訊息直接參照 `message_event(event_id)`，不可指向自己 |
 | 8 | `follow_event` | `event_id` → `event` | 必填 `followed_at`；允許同人重複追隨事件 |
 | 9 | `unfollow_event` | `event_id` → `event` | 必填 `unfollowed_at`，表示系統比對的觀測時間 |
 | 10 | `sub_event` | `event_id` → `event` | tier ∈ `1000/2000/3000`；是否受贈；累計及期間月數 ≥ 1，連續月數可空或 ≥ 0 |
@@ -81,6 +81,10 @@ COMMIT;
 
 ## 3. 索引與 Phase 5 效能比較
 
+Phase 5 已以 120,000 筆事件完成實測；完整方法、真實計畫、加速比與併行交易測試見
+[`performance-concurrency.md`](performance-concurrency.md)。本文件 Q1–Q10 是資料庫教學查詢；
+HTTP adapter 為符合既有 Mock 契約，另實作空頁總數、日期含尾日與高光計分等語意。
+
 `schema.sql` 包含 PK／UNIQUE 所需的完整性索引。`indexes.sql` 獨立提供：
 
 | 索引 | 欄位／用途 |
@@ -110,6 +114,9 @@ MongoDB 不保存關聯式核心事件，只保存應用程式實際搜尋／點
   user_id: "u_gamer99",            // 未識別使用者可為 null
   broadcaster_id: "u_pokimane",    // 全站搜尋可為 null
   keyword: " gg ",                 // 原始搜尋字詞
+  keyword_norm: "gg",              // Phase 5 正規化字詞
+  viewer_user_id: "u_gamer99",      // API 視角（user_id 保留供 Q10 相容）
+  result_broadcaster_ids: ["u_pokimane"], // 未分頁結果的頻道集合
   searched_at: ISODate("2026-11-06T06:01:00Z"),
   result_count: 2
 }
@@ -123,6 +130,7 @@ MongoDB 不保存關聯式核心事件，只保存應用程式實際搜尋／點
 {
   _id: "seed_thread_000001",
   user_id: "u_gamer99",
+  viewer_user_id: "u_gamer99",
   broadcaster_id: "u_shroud",
   root_event_id: "ev_msg_1",
   focal_event_id: "ev_msg_2",

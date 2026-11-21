@@ -24,7 +24,7 @@ class RequestModel(BaseModel):
 
 
 class Health(BaseModel):
-    status: Literal["ok"]
+    status: Literal["ok", "degraded"]
     mode: Literal["mock", "database"]
     postgres: bool
     mongodb: bool

@@ -147,7 +147,7 @@ def test_webhook_chat_with_new_user_and_body_notification_id(client, token):
     payload = {
         "notification_id": token, "subscription": {"type": "channel.chat.message"},
         "event": {"broadcaster_user_id": "u_shroud", "chatter_user_id": f"user-{token}",
-                  "chatter_user_name": "New Chatter", "chatter_user_login": "new_chatter",
+                  "chatter_user_name": "New Chatter", "chatter_user_login": f"new_{token}",
                   "message_id": f"message-{token}", "message": {"text": token}},
     }
     first = client.post("/api/webhooks/eventsub", json=payload)
@@ -223,3 +223,21 @@ def test_invalid_reply_cannot_reference_nonmessage_event(client, token, reply, e
                   "message_id": f"reply-{token}", "message": {"text": "invalid reply"}, "reply": reply},
     })
     assert response.status_code == expected
+
+
+def test_global_search_logs_all_matching_channels_before_pagination(client, chat, token):
+    channels = ("u_shroud", "u_pokimane")
+    for channel in channels:
+        chat(token, broadcaster_id=channel)
+    before = [client.get("/api/analytics/interactions", params={
+        "broadcaster_id": channel,
+    }).json() for channel in channels]
+    searches = max((item["count"] for result in before for item in result["trending_searches"]), default=0) + 1
+    for _ in range(searches):
+        response = client.get("/api/messages", params={"keyword": token, "limit": 1, "offset": 500})
+        assert response.json() == {"total": 2, "items": []}
+    for channel in channels:
+        analytics = client.get("/api/analytics/interactions", params={"broadcaster_id": channel}).json()
+        assert next(row["count"] for row in analytics["trending_searches"] if row["keyword"] == token) == searches
+    unrelated = client.get("/api/analytics/interactions", params={"broadcaster_id": "u_xqc"}).json()
+    assert token not in {row["keyword"] for row in unrelated["trending_searches"]}

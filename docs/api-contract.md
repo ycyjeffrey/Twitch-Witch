@@ -31,6 +31,7 @@
 ### 2.1 健康檢查與身份切換
 - **`GET /api/health`**
   - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
+  - DB 模式分別 ping 真實資料庫；任一不可用時 `status: "degraded"`，對應旗標為 `false`。`DATA_BACKEND` 預設 `database`，亦接受 `db`；離線展示須明確設為 `mock`。
 - **`GET /api/users`**
   - 取得可切換體驗之平台使用者與實況主清單（方便雙開視窗展示不同角色或併行操作）。
   - 回傳：
@@ -82,7 +83,8 @@
 ### 2.3 Message Search & Recursive Thread（訊息搜尋與對話樹）
 - **`GET /api/messages`**
   - Query 參數：`keyword`、`broadcaster_id`、`chatter_id`、`start_date`、`end_date`、`viewer_user_id`、`limit`（預設 30）、`offset`（預設 0）
-  - 副作用（接上 DB 後）：於 MongoDB `search_logs` 寫入一筆搜尋行為紀錄。
+  - 副作用：非空白關鍵字查詢於 MongoDB `search_logs` 寫入一筆搜尋行為紀錄；全站搜尋保存未分頁結果的命中頻道。
+  - `message_id` 為 `message_event.twitch_chat_message_id`，舊資料無原始 UUID 時退回 `event_id`；可用於 EventSub `reply.parent_message_id`。
   - 回傳：
     ```json
     {
@@ -107,7 +109,7 @@
     ```
 - **`GET /api/messages/{event_id}/thread?viewer_user_id={uid}`**
   - 使用 PostgreSQL `WITH RECURSIVE` 向上追溯對話根節點並向下展開所有回覆樹。
-  - 副作用（接上 DB 後）：於 MongoDB `thread_view_logs` 寫入一筆對話串點閱紀錄。
+  - 副作用：於 MongoDB `thread_view_logs` 寫入 root／focal 點閱紀錄；DB 節點依 `depth, occurred_at, event_id` 排序，根節點優先。
   - 回傳：
     ```json
     {
