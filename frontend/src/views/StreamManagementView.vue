@@ -1,0 +1,284 @@
+<script setup>
+import { ref, watch, onMounted } from 'vue'
+import { Radio, Tag, Plus, X, Trash2, StopCircle } from 'lucide-vue-next'
+import { api } from '../api'
+import { useSession } from '../composables/useSession'
+
+const { state, notify } = useSession()
+
+const streams = ref([])
+const tags = ref([])
+
+const streamForm = ref({ title: '', game_name: 'Valorant' })
+const tagForm = ref({ tag_name: '', description: '' })
+const selectedTagByStream = ref({})
+
+async function load() {
+  const [stRes, tagRes] = await Promise.all([
+    api.getStreams({ broadcaster_id: state.broadcasterId }),
+    api.getTags({ broadcaster_id: state.broadcasterId }),
+  ])
+  streams.value = stRes.items || []
+  tags.value = tagRes.items || []
+}
+
+async function startStream() {
+  if (!streamForm.value.title.trim()) return
+  try {
+    await api.createStream({
+      broadcaster_id: state.broadcasterId,
+      title: streamForm.value.title.trim(),
+      game_name: streamForm.value.game_name.trim() || 'Just Chatting',
+    })
+    streamForm.value.title = ''
+    notify('Started new stream session!', 'success')
+    await load()
+  } catch (err) {
+    notify(err.message, 'error')
+  }
+}
+
+async function endStream(st) {
+  await api.updateStream(st.stream_id, { ended_at: new Date().toISOString() })
+  notify(`Ended stream "${st.title}"`, 'info')
+  await load()
+}
+
+async function createTag() {
+  if (!tagForm.value.tag_name.trim()) return
+  try {
+    await api.createTag({
+      broadcaster_id: state.broadcasterId,
+      tag_name: tagForm.value.tag_name.trim(),
+      description: tagForm.value.description.trim(),
+    })
+    tagForm.value.tag_name = ''
+    tagForm.value.description = ''
+    notify('Created custom channel tag!', 'success')
+    await load()
+  } catch (err) {
+    notify(err.message, 'error')
+  }
+}
+
+async function removeTagDef(tag) {
+  await api.deleteTag(tag.tag_id)
+  notify(`Deleted tag "${tag.tag_name}"`, 'info')
+  await load()
+}
+
+async function attachTag(st) {
+  const tagId = selectedTagByStream.value[st.stream_id]
+  if (!tagId) return
+  try {
+    await api.addStreamTag(st.stream_id, { tag_id: tagId })
+    selectedTagByStream.value[st.stream_id] = ''
+    notify('Attached tag to stream!', 'success')
+    await load()
+  } catch (err) {
+    notify(err.message, 'error')
+  }
+}
+
+async function detachTag(st, tagId) {
+  await api.removeStreamTag(st.stream_id, tagId)
+  notify('Removed tag from stream', 'info')
+  await load()
+}
+
+watch(() => [state.broadcasterId, state.refreshTick], load)
+onMounted(load)
+
+function formatTime(iso) {
+  return iso ? iso.replace('T', ' ').slice(0, 16) : ''
+}
+</script>
+
+<template>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h1 class="text-3xl font-bold text-white">Stream Management</h1>
+        <p class="text-sm text-zinc-400 mt-1">Manage stream sessions and custom channel tags (tag + stream_tag M:N)</p>
+      </div>
+      <span
+        v-if="state.role !== 'broadcaster'"
+        class="px-3 py-1 rounded-full text-xs bg-amber-500/15 text-amber-300 border border-amber-500/30"
+      >
+        Switch to Broadcaster in sidebar for full channel context
+      </span>
+    </div>
+
+    <!-- Top Management Forms -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="startStream">
+        <h2 class="text-lg font-bold text-white flex items-center gap-2">
+          <Radio class="w-4 h-4 text-rose-400" /> Start Stream Session
+        </h2>
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs text-zinc-400 mb-1">Stream Title</label>
+            <input
+              v-model="streamForm.title"
+              type="text"
+              placeholder="e.g. Finals Scrims w/ Squad!"
+              class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+            />
+          </div>
+          <div class="flex gap-3 items-end">
+            <div class="flex-1">
+              <label class="block text-xs text-zinc-400 mb-1">Category / Game</label>
+              <input
+                v-model="streamForm.game_name"
+                type="text"
+                class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+              />
+            </div>
+            <button
+              type="submit"
+              class="px-5 py-2 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition flex items-center gap-1.5"
+            >
+              <Plus class="w-4 h-4" /> Create
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="createTag">
+        <h2 class="text-lg font-bold text-white flex items-center gap-2">
+          <Tag class="w-4 h-4 text-[#A970FF]" /> Custom Channel Tags
+        </h2>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-4">
+            <label class="block text-xs text-zinc-400 mb-1">Tag Name</label>
+            <input
+              v-model="tagForm.tag_name"
+              type="text"
+              placeholder="e.g. Tournament"
+              class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+            />
+          </div>
+          <div class="sm:col-span-5">
+            <label class="block text-xs text-zinc-400 mb-1">Description</label>
+            <input
+              v-model="tagForm.description"
+              type="text"
+              placeholder="Optional description"
+              class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+            />
+          </div>
+          <div class="sm:col-span-3">
+            <button
+              type="submit"
+              class="w-full py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition"
+            >
+              + Add Tag
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-1">
+          <div
+            v-for="tg in tags"
+            :key="tg.tag_id"
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#252530] border border-zinc-700 text-xs text-zinc-200"
+          >
+            <span class="font-semibold text-[#A970FF]">#{{ tg.tag_name }}</span>
+            <button type="button" class="text-zinc-400 hover:text-rose-400" title="Delete tag" @click="removeTagDef(tg)">
+              <Trash2 class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <!-- Stream Sessions List -->
+    <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-bold text-white">Channel Stream Sessions</h2>
+        <span class="text-sm text-zinc-400">{{ streams.length }} sessions</span>
+      </div>
+
+      <div class="space-y-3">
+        <div
+          v-for="st in streams"
+          :key="st.stream_id"
+          class="p-5 rounded-xl bg-[#252530] border border-zinc-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                v-if="!st.ended_at"
+                class="px-2 py-0.5 rounded-md bg-rose-500 text-white text-[11px] font-bold uppercase tracking-wide animate-pulse"
+              >
+                LIVE
+              </span>
+              <span v-else class="px-2 py-0.5 rounded-md bg-zinc-700 text-zinc-300 text-[11px] font-semibold">
+                VOD
+              </span>
+              <h3 class="text-base font-bold text-white">{{ st.title }}</h3>
+              <span class="text-xs px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                {{ st.game_name }}
+              </span>
+            </div>
+
+            <div class="text-xs text-zinc-400">
+              Started: {{ formatTime(st.started_at) }}
+              <span v-if="st.ended_at"> · Ended: {{ formatTime(st.ended_at) }}</span>
+              · <strong class="text-zinc-200">{{ st.message_count }}</strong> msgs ·
+              <strong class="text-zinc-200">{{ st.event_count }}</strong> events
+            </div>
+
+            <!-- Attached Tags -->
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <span
+                v-for="tg in st.tags"
+                :key="tg.tag_id"
+                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#181820] border border-purple-500/30 text-xs text-purple-200"
+              >
+                #{{ tg.tag_name }}
+                <button type="button" class="hover:text-rose-400" @click="detachTag(st, tg.tag_id)">
+                  <X class="w-3 h-3" />
+                </button>
+              </span>
+
+              <div class="inline-flex items-center gap-1.5">
+                <select
+                  v-model="selectedTagByStream[st.stream_id]"
+                  class="bg-[#13131A] border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 focus:outline-none focus:border-[#9146FF]"
+                >
+                  <option value="">+ Attach Tag...</option>
+                  <option
+                    v-for="tg in tags.filter((cand) => !st.tags.some((existing) => existing.tag_id === cand.tag_id))"
+                    :key="tg.tag_id"
+                    :value="tg.tag_id"
+                  >
+                    {{ tg.tag_name }}
+                  </option>
+                </select>
+                <button
+                  v-if="selectedTagByStream[st.stream_id]"
+                  type="button"
+                  class="px-2.5 py-1 rounded-lg bg-[#9146FF] text-xs font-semibold text-white"
+                  @click="attachTag(st)"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="!st.ended_at" class="shrink-0">
+            <button
+              type="button"
+              class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-xs font-semibold text-rose-300 flex items-center gap-1.5 transition"
+              @click="endStream(st)"
+            >
+              <StopCircle class="w-4 h-4" /> End Stream
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

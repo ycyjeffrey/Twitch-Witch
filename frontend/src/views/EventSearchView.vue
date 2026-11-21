@@ -1,0 +1,221 @@
+<script setup>
+import { ref, watch, onMounted } from 'vue'
+import { Search, Bookmark } from 'lucide-vue-next'
+import { api } from '../api'
+import { useSession } from '../composables/useSession'
+import EventBadge from '../components/EventBadge.vue'
+
+const { state, broadcasters, notify } = useSession()
+
+const filters = ref({
+  query: '',
+  broadcaster_id: '',
+  event_type: '',
+  start_date: '',
+  end_date: '',
+})
+
+const data = ref({
+  total: 0,
+  items: [],
+  statistics: {
+    follow_days: 0,
+    sub_months_est: 0,
+    total_subscriptions: 0,
+    total_bits: 0,
+    total_gifted_subs: 0,
+  },
+})
+
+async function runSearch() {
+  const effectiveBroadcaster =
+    state.role === 'broadcaster' ? filters.value.broadcaster_id || state.broadcasterId : filters.value.broadcaster_id
+  data.value = await api.searchEvents({
+    role: state.role,
+    viewer_user_id: state.viewerUserId,
+    broadcaster_id: effectiveBroadcaster,
+    event_type: filters.value.event_type,
+    query: filters.value.query,
+    start_date: filters.value.start_date,
+    end_date: filters.value.end_date,
+  })
+}
+
+async function toggleCollect(ev) {
+  if (ev.is_collected) {
+    await api.removeCollection(ev.event_id, { user_id: state.viewerUserId })
+    ev.is_collected = false
+    notify('Removed event from Collections', 'info')
+  } else {
+    await api.addCollection({ user_id: state.viewerUserId, event_id: ev.event_id })
+    ev.is_collected = true
+    notify('Saved event to Collections!', 'success')
+  }
+}
+
+watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
+onMounted(runSearch)
+
+function formatTime(iso) {
+  return iso ? iso.replace('T', ' ').slice(0, 16) : ''
+}
+</script>
+
+<template>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h1 class="text-3xl font-bold text-white">Event Search</h1>
+        <p class="text-sm text-zinc-400 mt-1">
+          {{
+            state.role === 'broadcaster'
+              ? 'Search and analyze events occurring in your channel'
+              : `Viewing events initiated by ${state.viewerUserId.replace('u_', '')}`
+          }}
+        </p>
+      </div>
+    </div>
+
+    <!-- Filter Form (Figma Page 13, delete button intentionally removed per TA feedback) -->
+    <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="runSearch">
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1.5">Search Events</label>
+        <div class="relative">
+          <Search class="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            v-model="filters.query"
+            type="text"
+            placeholder="Search events by username or note..."
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#9146FF]"
+          />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
+          <select
+            v-model="filters.broadcaster_id"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          >
+            <option value="">{{ state.role === 'broadcaster' ? 'Current Channel' : 'All Broadcasters' }}</option>
+            <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">{{ bc.user_name }}</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Event Type</label>
+          <select
+            v-model="filters.event_type"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          >
+            <option value="">All Events</option>
+            <option value="follow">Follow</option>
+            <option value="sub">Subscription</option>
+            <option value="gifting_sub">Gift Subscription</option>
+            <option value="cheer">Bits Cheer</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Start Date</label>
+          <input
+            v-model="filters.start_date"
+            type="date"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          />
+        </div>
+
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">End Date</label>
+          <input
+            v-model="filters.end_date"
+            type="date"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          />
+        </div>
+
+        <button
+          type="submit"
+          class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition"
+        >
+          Search
+        </button>
+      </div>
+    </form>
+
+    <!-- Results + Aggregated Statistics Panel -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-bold text-white">Event Results</h2>
+          <span class="text-sm text-zinc-400">{{ data.total }} results</span>
+        </div>
+
+        <div v-if="data.items.length === 0" class="text-sm text-zinc-400 py-8 text-center">
+          No events matched your filters.
+        </div>
+
+        <div class="space-y-3">
+          <div
+            v-for="ev in data.items"
+            :key="ev.event_id"
+            class="p-4 rounded-xl bg-[#252530] border border-zinc-800/80 flex items-start justify-between gap-3"
+          >
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-2">
+                <span class="font-semibold text-sm text-[#A970FF]">{{ ev.user_name }}</span>
+                <EventBadge :type="ev.event_type" />
+              </div>
+              <p class="text-sm text-zinc-100">{{ ev.summary }}</p>
+              <div class="text-xs text-zinc-500">Channel: {{ ev.broadcaster_name }}</div>
+            </div>
+
+            <div class="flex flex-col items-end justify-between gap-2 shrink-0">
+              <span class="text-xs text-zinc-400">{{ formatTime(ev.occurred_at) }}</span>
+              <button
+                type="button"
+                class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
+                :class="ev.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"
+                title="Save to Collections"
+                @click="toggleCollect(ev)"
+              >
+                <Bookmark class="w-4 h-4" :fill="ev.is_collected ? 'currentColor' : 'none'" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Statistics Summary (Figma Page 13) -->
+      <div class="lg:col-span-7 space-y-4">
+        <h2 class="text-lg font-bold text-white px-1">Statistic</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
+            <div class="text-xs text-zinc-400 mb-2">Follow Length (Days)</div>
+            <div class="text-3xl font-bold text-white">{{ data.statistics.follow_days.toLocaleString() }}</div>
+          </div>
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
+            <div class="text-xs text-zinc-400 mb-2">Subscription Months (Est.)</div>
+            <div class="text-3xl font-bold text-white">{{ data.statistics.sub_months_est.toLocaleString() }}</div>
+          </div>
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
+            <div class="text-xs text-zinc-400 mb-2">Total Subscriptions</div>
+            <div class="text-3xl font-bold text-white">{{ data.statistics.total_subscriptions.toLocaleString() }}</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
+            <div class="text-xs text-zinc-400 mb-2">Total Bits</div>
+            <div class="text-3xl font-bold text-amber-300">{{ data.statistics.total_bits.toLocaleString() }}</div>
+          </div>
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
+            <div class="text-xs text-zinc-400 mb-2">Total Gifted Subs</div>
+            <div class="text-3xl font-bold text-fuchsia-300">{{ data.statistics.total_gifted_subs.toLocaleString() }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
