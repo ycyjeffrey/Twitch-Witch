@@ -21,9 +21,22 @@ BASE = datetime(2026, 11, 5, 6, tzinfo=timezone.utc)
 
 
 def pytest_addoption(parser):
-    parser.addoption("--pg-url", default=os.environ.get("TW_TEST_PG_URL"))
-    parser.addoption("--mongo-url", default=os.environ.get("TW_TEST_MONGO_URL", "mongodb://localhost:57017"))
-    parser.addoption("--mongo-db", default=os.environ.get("TW_TEST_MONGO_DB", "twitch_witch"))
+    parser.addoption(
+        "--pg-url",
+        default=os.environ.get("TW_TEST_PG_URL")
+        or os.environ.get("DATABASE_URL")
+        or "postgresql://twitch:twitch_pw@localhost:5433/twitch_witch",
+    )
+    parser.addoption(
+        "--mongo-url",
+        default=os.environ.get("TW_TEST_MONGO_URL")
+        or os.environ.get("MONGO_URL")
+        or "mongodb://localhost:27017",
+    )
+    parser.addoption(
+        "--mongo-db",
+        default=os.environ.get("TW_TEST_MONGO_DB") or os.environ.get("MONGO_DB", "twitch_witch"),
+    )
 
 
 @pytest.fixture(scope="session")

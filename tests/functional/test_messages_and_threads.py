@@ -107,9 +107,9 @@ def test_unknown_message_or_nonmessage_thread_returns_404(client, emit):
 
 
 def test_search_treats_sql_wildcards_and_quotes_as_literal_text(client, chat, token):
-    literal = f"{token} 100%_ready\\done ' OR 1=1 --"
+    literal = f"{token} 100%_wildcard\\literal ' OR 1=1 --"
     expected = chat(literal)
-    chat(f"{token} 100xxready done")
+    chat(f"{token} 100xxwildcard literal")
     response = client.get("/api/messages", params={"keyword": literal})
     assert response.status_code == 200
     assert response.json()["total"] == 1

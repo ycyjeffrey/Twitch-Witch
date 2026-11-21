@@ -18,6 +18,7 @@ frontend/dist/
 *.dump
 pgdata/
 mongodata/
+backups/
 
 # OS / Editor
 .vscode/
