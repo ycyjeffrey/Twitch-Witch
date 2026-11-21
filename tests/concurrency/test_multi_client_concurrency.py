@@ -12,6 +12,7 @@ from pymongo import MongoClient
 from pymongo.errors import InvalidOperation
 import pytest
 
+from app.config import get_settings
 from app.main import app
 from app.db import get_mongo_client, get_pg_pool
 
@@ -31,9 +32,10 @@ def clients():
             stack.callback(client.close)
         health = control.get("/api/health").json()
         assert health == {"status": "ok", "mode": "database", "postgres": True, "mongodb": True}
-        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as pg:
+        settings = get_settings()
+        with psycopg.connect(settings.database_url, autocommit=True) as pg:
             assert 160000 <= pg.info.server_version < 170000
-            with MongoClient(os.environ["MONGO_URL"], serverSelectionTimeoutMS=5000) as mongo:
+            with MongoClient(settings.mongo_url, serverSelectionTimeoutMS=5000) as mongo:
                 assert mongo.server_info()["version"].startswith("7.")
             yield control, workers, pg
 

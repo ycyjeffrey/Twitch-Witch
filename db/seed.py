@@ -258,10 +258,19 @@ def seed_mongo(database, scale):
 
 
 def main(argv=None):
+    import os
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pg-url", required=True, help="PostgreSQL connection URI")
-    parser.add_argument("--mongo-url", required=True, help="MongoDB connection URI")
-    parser.add_argument("--mongo-db", default="twitch_witch")
+    parser.add_argument(
+        "--pg-url",
+        default=os.getenv("DATABASE_URL", "postgresql://twitch:twitch_pw@localhost:5433/twitch_witch"),
+        help="PostgreSQL connection URI",
+    )
+    parser.add_argument(
+        "--mongo-url",
+        default=os.getenv("MONGO_URL", "mongodb://localhost:27017"),
+        help="MongoDB connection URI",
+    )
+    parser.add_argument("--mongo-db", default=os.getenv("MONGO_DB", "twitch_witch"))
     parser.add_argument("--scale", choices=SCALES, default="small")
     parser.add_argument("--init-schema", action="store_true", help="Apply schema.sql to an EMPTY database")
     parser.add_argument("--apply-indexes", action="store_true")
