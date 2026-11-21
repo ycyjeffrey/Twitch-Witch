@@ -418,6 +418,36 @@ class MockRepository:
         return {"total": len(items), "items": items}
 
     @locked
+    def create_stream(self, broadcaster_id, title, stream_category="Just Chatting"):
+        user = self._require_user(broadcaster_id, broadcaster=True)
+        stream_id = f"st_{uuid4().hex[:8]}"
+        stream = {
+            "stream_id": stream_id,
+            "broadcaster_id": broadcaster_id,
+            "broadcaster_name": user["user_name"],
+            "title": title,
+            "stream_category": stream_category or "Just Chatting",
+            "started_at": iso(utcnow()),
+            "ended_at": None,
+            "vod_status": "live",
+        }
+        self._streams[stream_id] = stream
+        self._stream_tags.setdefault(stream_id, set())
+        return self._stream_item(stream)
+
+    @locked
+    def update_stream(self, stream_id, ended_at=None, title=None, game_name=None):
+        stream = self._require_stream(stream_id)
+        if ended_at is not None:
+            stream["ended_at"] = iso(ended_at) if isinstance(ended_at, datetime) else str(ended_at)
+            stream["vod_status"] = "recorded"
+        if title:
+            stream["title"] = title
+        if game_name:
+            stream["stream_category"] = game_name
+        return self._stream_item(stream)
+
+    @locked
     def tags(self, broadcaster_id):
         self._require_user(broadcaster_id, broadcaster=True)
         items = [tag for tag in self._tags.values() if tag["broadcaster_id"] == broadcaster_id]
@@ -451,6 +481,16 @@ class MockRepository:
         updated_at = max(utcnow(), instant(tag["updated_at"]) + timedelta(microseconds=1))
         tag.update(tag_name=tag_name, description=description, updated_at=iso(updated_at))
         return tag
+
+    @locked
+    def delete_tag(self, tag_id, broadcaster_id=None):
+        tag = self._require_tag(tag_id)
+        if broadcaster_id and tag["broadcaster_id"] != broadcaster_id:
+            raise RepositoryError(404, "Tag not found for this broadcaster")
+        del self._tags[str(tag_id)]
+        for tag_set in self._stream_tags.values():
+            tag_set.discard(str(tag_id))
+        return {"ok": True, "tag_id": tag_id}
 
     @locked
     def assign_tag(self, stream_id, broadcaster_id, tag_id, remove=False):

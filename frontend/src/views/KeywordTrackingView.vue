@@ -40,13 +40,13 @@ async function addKeyword() {
 
 async function toggleStatus(item) {
   const next = item.status === 'active' ? 'paused' : 'active'
-  await api.updateKeyword(item.keyword_id, { status: next })
+  await api.updateKeyword(item.keyword_id, { user_id: state.viewerUserId, status: next })
   notify(`Keyword "${item.keyword}" ${next}`, 'info')
   await load()
 }
 
 async function removeKw(item) {
-  await api.deleteKeyword(item.keyword_id)
+  await api.deleteKeyword(item.keyword_id, { user_id: state.viewerUserId })
   notify(`Removed keyword "${item.keyword}"`, 'info')
   await load()
 }
