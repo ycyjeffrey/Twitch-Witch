@@ -563,6 +563,68 @@ class DatabaseRepository:
             WHERE broadcaster_id = %s AND occurred_at >= %s AND occurred_at <= %s GROUP BY 1
         """, (broadcaster_id, start, as_of)).fetchall()
         counts = {row["event_type"]: row["count"] for row in distribution}
+        activity = conn.execute("""
+            SELECT (e.occurred_at AT TIME ZONE 'UTC')::date AS day,
+                   CASE WHEN COUNT(*) FILTER (WHERE e.event_type = 'cheer') = COUNT(c.bits)
+                        THEN COALESCE(SUM(c.bits), 0) END AS bits,
+                   COUNT(*) FILTER (WHERE e.event_type = 'follow') AS follows
+            FROM event e LEFT JOIN cheer_event c USING (event_id)
+            WHERE e.broadcaster_id = %s AND e.occurred_at >= %s AND e.occurred_at <= %s
+            GROUP BY 1
+        """, (broadcaster_id, start - timedelta(days=days), as_of)).fetchall()
+        activity_by_day = {row["day"]: row for row in activity}
+        daily_follows, daily_bits = [], []
+        for index in range(days):
+            day = (start + timedelta(days=index)).date()
+            point = {"date": day, "label": day.isoformat()}
+            daily_follows.append({**point, "count": activity_by_day.get(day, {}).get("follows", 0)})
+            daily_bits.append({**point, "bits": activity_by_day.get(day, {}).get("bits", 0)})
+
+        def bits_total(rows):
+            values = [row["bits"] for row in rows]
+            return sum(values) if all(value is not None for value in values) else None
+
+        current_bits = bits_total(daily_bits)
+        previous_bits = bits_total([row for row in activity if row["day"] < start.date()])
+        metrics = self._metrics(conn, broadcaster_id, start, as_of, days)
+        metrics["total_bits"] = {
+            "value": current_bits,
+            "change_pct": (
+                round((current_bits - previous_bits) * 100 / previous_bits, 2)
+                if previous_bits else (100.0 if current_bits else 0.0)
+            ) if current_bits is not None and previous_bits is not None else None,
+        }
+        metrics["avg_messages_per_day"] = {
+            "value": round(metrics["messages"]["value"] / days, 2),
+            "change_pct": metrics["messages"]["change_pct"],
+        }
+        tiers = conn.execute("""
+            SELECT s.tier, COUNT(*) AS count
+            FROM event e LEFT JOIN sub_event s USING (event_id)
+            WHERE e.broadcaster_id = %s AND e.event_type = 'sub'
+              AND e.occurred_at >= %s AND e.occurred_at <= %s GROUP BY 1
+        """, (broadcaster_id, start, as_of)).fetchall()
+        tier_counts = {row["tier"]: row["count"] for row in tiers}
+        subscriptions = [{"tier": f"Tier {index}", "tier_code": code, "count": tier_counts.get(code, 0)}
+                         for index, code in enumerate(("1000", "2000", "3000"), 1)]
+        if None in tier_counts:
+            subscriptions.append({"tier": "Unknown tier", "tier_code": None, "count": tier_counts[None]})
+        gifts = conn.execute("""
+            SELECT e.user_id, u.display_name AS user_name, g.is_anonymous, g.total
+            FROM event e LEFT JOIN gifting_sub_event g USING (event_id)
+            LEFT JOIN users u ON u.user_id = e.user_id
+            WHERE e.broadcaster_id = %s AND e.event_type = 'gifting_sub'
+              AND e.occurred_at >= %s AND e.occurred_at <= %s
+        """, (broadcaster_id, start, as_of)).fetchall()
+        quantities_known = all(gift["total"] is not None for gift in gifts)
+        total_gifted = sum(gift["total"] for gift in gifts) if quantities_known else None
+        gifters = {}
+        for gift in gifts:
+            if gift["user_id"] and gift["user_name"] and gift["is_anonymous"] is False and gift["total"] is not None:
+                entry = gifters.setdefault(gift["user_id"], {"name": gift["user_name"], "total": 0})
+                entry["total"] += gift["total"]
+        top = sorted(gifters.items(), key=lambda item: (-item[1]["total"], item[0]))
+        top_gifter = top[0][1] if top and quantities_known else None
         summaries = conn.execute("""
             SELECT (e.occurred_at AT TIME ZONE 'UTC')::date AS day,
                    COUNT(*) AS events, COALESCE(SUM(c.bits), 0) AS bits,
@@ -576,8 +638,16 @@ class DatabaseRepository:
         empty = dict.fromkeys(("events", "bits", "messages", "subscriptions", "follows"), 0)
         return {
             "broadcaster_id": broadcaster_id, "period": period,
-            "metrics": self._metrics(conn, broadcaster_id, start, as_of, days),
+            "metrics": metrics,
             "daily_messages": self._activity(conn, broadcaster_id, start, as_of, days, messages=True),
+            "daily_follows": daily_follows, "daily_bits": daily_bits,
+            "subscription_distribution": subscriptions,
+            "gift_stats": {
+                "total_gifted": total_gifted,
+                "top_gifter": top_gifter["name"] if top_gifter else None,
+                "top_gifter_count": top_gifter["total"] if top_gifter else None,
+                "avg_gift_batch": round(total_gifted / len(gifts), 2) if gifts and quantities_known else None,
+            },
             "event_distribution": [{"event_type": kind, "count": counts.get(kind, 0)}
                                    for kind in ("message", "follow", "sub", "gifting_sub", "cheer")],
             "today": by_day.get(as_of.date(), empty),

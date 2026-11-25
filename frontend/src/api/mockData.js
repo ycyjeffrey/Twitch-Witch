@@ -676,81 +676,97 @@ export const mockApi = {
   },
 
   async getAnalyticsOverview({ broadcaster_id = 'u_streamer_abc', period = '7d' } = {}) {
-    const mult = period === '30d' ? 3.2 : period === '15d' ? 1.8 : 1
-    const totalSubs = Math.round(4321 * (0.7 + mult * 0.3))
-    const tier1 = Math.round(totalSubs * 0.74)
-    const tier2 = Math.round(totalSubs * 0.18)
-    const tier3 = Math.max(0, totalSubs - tier1 - tier2)
+    const days = Number(period.slice(0, -1))
+    const asOf = new Date()
+    const start = new Date(asOf)
+    start.setUTCHours(0, 0, 0, 0)
+    start.setUTCDate(start.getUTCDate() - days + 1)
+    const previousStart = new Date(start.getTime() - days * 86400000)
+    const all = [
+      ...mockEvents,
+      ...mockMessages.map((message) => ({ ...message, event_type: 'message' })),
+    ].filter((event) => event.broadcaster_id === broadcaster_id)
+    const events = all.filter((event) => new Date(event.occurred_at) >= start && new Date(event.occurred_at) <= asOf)
+    const previous = all.filter((event) => new Date(event.occurred_at) >= previousStart && new Date(event.occurred_at) < start)
+    const ofType = (items, type) => items.filter((event) => event.event_type === type)
+    const bitsTotal = (items) => {
+      const cheers = ofType(items, 'cheer')
+      return cheers.every((event) => event.bits != null) ? cheers.reduce((sum, event) => sum + event.bits, 0) : null
+    }
+    const metric = (current, old) => ({
+      value: current,
+      change_pct: current == null || old == null ? null
+        : old ? Math.round((current - old) * 10000 / old) / 100 : current ? 100 : 0,
+    })
+    const metrics = {
+      total_events: metric(events.length, previous.length),
+      messages: metric(ofType(events, 'message').length, ofType(previous, 'message').length),
+      followers: metric(ofType(events, 'follow').length, ofType(previous, 'follow').length),
+      total_subscriptions: metric(ofType(events, 'sub').length, ofType(previous, 'sub').length),
+      total_bits: metric(bitsTotal(events), bitsTotal(previous)),
+    }
+    metrics.avg_messages_per_day = {
+      value: Math.round(metrics.messages.value * 100 / days) / 100,
+      change_pct: metrics.messages.change_pct,
+    }
+    const daily = Array.from({ length: days }, (_, index) => {
+      const date = new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10)
+      const items = events.filter((event) => new Date(event.occurred_at).toISOString().slice(0, 10) === date)
+      return { date, label: date, items }
+    })
+    const subs = ofType(events, 'sub')
+    const subscription_distribution = ['1000', '2000', '3000'].map((code, index) => ({
+      tier: `Tier ${index + 1}`, tier_code: code, count: subs.filter((event) => event.tier === code).length,
+    }))
+    const unknownTiers = subs.filter((event) => !['1000', '2000', '3000'].includes(event.tier)).length
+    if (unknownTiers) subscription_distribution.push({ tier: 'Unknown tier', tier_code: null, count: unknownTiers })
+    const gifts = ofType(events, 'gifting_sub')
+    const quantitiesKnown = gifts.every((event) => event.gift_total != null)
+    const totalGifted = quantitiesKnown ? gifts.reduce((sum, event) => sum + event.gift_total, 0) : null
+    const gifters = new Map()
+    for (const gift of gifts) {
+      if (gift.user_id && gift.user_name && gift.is_anonymous === false && gift.gift_total != null) {
+        const entry = gifters.get(gift.user_id) || { name: gift.user_name, total: 0 }
+        entry.total += gift.gift_total
+        gifters.set(gift.user_id, entry)
+      }
+    }
+    const ranked = [...gifters.entries()].sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]))
+    const top = quantitiesKnown && ranked.length ? ranked[0][1] : null
+    const summary = (date) => {
+      const items = events.filter((event) => new Date(event.occurred_at).toISOString().slice(0, 10) === date)
+      return {
+        messages: ofType(items, 'message').length, events: items.length,
+        bits: bitsTotal(items), subscriptions: ofType(items, 'sub').length, follows: ofType(items, 'follow').length,
+      }
+    }
+    const newest = (items) => [...items].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at) || b.event_id - a.event_id)
+    const newFollowers = newest(ofType(events, 'follow'))
+    const lostFollowers = newest(ofType(events, 'unfollow'))
     return {
       broadcaster_id,
       period,
-      metrics: {
-        total_follows: { value: Math.round(12345 * (0.7 + mult * 0.3)), change_pct: 12.3 },
-        total_subscriptions: { value: totalSubs, change_pct: -10.0 },
-        total_bits: { value: Math.round(77777 * mult), change_pct: 7.7 },
-        total_gift_subscriptions: { value: Math.round(486 * mult), change_pct: 4.2 },
-        avg_messages_per_day: { value: Math.round(1018 * (0.85 + mult * 0.15)), change_pct: 8.4 },
+      metrics,
+      daily_messages: daily.map(({ date, label, items }) => ({ date, label, count: ofType(items, 'message').length })),
+      daily_follows: daily.map(({ date, label, items }) => ({ date, label, count: ofType(items, 'follow').length })),
+      daily_bits: daily.map(({ date, label, items }) => ({ date, label, bits: bitsTotal(items) })),
+      event_distribution: ['message', 'follow', 'sub', 'gifting_sub', 'cheer'].map((event_type) => ({
+        event_type, count: ofType(events, event_type).length,
+      })),
+      subscription_distribution,
+      gift_stats: {
+        total_gifted: totalGifted,
+        top_gifter: top?.name ?? null,
+        top_gifter_count: top?.total ?? null,
+        avg_gift_batch: gifts.length && quantitiesKnown ? Math.round(totalGifted * 100 / gifts.length) / 100 : null,
       },
-      follower_trend: [
-        { label: 'Mon', count: Math.round(11920 * (0.7 + mult * 0.3)) },
-        { label: 'Tue', count: Math.round(11985 * (0.7 + mult * 0.3)) },
-        { label: 'Wed', count: Math.round(12040 * (0.7 + mult * 0.3)) },
-        { label: 'Thu', count: Math.round(12130 * (0.7 + mult * 0.3)) },
-        { label: 'Fri', count: Math.round(12195 * (0.7 + mult * 0.3)) },
-        { label: 'Sat', count: Math.round(12290 * (0.7 + mult * 0.3)) },
-        { label: 'Sun', count: Math.round(12345 * (0.7 + mult * 0.3)) },
-      ],
-      bits_activity: [
-        { label: 'Mon', bits: Math.round(8200 * mult) },
-        { label: 'Tue', bits: Math.round(9400 * mult) },
-        { label: 'Wed', bits: Math.round(7600 * mult) },
-        { label: 'Thu', bits: Math.round(13500 * mult) },
-        { label: 'Fri', bits: Math.round(11200 * mult) },
-        { label: 'Sat', bits: Math.round(16800 * mult) },
-        { label: 'Sun', bits: Math.round(11077 * mult) },
-      ],
-      message_activity: [
-        { label: 'Mon', count: Math.round(780 * mult) },
-        { label: 'Tue', count: Math.round(920 * mult) },
-        { label: 'Wed', count: Math.round(890 * mult) },
-        { label: 'Thu', count: Math.round(1150 * mult) },
-        { label: 'Fri', count: Math.round(1030 * mult) },
-        { label: 'Sat', count: Math.round(1320 * mult) },
-        { label: 'Sun', count: Math.round(1040 * mult) },
-      ],
-      event_distribution: [
-        { event_type: 'Follow', count: Math.round(1850 * mult) },
-        { event_type: 'Unfollow', count: Math.round(320 * mult) },
-        { event_type: 'Sub', count: Math.round(920 * mult) },
-        { event_type: 'Cheer', count: Math.round(680 * mult) },
-        { event_type: 'Gift', count: Math.round(189 * mult) },
-      ],
-      subscription_distribution: [
-        { tier: 'Tier 1 ($4.99)', tier_code: '1000', count: tier1, pct: 74 },
-        { tier: 'Tier 2 ($9.99)', tier_code: '2000', count: tier2, pct: 18 },
-        { tier: 'Tier 3 ($24.99)', tier_code: '3000', count: tier3, pct: 8 },
-      ],
-      gift_subscription_stats: {
-        total_gifted: Math.round(486 * mult),
-        top_gifter: 'viewer_04',
-        top_gifter_count: Math.round(35 * mult),
-        avg_gift_batch: 5.4,
-      },
-      today_summary: { follow: 100, subscription: 10, bits: 1000, gifted_subs: 5 },
-      yesterday_summary: { follow: 40, subscription: 15, bits: 1777, gifted_subs: 10 },
+      today: summary(asOf.toISOString().slice(0, 10)),
+      yesterday: summary(new Date(asOf.getTime() - 86400000).toISOString().slice(0, 10)),
       follower_changes: {
-        new_count: 128,
-        lost_count: 24,
-        net_change: 104,
-        new_followers: [
-          { user_id: 'u_viewer_01', user_name: 'viewer_01', occurred_at: '2026-11-05T14:30:00Z' },
-          { user_id: 'u_viewer_03', user_name: 'viewer_03', occurred_at: '2026-11-05T13:15:00Z' },
-          { user_id: 'u_viewer_04', user_name: 'viewer_04', occurred_at: '2026-11-05T12:40:00Z' },
-        ],
-        lost_followers: [
-          { user_id: 'u_viewer_99', user_name: 'night_owl_99', occurred_at: '2026-11-05T11:20:00Z' },
-          { user_id: 'u_viewer_88', user_name: 'casual_fps_88', occurred_at: '2026-11-05T09:05:00Z' },
-        ],
+        broadcaster_id, period,
+        new_count: newFollowers.length, lost_count: lostFollowers.length,
+        net_change: newFollowers.length - lostFollowers.length,
+        new_followers: newFollowers, lost_followers: lostFollowers,
       },
     }
   },

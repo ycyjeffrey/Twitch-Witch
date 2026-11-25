@@ -563,6 +563,47 @@ class MockRepository:
     @locked
     def overview(self, broadcaster_id, period="7d"):
         events, previous, start, days = self._period_events(broadcaster_id, period)
+        metrics = self._metrics(events, previous)
+        def bits_total(items):
+            cheers = [item for item in items if item["event_type"] == "cheer"]
+            return sum(item["bits"] for item in cheers) if all(item["bits"] is not None for item in cheers) else None
+        current_bits, previous_bits = bits_total(events), bits_total(previous)
+        metrics["total_bits"] = {
+            "value": current_bits,
+            "change_pct": (
+                round((current_bits - previous_bits) * 100 / previous_bits, 2)
+                if previous_bits else (100.0 if current_bits else 0.0)
+            ) if current_bits is not None and previous_bits is not None else None,
+        }
+        metrics["avg_messages_per_day"] = {
+            "value": round(metrics["messages"]["value"] / days, 2),
+            "change_pct": metrics["messages"]["change_pct"],
+        }
+        daily_follows = self._activity([event for event in events if event["event_type"] == "follow"], start, days)
+        daily_bits = [
+            {"date": (start + timedelta(days=index)).date().isoformat(),
+             "label": (start + timedelta(days=index)).date().isoformat(),
+             "bits": bits_total([event for event in events
+                                 if instant(event["occurred_at"]).date() == (start + timedelta(days=index)).date()])}
+            for index in range(days)
+        ]
+        for point in daily_follows:
+            point["label"] = point["date"]
+        tiers = Counter(event["tier"] for event in events if event["event_type"] == "sub")
+        subscriptions = [{"tier": f"Tier {index}", "tier_code": code, "count": tiers[code]}
+                         for index, code in enumerate(("1000", "2000", "3000"), 1)]
+        if None in tiers:
+            subscriptions.append({"tier": "Unknown tier", "tier_code": None, "count": tiers[None]})
+        gifts = [event for event in events if event["event_type"] == "gifting_sub"]
+        quantities_known = all(gift["gift_total"] is not None for gift in gifts)
+        total_gifted = sum(gift["gift_total"] for gift in gifts) if quantities_known else None
+        gifters = {}
+        for gift in gifts:
+            if gift["user_id"] and gift["user_name"] and gift["is_anonymous"] is False and gift["gift_total"] is not None:
+                entry = gifters.setdefault(gift["user_id"], {"name": gift["user_name"], "total": 0})
+                entry["total"] += gift["gift_total"]
+        top = sorted(gifters.items(), key=lambda item: (-item[1]["total"], item[0]))
+        top_gifter = top[0][1] if top and quantities_known else None
         def day_summary(day):
             items = [event for event in events if instant(event["occurred_at"]).date() == day]
             return {
@@ -572,8 +613,16 @@ class MockRepository:
                 "follows": sum(item["event_type"] == "follow" for item in items),
             }
         return {
-            "broadcaster_id": broadcaster_id, "period": period, "metrics": self._metrics(events, previous),
+            "broadcaster_id": broadcaster_id, "period": period, "metrics": metrics,
             "daily_messages": self._activity([event for event in events if event["event_type"] == "message"], start, days),
+            "daily_follows": daily_follows, "daily_bits": daily_bits,
+            "subscription_distribution": subscriptions,
+            "gift_stats": {
+                "total_gifted": total_gifted,
+                "top_gifter": top_gifter["name"] if top_gifter else None,
+                "top_gifter_count": top_gifter["total"] if top_gifter else None,
+                "avg_gift_batch": round(total_gifted / len(gifts), 2) if gifts and quantities_known else None,
+            },
             "event_distribution": [
                 {"event_type": kind, "count": sum(event["event_type"] == kind for event in events)}
                 for kind in ("message", "follow", "sub", "gifting_sub", "cheer")
