@@ -189,6 +189,7 @@ class KeywordItem(BaseModel):
     broadcaster_id: str | None
     broadcaster_name: str | None
     status: Literal["active", "paused", "deleted"]
+    created_at: datetime
     total_matches: int
     today_matches: int
     latest_matches: list[KeywordMatch]

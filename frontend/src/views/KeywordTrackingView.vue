@@ -61,7 +61,9 @@ watch(() => [state.viewerUserId, state.refreshTick], load)
 onMounted(load)
 
 function formatDate(iso) {
-  return iso ? iso.slice(0, 10) : ''
+  if (!iso) return 'Unknown'
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toISOString().slice(0, 10)
 }
 </script>
 
@@ -141,7 +143,7 @@ function formatDate(iso) {
                 </span>
               </div>
               <p class="text-xs text-zinc-400 mt-1">
-                Scope: <strong class="text-zinc-200">{{ kw.broadcaster_name }}</strong> · Added {{ formatDate(kw.created_at) }}
+                Scope: <strong class="text-zinc-200">{{ kw.broadcaster_id ? kw.broadcaster_name : 'All Broadcasters' }}</strong> · Added {{ formatDate(kw.created_at) }}
               </p>
             </div>
 
