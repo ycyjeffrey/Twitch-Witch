@@ -5,9 +5,9 @@ import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import ThreadModal from '../components/ThreadModal.vue'
 
-const { state, broadcasters, viewers, notify } = useSession()
+const { state, broadcasters, viewers, notify, usePageDraft } = useSession()
 
-const filters = ref({
+const filters = usePageDraft('messages', {
   keyword: '',
   broadcaster_id: '',
   chatter_id: '',
