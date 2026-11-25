@@ -3,6 +3,7 @@ import { ref, watch, onMounted } from 'vue'
 import { BookmarkMinus } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useCollectionActions } from '../composables/useCollectionActions'
 import EventBadge from '../components/EventBadge.vue'
 import ThreadModal from '../components/ThreadModal.vue'
 
@@ -13,6 +14,13 @@ const sortBy = ref('collected_at')
 const data = ref({ total: 0, items: [] })
 const threadOpen = ref(false)
 const activeThread = ref({ nodes: [] })
+
+const { toggleCollect: changeCollection } = useCollectionActions({
+  getUserId: () => state.viewerUserId,
+  getItems: () => data.value.items,
+  getNodes: () => activeThread.value.nodes || [],
+  notify,
+})
 
 const tabs = [
   { id: 'all', label: 'All Items' },
@@ -32,9 +40,19 @@ async function load() {
 }
 
 async function uncollect(item) {
-  await api.removeCollection(item.event_id, { user_id: state.viewerUserId })
-  notify('Removed from Collections', 'info')
-  await load()
+  await toggleCollect(item, false)
+}
+
+async function toggleCollect(item, collected = !item.is_collected) {
+  if (!await changeCollection(item, collected)) return
+
+  data.value.items = data.value.items.filter((saved) => saved.is_collected)
+  data.value.total = data.value.items.length
+  try {
+    await load()
+  } catch (err) {
+    notify(`Collections changed, but refresh failed: ${err.message || 'Please try again'}`, 'error')
+  }
 }
 
 async function openThread(eventId) {
@@ -139,6 +157,11 @@ function formatTime(iso) {
       </div>
     </div>
 
-    <ThreadModal :open="threadOpen" :thread="activeThread" @close="threadOpen = false" />
+    <ThreadModal
+      :open="threadOpen"
+      :thread="activeThread"
+      @close="threadOpen = false"
+      @toggle-collect="toggleCollect"
+    />
   </div>
 </template>
