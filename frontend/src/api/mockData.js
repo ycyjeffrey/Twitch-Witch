@@ -160,10 +160,10 @@ const mockCollections = new Map([
 ])
 
 const mockKeywords = [
-  { keyword_id: 1, user_id: 'u_viewer_01', keyword: 'GG', broadcaster_id: 'u_streamer_abc', broadcaster_name: 'streamer_abc', status: 'active', base_matches: 854, today_matches: 64 },
-  { keyword_id: 2, user_id: 'u_viewer_01', keyword: 'PogChamp', broadcaster_id: 'u_streamer_abc', broadcaster_name: 'streamer_abc', status: 'active', base_matches: 641, today_matches: 48 },
-  { keyword_id: 3, user_id: 'u_viewer_01', keyword: 'LOL', broadcaster_id: 'u_streamer_xyz', broadcaster_name: 'streamer_xyz', status: 'active', base_matches: 517, today_matches: 39 },
-  { keyword_id: 4, user_id: 'u_viewer_01', keyword: 'clutch', broadcaster_id: null, broadcaster_name: 'All Broadcasters', status: 'active', base_matches: 439, today_matches: 33 },
+  { keyword_id: 1, user_id: 'u_viewer_01', keyword: 'GG', broadcaster_id: 'u_streamer_abc', broadcaster_name: 'streamer_abc', status: 'active', created_at: new Date().toISOString(), base_matches: 854, today_matches: 64 },
+  { keyword_id: 2, user_id: 'u_viewer_01', keyword: 'PogChamp', broadcaster_id: 'u_streamer_abc', broadcaster_name: 'streamer_abc', status: 'active', created_at: new Date().toISOString(), base_matches: 641, today_matches: 48 },
+  { keyword_id: 3, user_id: 'u_viewer_01', keyword: 'LOL', broadcaster_id: 'u_streamer_xyz', broadcaster_name: 'streamer_xyz', status: 'active', created_at: new Date().toISOString(), base_matches: 517, today_matches: 39 },
+  { keyword_id: 4, user_id: 'u_viewer_01', keyword: 'clutch', broadcaster_id: null, broadcaster_name: null, status: 'active', created_at: new Date().toISOString(), base_matches: 439, today_matches: 33 },
 ]
 
 const mockTags = [
@@ -527,8 +527,9 @@ export const mockApi = {
       user_id,
       keyword: normalized,
       broadcaster_id: targetBc,
-      broadcaster_name: bc ? bc.user_name : 'All Broadcasters',
+      broadcaster_name: bc ? bc.user_name : null,
       status: 'active',
+      created_at: new Date().toISOString(),
       base_matches: 12,
       today_matches: 3,
     }

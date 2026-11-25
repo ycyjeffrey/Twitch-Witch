@@ -136,9 +136,9 @@ class MockRepository:
             ("u_viewer1", "ev_msg_7"): {"user_id": "u_viewer1", "event_id": "ev_msg_7", "status": "removed", "collected_at": iso(now - timedelta(minutes=5))},
         }
         self._keywords = {
-            "kw_1": {"keyword_id": "kw_1", "user_id": "u_viewer1", "keyword": "GG", "broadcaster_id": "u_shroud", "status": "active"},
-            "kw_2": {"keyword_id": "kw_2", "user_id": "u_viewer1", "keyword": "clutch", "broadcaster_id": None, "status": "active"},
-            "kw_3": {"keyword_id": "kw_3", "user_id": "u_gamer99", "keyword": "PogChamp", "broadcaster_id": "u_xqc", "status": "paused"},
+            "kw_1": {"keyword_id": "kw_1", "user_id": "u_viewer1", "keyword": "GG", "broadcaster_id": "u_shroud", "status": "active", "created_at": iso(now)},
+            "kw_2": {"keyword_id": "kw_2", "user_id": "u_viewer1", "keyword": "clutch", "broadcaster_id": None, "status": "active", "created_at": iso(now)},
+            "kw_3": {"keyword_id": "kw_3", "user_id": "u_gamer99", "keyword": "PogChamp", "broadcaster_id": "u_xqc", "status": "paused", "created_at": iso(now)},
         }
         self._search_logs: list[dict[str, Any]] = []
         self._thread_view_logs: list[dict[str, Any]] = []
@@ -384,9 +384,10 @@ class MockRepository:
                     raise RepositoryError(409, "Keyword already tracked in this scope")
                 item["status"] = "active"
                 item["keyword"] = keyword
+                item["created_at"] = iso(utcnow())
                 return self._keyword_item(item)
         keyword_id = f"kw_{uuid4().hex}"
-        item = {"keyword_id": keyword_id, "user_id": user_id, "keyword": keyword, "broadcaster_id": broadcaster_id, "status": "active"}
+        item = {"keyword_id": keyword_id, "user_id": user_id, "keyword": keyword, "broadcaster_id": broadcaster_id, "status": "active", "created_at": iso(utcnow())}
         self._keywords[keyword_id] = item
         return self._keyword_item(item)
 
