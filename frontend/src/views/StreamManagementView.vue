@@ -1,16 +1,18 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, toRefs } from 'vue'
 import { Radio, Tag, Plus, X, Trash2, StopCircle } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 
-const { state, notify } = useSession()
+const { state, notify, usePageDraft } = useSession()
 
 const streams = ref([])
 const tags = ref([])
 
-const streamForm = ref({ title: '', game_name: 'Valorant' })
-const tagForm = ref({ tag_name: '', description: '' })
+const { streamForm, tagForm } = toRefs(usePageDraft('streams', {
+  streamForm: { title: '', game_name: 'Valorant' },
+  tagForm: { tag_name: '', description: '' },
+}).value)
 const selectedTagByStream = ref({})
 
 async function load() {

@@ -1,13 +1,15 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, toRefs } from 'vue'
 import { Plus, Trash2, Pause, Play, ExternalLink } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 
-const { state, broadcasters, navigate, notify } = useSession()
+const { state, broadcasters, navigate, notify, usePageDraft } = useSession()
 
-const newKeyword = ref('')
-const scopeBroadcasterId = ref('')
+const { newKeyword, scopeBroadcasterId } = toRefs(usePageDraft('keywords', {
+  newKeyword: '',
+  scopeBroadcasterId: '',
+}).value)
 const data = ref({ summary: { tracked_keywords: 0 }, items: [] })
 
 async function load() {

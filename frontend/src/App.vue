@@ -12,7 +12,7 @@ import KeywordTrackingView from './views/KeywordTrackingView.vue'
 import AnalyticsView from './views/AnalyticsView.vue'
 import StreamManagementView from './views/StreamManagementView.vue'
 
-const { state, setUsers } = useSession()
+const { state, sessionReady, initializeUsers } = useSession()
 
 const views = {
   dashboard: DashboardView,
@@ -25,25 +25,40 @@ const views = {
 }
 
 const currentViewComponent = computed(() => views[state.currentPage] || DashboardView)
+// Identity changes discard the old page instance, including any pending responses.
+const identityKey = computed(() => JSON.stringify([state.role, state.broadcasterId, state.viewerUserId]))
 
-onMounted(async () => {
-  try {
-    const res = await api.getUsers()
-    const list = Array.isArray(res) ? res : res?.users || res?.items || []
-    setUsers(list)
-  } catch (err) {
-    console.warn('Initial user sync skipped:', err)
-  }
-})
+function loadIdentities() {
+  return initializeUsers(api.getUsers)
+}
+
+onMounted(loadIdentities)
 </script>
 
 <template>
   <div class="min-h-screen bg-[#0E0E12] text-zinc-100 flex">
-    <SidebarNav />
+    <SidebarNav v-if="sessionReady" />
 
     <main class="flex-1 min-w-0 p-6 md:p-8 lg:p-10 overflow-y-auto max-h-screen">
       <div class="max-w-7xl mx-auto">
-        <component :is="currentViewComponent" />
+        <component v-if="sessionReady" :is="currentViewComponent" :key="identityKey" />
+        <section v-else class="rounded-xl border border-zinc-800 bg-[#13131A] p-6" aria-live="polite">
+          <p v-if="state.identityStatus === 'idle' || state.identityStatus === 'loading'" role="status">
+            Loading identities…
+          </p>
+          <template v-else>
+            <p role="alert" class="text-rose-200">
+              {{ state.identityError || 'Please select a valid channel and user before loading page data.' }}
+            </p>
+            <button
+              type="button"
+              class="mt-4 rounded-lg bg-[#9146FF] px-4 py-2 text-sm font-medium"
+              @click="loadIdentities"
+            >
+              Retry
+            </button>
+          </template>
+        </section>
       </div>
     </main>
 

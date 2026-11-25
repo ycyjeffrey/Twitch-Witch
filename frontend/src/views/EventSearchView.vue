@@ -5,9 +5,9 @@ import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import EventBadge from '../components/EventBadge.vue'
 
-const { state, broadcasters, notify } = useSession()
+const { state, broadcasters, notify, usePageDraft } = useSession()
 
-const filters = ref({
+const filters = usePageDraft('events', {
   query: '',
   broadcaster_id: '',
   event_type: '',

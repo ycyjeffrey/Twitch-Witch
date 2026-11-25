@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue'
+import { ref, watch, onMounted, computed, toRefs } from 'vue'
 import { Line, Bar } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -20,10 +20,9 @@ import FollowerChangesDrawer from '../components/FollowerChangesDrawer.vue'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Filler, Tooltip, Legend)
 
-const { state } = useSession()
+const { state, usePageDraft } = useSession()
 
-const subTab = ref('overview')
-const period = ref('7d')
+const { subTab, period } = toRefs(usePageDraft('analytics', { subTab: 'overview', period: '7d' }).value)
 const drawerOpen = ref(false)
 const followerChanges = ref({ new_count: 0, lost_count: 0, net_change: 0, new_followers: [], lost_followers: [] })
 

@@ -1,15 +1,14 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, toRefs } from 'vue'
 import { BookmarkMinus } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import EventBadge from '../components/EventBadge.vue'
 import ThreadModal from '../components/ThreadModal.vue'
 
-const { state, notify } = useSession()
+const { state, notify, usePageDraft } = useSession()
 
-const activeTab = ref('all')
-const sortBy = ref('collected_at')
+const { activeTab, sortBy } = toRefs(usePageDraft('collections', { activeTab: 'all', sortBy: 'collected_at' }).value)
 const data = ref({ total: 0, items: [] })
 const threadOpen = ref(false)
 const activeThread = ref({ nodes: [] })

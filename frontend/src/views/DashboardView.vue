@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue'
+import { ref, watch, onMounted, computed, toRefs } from 'vue'
 import { Line } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -17,8 +17,8 @@ import EventBadge from '../components/EventBadge.vue'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
-const { state, navigate } = useSession()
-const period = ref('7d')
+const { state, navigate, usePageDraft } = useSession()
+const { period } = toRefs(usePageDraft('dashboard', { period: '7d' }).value)
 const data = ref({
   metrics: {
     total_events: { value: 0, change_pct: 0 },
