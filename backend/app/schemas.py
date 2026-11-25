@@ -295,11 +295,49 @@ class DaySummary(BaseModel):
     follows: int
 
 
+class QuantityMetric(BaseModel):
+    value: int | None
+    change_pct: float | None
+
+
+class AverageMetric(BaseModel):
+    value: float
+    change_pct: float
+
+
+class OverviewMetrics(DashboardMetrics):
+    total_bits: QuantityMetric
+    avg_messages_per_day: AverageMetric
+
+
+class DailyBits(BaseModel):
+    date: date
+    label: str
+    bits: int | None
+
+
+class SubscriptionTier(BaseModel):
+    tier: str
+    tier_code: str | None
+    count: int
+
+
+class GiftStats(BaseModel):
+    total_gifted: int | None
+    top_gifter: str | None
+    top_gifter_count: int | None
+    avg_gift_batch: float | None
+
+
 class OverviewResponse(BaseModel):
     broadcaster_id: str
     period: Period
-    metrics: DashboardMetrics
+    metrics: OverviewMetrics
     daily_messages: list[DailyActivity]
+    daily_follows: list[DailyActivity]
+    daily_bits: list[DailyBits]
+    subscription_distribution: list[SubscriptionTier]
+    gift_stats: GiftStats
     event_distribution: list[EventDistribution]
     today: DaySummary
     yesterday: DaySummary
