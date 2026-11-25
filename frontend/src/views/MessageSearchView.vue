@@ -3,6 +3,7 @@ import { ref, watch, onMounted } from 'vue'
 import { Search, Bookmark } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useCollectionActions } from '../composables/useCollectionActions'
 import ThreadModal from '../components/ThreadModal.vue'
 
 const { state, broadcasters, viewers, notify, usePageDraft } = useSession()
@@ -19,6 +20,13 @@ const results = ref({ total: 0, items: [] })
 const threadOpen = ref(false)
 const activeThread = ref({ nodes: [] })
 
+const { toggleCollect } = useCollectionActions({
+  getUserId: () => state.viewerUserId,
+  getItems: () => results.value.items,
+  getNodes: () => activeThread.value.nodes || [],
+  notify,
+})
+
 async function runSearch() {
   results.value = await api.searchMessages({
     ...filters.value,
@@ -31,18 +39,6 @@ async function openThread(eventId) {
     viewer_user_id: state.viewerUserId,
   })
   threadOpen.value = true
-}
-
-async function toggleCollect(item) {
-  if (item.is_collected) {
-    await api.removeCollection(item.event_id, { user_id: state.viewerUserId })
-    item.is_collected = false
-    notify('Removed message from Collections', 'info')
-  } else {
-    await api.addCollection({ user_id: state.viewerUserId, event_id: item.event_id })
-    item.is_collected = true
-    notify('Saved message to Collections!', 'success')
-  }
 }
 
 watch(() => [state.viewerUserId, state.refreshTick], runSearch)
