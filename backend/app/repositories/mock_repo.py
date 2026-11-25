@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from .base import RepositoryError
+from .follow_duration import follow_days
 
 UTC = timezone.utc
 
@@ -297,10 +298,16 @@ class MockRepository:
             and (not event_type or event["event_type"] == event_type)
             and (not query or query in f'{event["user_name"]} {event["summary"]}'.casefold())
         ]
-        follows = [instant(item["occurred_at"]) for item in items if item["event_type"] == "follow"]
+        start, end = self._bounds(start_date, end_date)
+        relations = {(item["user_id"], item["broadcaster_id"]) for item in items if item["user_id"] is not None}
+        history = [
+            event for event in self._events.values()
+            if (event["user_id"], event["broadcaster_id"]) in relations
+            and event["event_type"] in ("follow", "unfollow")
+        ]
         subs = sum(item["event_type"] == "sub" for item in items)
         statistics = {
-            "follow_days": max(0, (utcnow() - min(follows)).days) if follows else 0,
+            "follow_days": follow_days(history, utcnow(), start, end),
             "sub_months_est": subs, "total_subscriptions": subs,
             "total_bits": sum(item["bits"] or 0 for item in items),
             "total_gifted_subs": sum(item["gift_total"] or 0 for item in items),
