@@ -11,6 +11,7 @@ from pymongo.errors import PyMongoError
 
 from ..db import get_mongo_db, get_pg_pool
 from .base import RepositoryError
+from .follow_duration import follow_days
 
 UTC = timezone.utc
 KINDS = {
@@ -241,18 +242,25 @@ class DatabaseRepository:
                 SELECT * FROM scoped WHERE user_name || ' ' || summary ILIKE %s
             ), page AS (
                 SELECT * FROM matched ORDER BY occurred_at DESC, event_id DESC LIMIT %s OFFSET %s
+            ), relations AS (
+                SELECT DISTINCT user_id, broadcaster_id FROM matched WHERE user_id IS NOT NULL
+            ), history AS (
+                SELECT h.event_id, h.user_id, h.broadcaster_id, h.event_type, h.occurred_at
+                FROM event h JOIN relations r
+                  ON h.user_id = r.user_id AND h.broadcaster_id = r.broadcaster_id
+                WHERE h.event_type IN ('follow', 'unfollow')
             )
             SELECT COUNT(*) AS total,
                 COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY occurred_at DESC, event_id DESC)
                           FROM page), '[]'::jsonb) AS items,
-                MIN(occurred_at) FILTER (WHERE event_type = 'follow') AS first_follow,
+                COALESCE((SELECT jsonb_agg(to_jsonb(history)) FROM history), '[]'::jsonb) AS follow_history,
                 COUNT(*) FILTER (WHERE event_type = 'sub') AS total_subscriptions,
                 COALESCE(SUM(bits), 0) AS total_bits,
                 COALESCE(SUM(gift_total), 0) AS total_gifted_subs
             FROM matched
         """, [viewer_user_id, *params, literal_pattern(query), limit, offset]).fetchone()
         return {"total": result["total"], "items": result["items"], "statistics": {
-            "follow_days": max(0, (now() - result["first_follow"]).days) if result["first_follow"] else 0,
+            "follow_days": follow_days(result["follow_history"], now(), start, end),
             "sub_months_est": result["total_subscriptions"],
             **{key: result[key] for key in ("total_subscriptions", "total_bits", "total_gifted_subs")},
         }}
