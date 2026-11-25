@@ -13,7 +13,13 @@ async function http(path, options = {}) {
     let detail = `HTTP ${res.status}`
     try {
       const err = await res.json()
-      detail = err.detail || detail
+      if (typeof err.detail === 'string') {
+        detail = err.detail || detail
+      } else if (Array.isArray(err.detail)) {
+        detail = err.detail.map((issue) =>
+          [issue.loc?.join('.'), issue.msg].filter(Boolean).join(': ')
+        ).filter(Boolean).join('; ') || detail
+      }
     } catch {
       // ignore parse error
     }

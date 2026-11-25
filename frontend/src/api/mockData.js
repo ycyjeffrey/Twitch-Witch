@@ -324,7 +324,7 @@ export const mockApi = {
     }
   },
 
-  async searchMessages({ keyword = '', broadcaster_id = '', chatter_id = '', start_date = '', end_date = '', viewer_user_id = 'u_viewer_01' } = {}) {
+  async searchMessages({ keyword = '', broadcaster_id = '', chatter_id = '', start_date = '', end_date = '', viewer_user_id = 'u_viewer_01', limit = 30, offset = 0 } = {}) {
     if (keyword.trim()) {
       const existing = mockSearchLogs.find((k) => k.keyword.toLowerCase() === keyword.trim().toLowerCase())
       if (existing) existing.count += 1
@@ -341,13 +341,15 @@ export const mockApi = {
         return true
       })
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
-      .map((m) => ({
+
+    return {
+      total: filtered.length,
+      items: filtered.slice(offset, offset + limit).map((m) => ({
         ...m,
         has_thread: hasThread(m.event_id),
         is_collected: isCollectedBy(viewer_user_id, m.event_id),
-      }))
-
-    return { total: filtered.length, items: filtered }
+      })),
+    }
   },
 
   async getMessageThread(eventId, { viewer_user_id = 'u_viewer_01' } = {}) {
@@ -375,7 +377,7 @@ export const mockApi = {
     return { root_event_id: root.event_id, focal_event_id: id, nodes }
   },
 
-  async searchEvents({ role = 'broadcaster', viewer_user_id = 'u_viewer_01', broadcaster_id = '', event_type = '', query = '', start_date = '', end_date = '' } = {}) {
+  async searchEvents({ role = 'broadcaster', viewer_user_id = 'u_viewer_01', broadcaster_id = '', event_type = '', query = '', start_date = '', end_date = '', limit = 30, offset = 0 } = {}) {
     const q = query.trim().toLowerCase()
     const filtered = mockEvents
       .filter((e) => {
@@ -388,10 +390,6 @@ export const mockApi = {
         return true
       })
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
-      .map((e) => ({
-        ...e,
-        is_collected: isCollectedBy(viewer_user_id, e.event_id),
-      }))
 
     const totalBits = filtered.reduce((acc, e) => acc + (e.bits || 0), 0)
     const totalGifted = filtered.reduce((acc, e) => acc + (e.gift_total || 0), 0)
@@ -399,7 +397,10 @@ export const mockApi = {
 
     return {
       total: filtered.length,
-      items: filtered,
+      items: filtered.slice(offset, offset + limit).map((e) => ({
+        ...e,
+        is_collected: isCollectedBy(viewer_user_id, e.event_id),
+      })),
       statistics: {
         follow_days: filtered.some((e) => e.event_type === 'follow') ? 185 : 0,
         sub_months_est: totalSubs > 0 ? totalSubs * 2 : 0,

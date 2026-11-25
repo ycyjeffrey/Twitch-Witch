@@ -3,6 +3,8 @@ import { ref, watch, onMounted } from 'vue'
 import { Search, Bookmark } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useSearchPagination } from '../composables/useSearchPagination'
+import SearchPagination from '../components/SearchPagination.vue'
 import EventBadge from '../components/EventBadge.vue'
 
 const { state, broadcasters, notify } = useSession()
@@ -15,7 +17,9 @@ const filters = ref({
   end_date: '',
 })
 
-const data = ref({
+const {
+  data, page, pageSize, loading, error, runSearch: search, changePage, retry,
+} = useSearchPagination(api.searchEvents, () => ({
   total: 0,
   items: [],
   statistics: {
@@ -25,12 +29,12 @@ const data = ref({
     total_bits: 0,
     total_gifted_subs: 0,
   },
-})
+}), notify)
 
-async function runSearch() {
+function runSearch() {
   const effectiveBroadcaster =
     state.role === 'broadcaster' ? filters.value.broadcaster_id || state.broadcasterId : filters.value.broadcaster_id
-  data.value = await api.searchEvents({
+  return search({
     role: state.role,
     viewer_user_id: state.viewerUserId,
     broadcaster_id: effectiveBroadcaster,
@@ -53,7 +57,7 @@ async function toggleCollect(ev) {
   }
 }
 
-watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
+watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch, { flush: 'sync' })
 onMounted(runSearch)
 
 function formatTime(iso) {
@@ -149,12 +153,19 @@ function formatTime(iso) {
       <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-bold text-white">Event Results</h2>
-          <span class="text-sm text-zinc-400">{{ data.total }} results</span>
+          <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ data.total }} results</span>
         </div>
 
-        <div v-if="data.items.length === 0" class="text-sm text-zinc-400 py-8 text-center">
-          No events matched your filters.
-        </div>
+        <SearchPagination
+          :total="data.total"
+          :count="data.items.length"
+          :page="page"
+          :page-size="pageSize"
+          :loading="loading"
+          :error="error"
+          @change-page="changePage"
+          @retry="retry"
+        />
 
         <div class="space-y-3">
           <div
@@ -188,7 +199,7 @@ function formatTime(iso) {
       </div>
 
       <!-- Right Statistics Summary (Figma Page 13) -->
-      <div class="lg:col-span-7 space-y-4">
+      <div v-if="!loading && !error" class="lg:col-span-7 space-y-4">
         <h2 class="text-lg font-bold text-white px-1">Statistic</h2>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
