@@ -13,7 +13,13 @@ async function http(path, options = {}) {
     let detail = `HTTP ${res.status}`
     try {
       const err = await res.json()
-      detail = err.detail || detail
+      if (typeof err.detail === 'string') {
+        detail = err.detail || detail
+      } else if (Array.isArray(err.detail)) {
+        detail = err.detail.map((issue) =>
+          [issue.loc?.join('.'), issue.msg].filter(Boolean).join(': ')
+        ).filter(Boolean).join('; ') || detail
+      }
     } catch {
       // ignore parse error
     }
@@ -154,43 +160,10 @@ export const api = {
       ? mockApi.detachStreamTag(streamId, tagId)
       : http(`/streams/${streamId}/tags/${tagId}${qs(params)}`, { method: 'DELETE' }),
 
-  getAnalyticsOverview: async (params) => {
-    if (API_MODE === 'mock') return mockApi.getAnalyticsOverview(params)
-    const res = await http(`/analytics/overview${qs(params)}`)
-    const m = res.metrics || {}
-    const totalSubs = m.total_subscriptions?.value || 1
-    const tier1 = Math.round(totalSubs * 0.75)
-    const tier2 = Math.round(totalSubs * 0.18)
-    const tier3 = Math.max(0, totalSubs - tier1 - tier2)
-    return {
-      ...res,
-      metrics: {
-        ...m,
-        total_followers: m.total_followers || m.followers || m.total_follows || { value: 0, change_pct: 0 },
-        total_subscribers: m.total_subscribers || m.total_subscriptions || { value: 0, change_pct: 0 },
-        bits_cheered: m.bits_cheered || m.total_bits || { value: res.today?.bits ?? 0, change_pct: 0 },
-        avg_messages_per_day: m.avg_messages_per_day || {
-          value: Math.round((m.messages?.value || 0) / Math.max(1, (res.daily_messages || []).length)),
-          change_pct: m.messages?.change_pct ?? 0,
-        },
-      },
-      follower_trend: res.follower_trend || res.daily_messages || [],
-      bits_activity:
-        res.bits_activity ||
-        (res.event_distribution || []).map((e) => ({ label: e.event_type, bits: e.count })),
-      subscription_distribution: res.subscription_distribution || [
-        { tier: 'Tier 1 ($4.99)', count: tier1 },
-        { tier: 'Tier 2 ($9.99)', count: tier2 },
-        { tier: 'Tier 3 ($24.99)', count: tier3 },
-      ],
-      gift_stats: res.gift_stats ||
-        res.gift_subscription_stats || {
-          total_gifted: (res.event_distribution || []).find((e) => e.event_type === 'gifting_sub')?.count || 0,
-          top_gifter: 'Community',
-          avg_gift_batch: 5,
-        },
-    }
-  },
+  getAnalyticsOverview: (params) =>
+    API_MODE === 'mock'
+      ? mockApi.getAnalyticsOverview(params)
+      : http(`/analytics/overview${qs(params)}`),
 
   getFollowerChanges: async (params) => {
     if (API_MODE === 'mock') return mockApi.getFollowerChanges(params)

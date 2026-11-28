@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue'
+import { ref, watch, onMounted, computed, toRefs } from 'vue'
 import { Line, Bar } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -20,24 +20,23 @@ import FollowerChangesDrawer from '../components/FollowerChangesDrawer.vue'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Filler, Tooltip, Legend)
 
-const { state } = useSession()
+const { state, usePageDraft } = useSession()
 
-const subTab = ref('overview')
-const period = ref('7d')
+const { subTab, period } = toRefs(usePageDraft('analytics', { subTab: 'overview', period: '7d' }).value)
 const drawerOpen = ref(false)
 const followerChanges = ref({ new_count: 0, lost_count: 0, net_change: 0, new_followers: [], lost_followers: [] })
 
 const overview = ref({
   metrics: {
-    total_followers: { value: 0, change_pct: 0 },
-    total_subscribers: { value: 0, change_pct: 0 },
-    bits_cheered: { value: 0, change_pct: 0 },
+    followers: { value: 0, change_pct: 0 },
+    total_subscriptions: { value: 0, change_pct: 0 },
+    total_bits: { value: 0, change_pct: 0 },
     avg_messages_per_day: { value: 0, change_pct: 0 },
   },
-  follower_trend: [],
-  bits_activity: [],
+  daily_follows: [],
+  daily_bits: [],
   subscription_distribution: [],
-  gift_stats: { total_gifted: 0, top_gifter: '-', avg_gift_batch: 0 },
+  gift_stats: { total_gifted: 0, top_gifter: null, avg_gift_batch: null },
 })
 
 const interactions = ref({
@@ -55,20 +54,7 @@ async function loadOverview() {
     broadcaster_id: state.broadcasterId,
     period: period.value,
   })
-  const m = res.metrics || {}
-  overview.value = {
-    ...res,
-    metrics: {
-      total_followers: m.total_followers || m.total_follows || { value: 0, change_pct: 0 },
-      total_subscribers: m.total_subscribers || m.total_subscriptions || { value: 0, change_pct: 0 },
-      bits_cheered: m.bits_cheered || m.total_bits || { value: 0, change_pct: 0 },
-      avg_messages_per_day: m.avg_messages_per_day || { value: 0, change_pct: 0 },
-    },
-    follower_trend: res.follower_trend || res.message_activity || [],
-    bits_activity: res.bits_activity || [],
-    subscription_distribution: res.subscription_distribution || [],
-    gift_stats: res.gift_stats || res.gift_subscription_stats || { total_gifted: 0, top_gifter: '-', avg_gift_batch: 0 },
-  }
+  overview.value = res
 }
 
 async function openFollowerDrawer() {
@@ -144,11 +130,11 @@ watch(selectedStreamId, loadStreamTimeline)
 onMounted(loadAll)
 
 const followerChartData = computed(() => ({
-  labels: overview.value.follower_trend.map((d) => d.label),
+  labels: overview.value.daily_follows.map((d) => d.label),
   datasets: [
     {
-      label: 'Followers',
-      data: overview.value.follower_trend.map((d) => d.count),
+      label: 'Recorded follow events',
+      data: overview.value.daily_follows.map((d) => d.count),
       borderColor: '#10B981',
       backgroundColor: 'rgba(16, 185, 129, 0.14)',
       borderWidth: 3,
@@ -159,11 +145,11 @@ const followerChartData = computed(() => ({
 }))
 
 const bitsChartData = computed(() => ({
-  labels: overview.value.bits_activity.map((d) => d.label),
+  labels: overview.value.daily_bits.map((d) => d.label),
   datasets: [
     {
-      label: 'Bits',
-      data: overview.value.bits_activity.map((d) => d.bits),
+      label: 'Recorded Bits (quantity)',
+      data: overview.value.daily_bits.map((d) => d.bits),
       backgroundColor: '#F59E0B',
       borderRadius: 8,
     },
@@ -215,8 +201,9 @@ const baseChartOpts = {
 }
 
 const totalTierSubs = computed(() =>
-  overview.value.subscription_distribution.reduce((acc, s) => acc + s.count, 0) || 1
+  overview.value.subscription_distribution.reduce((acc, s) => acc + s.count, 0)
 )
+const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / totalTierSubs.value) : 0
 </script>
 
 <template>
@@ -262,10 +249,14 @@ const totalTierSubs = computed(() =>
 
     <!-- TAB 1: Channel Overview (Figma Pages 16-18) -->
     <div v-if="subTab === 'overview'" class="space-y-6">
+      <p class="text-sm text-zinc-400">
+        Recorded events in the selected UTC period, not current follower/subscriber membership.
+        Membership totals and monetary revenue are unavailable. Missing quantities are shown as N/A.
+      </p>
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-xl p-5 flex flex-col justify-between min-h-[126px]">
           <div class="flex items-center justify-between">
-            <span class="text-sm text-zinc-400 font-medium">Total Followers</span>
+            <span class="text-sm text-zinc-400 font-medium">Recorded Follow Events</span>
             <button
               type="button"
               class="text-xs font-semibold text-[#A970FF] hover:underline"
@@ -275,22 +266,22 @@ const totalTierSubs = computed(() =>
             </button>
           </div>
           <div class="text-3xl font-bold tracking-tight text-white my-2">
-            {{ overview.metrics.total_followers.value.toLocaleString() }}
+            {{ overview.metrics.followers.value.toLocaleString() }}
           </div>
-          <div class="text-xs font-medium text-emerald-400">
-            +{{ overview.metrics.total_followers.change_pct.toFixed(1) }}% vs previous period
+          <div class="text-xs font-medium" :class="overview.metrics.followers.change_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+            {{ overview.metrics.followers.change_pct >= 0 ? '+' : '' }}{{ overview.metrics.followers.change_pct.toFixed(1) }}% vs previous period
           </div>
         </div>
 
         <StatCard
-          title="Total Subscribers"
-          :value="overview.metrics.total_subscribers.value"
-          :change-pct="overview.metrics.total_subscribers.change_pct"
+          title="Recorded Subscription Events"
+          :value="overview.metrics.total_subscriptions.value"
+          :change-pct="overview.metrics.total_subscriptions.change_pct"
         />
         <StatCard
-          title="Bits Cheered"
-          :value="overview.metrics.bits_cheered.value"
-          :change-pct="overview.metrics.bits_cheered.change_pct"
+          title="Recorded Bits (Quantity)"
+          :value="overview.metrics.total_bits.value ?? 'N/A'"
+          :change-pct="overview.metrics.total_bits.change_pct"
         />
         <StatCard
           title="Avg Messages / Day"
@@ -301,14 +292,14 @@ const totalTierSubs = computed(() =>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white mb-4">Follower Trend</h2>
+          <h2 class="text-lg font-bold text-white mb-4">Daily Recorded Follow Events</h2>
           <div class="h-64">
             <Line :data="followerChartData" :options="baseChartOpts" />
           </div>
         </div>
 
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white mb-4">Bits Activity</h2>
+          <h2 class="text-lg font-bold text-white mb-4">Daily Recorded Bits</h2>
           <div class="h-64">
             <Bar :data="bitsChartData" :options="baseChartOpts" />
           </div>
@@ -317,37 +308,39 @@ const totalTierSubs = computed(() =>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
-          <h2 class="text-lg font-bold text-white">Subscription Distribution</h2>
+          <h2 class="text-lg font-bold text-white">Recorded Subscription Events by Tier</h2>
+          <p v-if="totalTierSubs === 0" class="text-sm text-zinc-400">No subscription events recorded in this period.</p>
           <div v-for="tier in overview.subscription_distribution" :key="tier.tier" class="space-y-1.5">
             <div class="flex justify-between text-xs text-zinc-300">
               <span class="font-semibold">{{ tier.tier }}</span>
-              <span>{{ tier.count.toLocaleString() }} ({{ Math.round((tier.count / totalTierSubs) * 100) }}%)</span>
+              <span>{{ tier.count.toLocaleString() }} ({{ tierPercent(tier.count) }}%)</span>
             </div>
             <div class="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden">
               <div
                 class="h-full bg-[#9146FF] rounded-full"
-                :style="{ width: `${Math.round((tier.count / totalTierSubs) * 100)}%` }"
+                :style="{ width: `${tierPercent(tier.count)}%` }"
               />
             </div>
           </div>
         </div>
 
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 flex flex-col justify-between">
-          <h2 class="text-lg font-bold text-white mb-4">Gift Subscription Stats</h2>
+          <h2 class="text-lg font-bold text-white mb-4">Recorded Gift Subscription Stats</h2>
           <div class="grid grid-cols-3 gap-4">
             <div class="bg-[#252530] rounded-xl p-4">
-              <div class="text-xs text-zinc-400 mb-1">Total Gifted</div>
-              <div class="text-2xl font-bold text-fuchsia-300">{{ overview.gift_stats.total_gifted.toLocaleString() }}</div>
+              <div class="text-xs text-zinc-400 mb-1">Gifted Subscriptions (Quantity)</div>
+              <div class="text-2xl font-bold text-fuchsia-300">{{ overview.gift_stats.total_gifted?.toLocaleString() ?? 'N/A' }}</div>
             </div>
             <div class="bg-[#252530] rounded-xl p-4">
-              <div class="text-xs text-zinc-400 mb-1">Top Gifter</div>
-              <div class="text-xl font-bold text-white truncate">{{ overview.gift_stats.top_gifter }}</div>
+              <div class="text-xs text-zinc-400 mb-1">Top Identified Gifter</div>
+              <div class="text-xl font-bold text-white truncate">{{ overview.gift_stats.top_gifter ?? 'N/A' }}</div>
             </div>
             <div class="bg-[#252530] rounded-xl p-4">
-              <div class="text-xs text-zinc-400 mb-1">Avg Batch</div>
-              <div class="text-2xl font-bold text-purple-300">{{ overview.gift_stats.avg_gift_batch }}</div>
+              <div class="text-xs text-zinc-400 mb-1">Subscriptions / Gift Event</div>
+              <div class="text-2xl font-bold text-purple-300">{{ overview.gift_stats.avg_gift_batch ?? 'N/A' }}</div>
             </div>
           </div>
+          <p class="text-xs text-zinc-400 mt-3">Top gifter excludes anonymous or unidentified senders; N/A when none can be ranked. Average batch is N/A when no gift events are recorded.</p>
         </div>
       </div>
     </div>

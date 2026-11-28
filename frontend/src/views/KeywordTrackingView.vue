@@ -1,13 +1,15 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, toRefs } from 'vue'
 import { Plus, Trash2, Pause, Play, ExternalLink } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 
-const { state, broadcasters, navigate, notify } = useSession()
+const { state, broadcasters, navigate, notify, usePageDraft } = useSession()
 
-const newKeyword = ref('')
-const scopeBroadcasterId = ref('')
+const { newKeyword, scopeBroadcasterId } = toRefs(usePageDraft('keywords', {
+  newKeyword: '',
+  scopeBroadcasterId: '',
+}).value)
 const data = ref({ summary: { tracked_keywords: 0 }, items: [] })
 
 async function load() {
@@ -61,7 +63,9 @@ watch(() => [state.viewerUserId, state.refreshTick], load)
 onMounted(load)
 
 function formatDate(iso) {
-  return iso ? iso.slice(0, 10) : ''
+  if (!iso) return 'Unknown'
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toISOString().slice(0, 10)
 }
 </script>
 
@@ -141,7 +145,7 @@ function formatDate(iso) {
                 </span>
               </div>
               <p class="text-xs text-zinc-400 mt-1">
-                Scope: <strong class="text-zinc-200">{{ kw.broadcaster_name }}</strong> · Added {{ formatDate(kw.created_at) }}
+                Scope: <strong class="text-zinc-200">{{ kw.broadcaster_id ? kw.broadcaster_name : 'All Broadcasters' }}</strong> · Added {{ formatDate(kw.created_at) }}
               </p>
             </div>
 

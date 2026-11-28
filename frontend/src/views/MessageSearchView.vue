@@ -3,11 +3,14 @@ import { ref, watch, onMounted } from 'vue'
 import { Search, Bookmark } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useCollectionActions } from '../composables/useCollectionActions'
+import { useSearchPagination } from '../composables/useSearchPagination'
+import SearchPagination from '../components/SearchPagination.vue'
 import ThreadModal from '../components/ThreadModal.vue'
 
-const { state, broadcasters, viewers, notify } = useSession()
+const { state, broadcasters, viewers, notify, usePageDraft } = useSession()
 
-const filters = ref({
+const filters = usePageDraft('messages', {
   keyword: '',
   broadcaster_id: '',
   chatter_id: '',
@@ -15,12 +18,21 @@ const filters = ref({
   end_date: '',
 })
 
-const results = ref({ total: 0, items: [] })
+const {
+  data: results, page, pageSize, loading, error, runSearch: search, changePage, retry,
+} = useSearchPagination(api.searchMessages, () => ({ total: 0, items: [] }), notify)
 const threadOpen = ref(false)
 const activeThread = ref({ nodes: [] })
 
-async function runSearch() {
-  results.value = await api.searchMessages({
+const { toggleCollect } = useCollectionActions({
+  getUserId: () => state.viewerUserId,
+  getItems: () => results.value.items,
+  getNodes: () => activeThread.value.nodes || [],
+  notify,
+})
+
+function runSearch() {
+  return search({
     ...filters.value,
     viewer_user_id: state.viewerUserId,
   })
@@ -33,19 +45,7 @@ async function openThread(eventId) {
   threadOpen.value = true
 }
 
-async function toggleCollect(item) {
-  if (item.is_collected) {
-    await api.removeCollection(item.event_id, { user_id: state.viewerUserId })
-    item.is_collected = false
-    notify('Removed message from Collections', 'info')
-  } else {
-    await api.addCollection({ user_id: state.viewerUserId, event_id: item.event_id })
-    item.is_collected = true
-    notify('Saved message to Collections!', 'success')
-  }
-}
-
-watch(() => [state.viewerUserId, state.refreshTick], runSearch)
+watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch, { flush: 'sync' })
 onMounted(() => {
   if (state.messageSearchKeyword) {
     filters.value.keyword = state.messageSearchKeyword
@@ -139,12 +139,19 @@ function formatTime(iso) {
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between">
         <h2 class="text-lg font-bold text-white">Search Results</h2>
-        <span class="text-sm text-zinc-400">{{ results.total }} results</span>
+        <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ results.total }} results</span>
       </div>
 
-      <div v-if="results.items.length === 0" class="text-sm text-zinc-400 py-8 text-center">
-        No messages matched your current filters.
-      </div>
+      <SearchPagination
+        :total="results.total"
+        :count="results.items.length"
+        :page="page"
+        :page-size="pageSize"
+        :loading="loading"
+        :error="error"
+        @change-page="changePage"
+        @retry="retry"
+      />
 
       <div class="space-y-3">
         <div

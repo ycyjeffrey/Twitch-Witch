@@ -177,6 +177,7 @@
 
 ### 2.6 Keyword Tracking（關鍵字追蹤）
 - **`GET /api/keywords?user_id={uid}`**
+  - 每個項目另含 `created_at`（真實建立時間，UTC）；全域 `broadcaster_id`／`broadcaster_name` 為 `null`，由前端顯示 All Broadcasters。
   - 回傳：
     ```json
     {
@@ -218,6 +219,8 @@
 ### 2.8 Analytics & Channel Interaction Extensions（頻道互動分析）
 - **`GET /api/analytics/overview?broadcaster_id={id}&period=7d|15d|30d`**
   - 回傳 Figma `Analytics` 頁面所需的 4 大指標、每日訊息折線圖、5 類事件分佈長條圖、今昨日摘要，以及 `follower_changes`（新增／流失／淨增追隨者名單）。
+  - 指標僅代表選定 UTC 期間內已收錄事件，不是目前追隨／訂閱會員總數或金額。新增 `metrics.total_bits`、`metrics.avg_messages_per_day`、`daily_follows`、`daily_bits`、`subscription_distribution` 與 `gift_stats`。
+  - `gift_stats.total_gifted` 按贈訂份數加總，`avg_gift_batch` 為每筆贈訂事件平均份數；層級依真實紀錄統計。缺少數量或無可辨識贈送者時對應欄位為 `null`，不補示範值。
 - **`GET /api/analytics/stream-timeline/{stream_id}?bucket_minutes=5`**（延伸互動分析 1：單場直播高光時間軸）
   - 回傳每 N 分鐘的聊天訊息數、回覆訊息數、Bits 數與訂閱／追隨峰值，自動標註互動高光時刻（Highlight Buckets）。
 - **`GET /api/analytics/tag-performance?broadcaster_id={id}`**（延伸互動分析 2：自訂 Tag 與遊戲分類成效比較）
