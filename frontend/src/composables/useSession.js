@@ -1,6 +1,6 @@
 import { reactive, computed, ref, watch, onBeforeUnmount } from 'vue'
 
-export const GUEST_PAGES = Object.freeze(['messages', 'events'])
+export const GUEST_PAGES = Object.freeze(['messages'])
 
 export const ROLE_PAGES = Object.freeze({
   guest: GUEST_PAGES,
@@ -48,6 +48,7 @@ const state = reactive({
   authenticated: false,
   authUser: null,
   twitchConfigured: false,
+  twitchConnectionsUrl: 'https://www.twitch.tv/settings/connections',
   eventsubStatus: '',
   viewerUserId: '',
   broadcasterId: '',
@@ -110,9 +111,7 @@ export function useSession() {
     () => state.users.find((u) => u.user_id === state.viewerUserId)
   )
   const isBroadcasterAuthorized = computed(() => Boolean(state.authenticated && state.authUser?.is_broadcaster))
-  const sessionReady = computed(
-    () => state.identityStatus === 'ready' && !!activeBroadcaster.value && !!activeViewer.value
-  )
+  const sessionReady = computed(() => state.identityStatus === 'ready')
 
   function usePageDraft(page, defaults) {
     const draft = ref(retainedPageDrafts.get(page) || defaults)
@@ -126,40 +125,34 @@ export function useSession() {
   }
 
   function setUsers(users) {
-    if (!Array.isArray(users) || users.length === 0) {
-      throw new Error('No users are available. Please retry after users have been loaded on the server.')
+    if (!Array.isArray(users)) {
+      throw new Error('The server returned an invalid user list.')
     }
     if (users.some((u) => !u || typeof u.user_id !== 'string' || !u.user_id.trim()
       || typeof u.is_broadcaster !== 'boolean')
       || new Set(users.map((u) => u.user_id)).size !== users.length) {
       throw new Error('The server returned an invalid user list.')
     }
-    const firstBc = users.find((u) => u.is_broadcaster)
-    if (!firstBc) {
-      throw new Error('No broadcaster is available. Please retry after a channel has been loaded on the server.')
-    }
     state.users = users
-    if (!users.some((u) => u.user_id === state.broadcasterId && u.is_broadcaster)) {
-      state.broadcasterId = firstBc.user_id
-    }
-    if (!users.some((u) => u.user_id === state.viewerUserId)) {
-      const firstViewer = users.find((u) => !u.is_broadcaster) || users[0]
-      state.viewerUserId = firstViewer.user_id
-    }
     state.identityError = ''
     state.identityStatus = 'ready'
   }
 
   function setAuth(authData, { switchToBroadcaster = false } = {}) {
-    state.authenticated = Boolean(authData?.authenticated)
-    state.authUser = authData?.user || null
+    state.authenticated = Boolean(authData?.authenticated && authData?.user)
+    state.authUser = state.authenticated ? authData.user : null
     state.twitchConfigured = Boolean(authData?.twitch_configured)
-
-    const isBc = Boolean(state.authenticated && state.authUser?.is_broadcaster)
+    if (authData?.twitch_connections_url) {
+      state.twitchConnectionsUrl = authData.twitch_connections_url
+    }
 
     if (state.authenticated && state.authUser) {
-      const uid = state.authUser.user_id
-      if (typeof uid === 'string' && uid.trim()) {
+      const isBc = Boolean(state.authUser.is_broadcaster)
+      const uid = typeof state.authUser.user_id === 'string' ? state.authUser.user_id.trim() : ''
+      state.viewerUserId = uid
+      state.broadcasterId = isBc ? uid : ''
+
+      if (uid) {
         const idx = state.users.findIndex((u) => u.user_id === uid)
         if (idx >= 0) {
           const existing = state.users[idx]
@@ -180,27 +173,22 @@ export function useSession() {
             ...state.users,
           ]
         }
-        state.viewerUserId = uid
-        if (isBc) {
-          state.broadcasterId = uid
-        }
       }
+
       if (isBc && switchToBroadcaster) {
         state.role = 'broadcaster'
         state.currentPage = 'dashboard'
+      } else if (!isBc) {
+        state.role = 'viewer'
+        state.eventsubStatus = ''
+        state.currentPage = resolvePageForRole('viewer', state.currentPage, true, false)
       }
-    }
-
-    if (!isBc) {
+    } else {
+      state.viewerUserId = ''
+      state.broadcasterId = ''
       state.eventsubStatus = ''
       state.role = 'viewer'
-      if (!state.users.some((u) => u.user_id === state.broadcasterId && u.is_broadcaster)) {
-        const firstBc = state.users.find((u) => u.is_broadcaster)
-        if (firstBc) {
-          state.broadcasterId = firstBc.user_id
-        }
-      }
-      state.currentPage = resolvePageForRole('viewer', state.currentPage, state.authenticated, false)
+      state.currentPage = resolvePageForRole('viewer', state.currentPage, false, false)
     }
   }
 

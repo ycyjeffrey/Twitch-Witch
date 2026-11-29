@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 import pytest
 
 
-def test_viewer_event_scope_and_statistics(client):
+def test_viewer_event_scope_and_statistics(client, login_as):
+    login_as("u_viewer1")
     response = client.get("/api/events", params={"role": "viewer", "viewer_user_id": "u_viewer1", "limit": 500})
     assert response.status_code == 200
     data = response.json()
@@ -13,7 +14,8 @@ def test_viewer_event_scope_and_statistics(client):
     assert data["statistics"]["total_subscriptions"] == sum(item["event_type"] == "sub" for item in data["items"])
 
 
-def test_broadcaster_events_include_anonymous_and_all_channel_types(client):
+def test_broadcaster_events_include_anonymous_and_all_channel_types(client, login_as):
+    login_as("u_shroud")
     data = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()
     assert {"follow", "unfollow", "sub", "sub_end", "cheer", "gifting_sub"} <= {item["event_type"] for item in data["items"]}
     anonymous = [item for item in data["items"] if item["is_anonymous"]]
@@ -22,7 +24,8 @@ def test_broadcaster_events_include_anonymous_and_all_channel_types(client):
     assert all(item["broadcaster_id"] == "u_shroud" for item in data["items"])
 
 
-def test_broadcaster_event_search_filters_by_initiator_user_id(client):
+def test_broadcaster_event_search_filters_by_initiator_user_id(client, login_as):
+    login_as("u_shroud")
     filtered_res = client.get(
         "/api/events",
         params={"role": "broadcaster", "broadcaster_id": "u_shroud", "user_id": "u_viewer1", "limit": 500},
@@ -39,6 +42,7 @@ def test_broadcaster_event_search_filters_by_initiator_user_id(client):
     )
 
     # Symmetry invariant: broadcaster filtering channel X by initiator Y matches viewer Y filtering by channel X
+    login_as("u_viewer1")
     viewer_scoped = client.get(
         "/api/events",
         params={"role": "viewer", "viewer_user_id": "u_viewer1", "broadcaster_id": "u_shroud", "limit": 500},
@@ -48,6 +52,7 @@ def test_broadcaster_event_search_filters_by_initiator_user_id(client):
     assert filtered["statistics"] == viewer_scoped["statistics"]
 
     # Empty user_id string behaves identically to omitted user_id (retains anonymous events)
+    login_as("u_shroud")
     unfiltered = client.get(
         "/api/events",
         params={"role": "broadcaster", "broadcaster_id": "u_shroud", "user_id": "", "limit": 500},
@@ -62,7 +67,8 @@ def test_broadcaster_event_search_filters_by_initiator_user_id(client):
     assert missing.status_code == 404
 
 
-def test_event_search_filters_date_and_statistics_ignore_pagination(client, emit):
+def test_event_search_filters_date_and_statistics_ignore_pagination(client, login_as, emit):
+    login_as("u_shroud")
     event = emit("cheer")
     today = datetime.now(timezone.utc).date().isoformat()
     params = {"role": "broadcaster", "broadcaster_id": "u_shroud", "event_type": "cheer",
@@ -77,14 +83,16 @@ def test_event_search_filters_date_and_statistics_ignore_pagination(client, emit
 
 
 @pytest.mark.parametrize("params", [
-    {"role": "viewer"}, {"role": "broadcaster"}, {"role": "invalid"},
+    {"role": "invalid"},
     {"viewer_user_id": "u_viewer1", "event_type": "message"},
 ])
-def test_event_role_and_type_validation(client, params):
+def test_event_role_and_type_validation(client, login_as, params):
+    login_as("u_viewer1")
     assert client.get("/api/events", params=params).status_code == 422
 
 
-def test_collection_idempotency_soft_remove_and_recollect(client, emit):
+def test_collection_idempotency_soft_remove_and_recollect(client, login_as, emit):
+    login_as("u_viewer1")
     event_id = emit()["event_id"]
     payload = {"user_id": "u_viewer1", "event_id": event_id}
     for _ in range(2):
@@ -101,20 +109,26 @@ def test_collection_idempotency_soft_remove_and_recollect(client, emit):
     client.delete(f"/api/collections/{event_id}", params={"user_id": "u_viewer1"}).raise_for_status()
 
 
-def test_collection_user_isolation_and_message_flags(client, chat, token):
+def test_collection_user_isolation_and_message_flags(client, login_as, chat, token):
     event_id = chat(token)["event_id"]
+    login_as("u_viewer1")
     client.post("/api/collections", json={"user_id": "u_viewer1", "event_id": event_id}).raise_for_status()
     try:
         for viewer, expected in [("u_viewer1", True), ("u_gamer99", False)]:
+            login_as(viewer)
             item = client.get("/api/messages", params={"keyword": token, "viewer_user_id": viewer}).json()["items"][0]
             assert item["is_collected"] is expected
+        login_as("u_gamer99")
         client.delete(f"/api/collections/{event_id}", params={"user_id": "u_gamer99"}).raise_for_status()
+        login_as("u_viewer1")
         assert event_id in {item["event_id"] for item in client.get("/api/collections", params={"user_id": "u_viewer1"}).json()["items"]}
     finally:
+        login_as("u_viewer1")
         client.delete(f"/api/collections/{event_id}", params={"user_id": "u_viewer1"})
 
 
-def test_collection_filter_and_sort(client, emit):
+def test_collection_filter_and_sort(client, login_as, emit):
+    login_as("u_chatfan")
     events = [emit("message"), emit("cheer"), emit("follow", "u_pokimane")]
     for event in reversed(events):
         client.post("/api/collections", json={"user_id": "u_chatfan", "event_id": event["event_id"]}).raise_for_status()
@@ -133,14 +147,16 @@ def test_collection_filter_and_sort(client, emit):
             client.delete(f'/api/collections/{event["event_id"]}', params={"user_id": "u_chatfan"})
 
 
-def test_collection_missing_entities_and_invalid_sort(client):
+def test_collection_missing_entities_and_invalid_sort(client, login_as):
+    login_as("u_viewer1")
     assert client.post("/api/collections", json={"user_id": "u_viewer1", "event_id": "missing"}).status_code == 404
     assert client.delete("/api/collections/missing", params={"user_id": "u_viewer1"}).status_code == 404
-    assert client.get("/api/collections", params={"user_id": "missing"}).status_code == 404
+    assert client.get("/api/collections", params={"user_id": "missing"}).status_code == 403
     assert client.get("/api/collections", params={"user_id": "u_viewer1", "sort": "invalid"}).status_code == 422
 
 
-def test_historical_events_cannot_be_hard_deleted(client, emit):
+def test_historical_events_cannot_be_hard_deleted(client, login_as, emit):
+    login_as("u_shroud")
     event_id = emit("follow")["event_id"]
     assert client.delete(f"/api/events/{event_id}").status_code in (404, 405)
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()["items"]

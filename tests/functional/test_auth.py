@@ -295,6 +295,7 @@ def test_authorize_broadcaster_requires_login_and_requests_eventsub_scopes(clien
         parsed = urlparse(auth_bc_resp.headers["location"])
         assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == auth_router.TWITCH_AUTHORIZE_URL
         query = parse_qs(parsed.query)
+        assert query["force_verify"] == ["true"]
         scopes = set(query["scope"][0].split())
         assert {
             "user:read:chat",
@@ -584,7 +585,7 @@ def test_broadcaster_revoke_endpoint(client, monkeypatch):
     monkeypatch.setattr(
         auth_router,
         "exchange_twitch_code",
-        lambda code, settings, redirect_uri=None: "tok",
+        lambda code, settings, redirect_uri=None: f"tok-{code}",
     )
     monkeypatch.setattr(
         auth_router,
@@ -599,12 +600,18 @@ def test_broadcaster_revoke_endpoint(client, monkeypatch):
     )
 
     unsubscribed_ids: list[str] = []
+    revoked_calls: list[tuple[str, dict[str, str]]] = []
 
     def fake_unsubscribe(broadcaster_id, settings):
         unsubscribed_ids.append(broadcaster_id)
         return {"status": "revoked", "removed": ["sub-1"], "errors": []}
 
+    def fake_httpx_post(url, data=None, **kwargs):
+        revoked_calls.append((url, dict(data or {})))
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
     monkeypatch.setattr(auth_router, "unsubscribe_broadcaster_eventsub", fake_unsubscribe)
+    monkeypatch.setattr(eventsub_service.httpx, "post", fake_httpx_post)
 
     try:
         # Login and authorize broadcaster
@@ -621,6 +628,12 @@ def test_broadcaster_revoke_endpoint(client, monkeypatch):
         revoke_resp = client.post("/api/auth/broadcaster/revoke")
         assert revoke_resp.status_code == 200
         assert unsubscribed_ids == ["tw_rev_5001"]
+        assert revoked_calls == [
+            (
+                "https://id.twitch.tv/oauth2/revoke",
+                {"client_id": "test_client_id", "token": "tok-c2"},
+            )
+        ]
         assert revoke_resp.json() == {
             "authenticated": True,
             "user": {
@@ -632,6 +645,7 @@ def test_broadcaster_revoke_endpoint(client, monkeypatch):
                 "collection_status": "active",
             },
             "twitch_configured": True,
+            "twitch_connections_url": "https://www.twitch.tv/settings/connections",
         }
 
         me_after = client.get("/api/auth/me").json()
@@ -705,3 +719,134 @@ def test_webhook_hmac_verification_and_revocation(client, monkeypatch):
     )
     assert rev_resp.status_code == 200
     assert rev_resp.json() == {"status": "revoked"}
+
+
+def test_unauthenticated_requests_rejected_with_401(client):
+    assert client.get("/api/events").status_code == 401
+    assert client.get("/api/collections").status_code == 401
+    assert client.post("/api/collections", json={"event_id": "ev_msg_1"}).status_code == 401
+    assert client.get("/api/keywords").status_code == 401
+    assert client.get("/api/dashboard").status_code == 401
+    assert client.get("/api/analytics/overview").status_code == 401
+    assert client.get("/api/analytics/stream-timeline/st_101").status_code == 401
+    assert client.get("/api/streams").status_code == 401
+    assert client.get("/api/tags").status_code == 401
+    assert client.post("/api/auth/revoke").status_code == 401
+
+
+def test_guest_messages_public_read_only_and_rejects_viewer_spoofing(client):
+    public_msgs = client.get("/api/messages")
+    assert public_msgs.status_code == 200
+
+    spoofed_msgs = client.get("/api/messages", params={"viewer_user_id": "u_viewer1"})
+    assert spoofed_msgs.status_code == 403
+
+    public_thread = client.get("/api/messages/ev_msg_1/thread")
+    assert public_thread.status_code == 200
+
+    spoofed_thread = client.get("/api/messages/ev_msg_1/thread", params={"viewer_user_id": "u_viewer1"})
+    assert spoofed_thread.status_code == 403
+
+
+def test_cross_user_isolation_for_viewer(client, login_as):
+    login_as("u_viewer1")
+    assert client.get("/api/events", params={"role": "viewer", "viewer_user_id": "u_viewer2"}).status_code == 403
+    assert client.get("/api/events", params={"role": "viewer", "user_id": "u_viewer2"}).status_code == 403
+    assert client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_pokimane"}).status_code == 403
+    assert client.get("/api/collections", params={"user_id": "u_viewer2"}).status_code == 403
+    assert client.get("/api/keywords", params={"user_id": "u_viewer2"}).status_code == 403
+    assert client.get("/api/dashboard", params={"broadcaster_id": "u_pokimane"}).status_code == 403
+
+
+def test_cross_broadcaster_isolation(client, login_as):
+    login_as("u_shroud")
+    shroud_streams = client.get("/api/streams", params={"broadcaster_id": "u_shroud"}).json()["items"]
+    assert shroud_streams
+    shroud_stream_id = shroud_streams[0]["stream_id"]
+
+    login_as("u_pokimane")
+    assert client.get("/api/dashboard", params={"broadcaster_id": "u_shroud"}).status_code == 403
+    assert client.get("/api/analytics/overview", params={"broadcaster_id": "u_shroud"}).status_code == 403
+    assert client.get("/api/streams", params={"broadcaster_id": "u_shroud"}).status_code == 403
+    assert client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud"}).status_code == 403
+    assert client.get(f"/api/analytics/stream-timeline/{shroud_stream_id}").status_code == 403
+
+
+def test_full_auth_revoke_revokes_both_tokens_unsubscribes_and_clears_session(client, monkeypatch):
+    _configure_twitch(monkeypatch)
+
+    monkeypatch.setattr(
+        auth_router,
+        "exchange_twitch_code",
+        lambda code, settings, redirect_uri=None: f"oauth-tok-{code}",
+    )
+    monkeypatch.setattr(
+        auth_router,
+        "fetch_twitch_user",
+        lambda access_token, settings: {
+            "id": "tw_rev_all_6001",
+            "login": "full_revoke_caster",
+            "display_name": "FullRevokeCaster",
+            "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/fullrev.png",
+            "broadcaster_type": "partner",
+        },
+    )
+
+    unsubscribed_ids: list[str] = []
+    revoked_calls: list[tuple[str, dict[str, str]]] = []
+
+    def fake_unsubscribe(broadcaster_id, settings):
+        unsubscribed_ids.append(broadcaster_id)
+        return {"status": "revoked", "removed": ["sub-1"], "errors": []}
+
+    def fake_httpx_post(url, data=None, **kwargs):
+        revoked_calls.append((url, dict(data or {})))
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(auth_router, "unsubscribe_broadcaster_eventsub", fake_unsubscribe)
+    monkeypatch.setattr(eventsub_service.httpx, "post", fake_httpx_post)
+
+    try:
+        # 1. Basic login stores login_token
+        r1 = client.get("/api/auth/twitch/login", follow_redirects=False)
+        s1 = parse_qs(urlparse(r1.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "login1", "state": s1}, follow_redirects=False)
+
+        # 2. Authorize broadcaster stores broadcaster_token and forces verification prompt
+        r2 = client.get("/api/auth/twitch/authorize-broadcaster", follow_redirects=False)
+        q2 = parse_qs(urlparse(r2.headers["location"]).query)
+        assert q2["force_verify"] == ["true"]
+        s2 = q2["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "bc2", "state": s2}, follow_redirects=False)
+        assert client.get("/api/auth/me").json()["user"]["is_broadcaster"] is True
+
+        # 3. Full revoke revokes BOTH tokens, unsubscribes EventSub, resets is_broadcaster, deletes cookie
+        revoke_resp = client.post("/api/auth/revoke")
+        assert revoke_resp.status_code == 200
+        assert revoke_resp.json() == {
+            "authenticated": False,
+            "user": None,
+            "twitch_configured": True,
+            "twitch_connections_url": "https://www.twitch.tv/settings/connections",
+        }
+        assert unsubscribed_ids == ["tw_rev_all_6001"]
+        revoked_urls = [url for url, _ in revoked_calls]
+        revoked_tokens = {data["token"] for _, data in revoked_calls}
+        assert revoked_urls == [
+            "https://id.twitch.tv/oauth2/revoke",
+            "https://id.twitch.tv/oauth2/revoke",
+        ]
+        assert revoked_tokens == {"oauth-tok-login1", "oauth-tok-bc2"}
+        assert all(data["client_id"] == "test_client_id" for _, data in revoked_calls)
+
+        # 4. Session is cleared and user's is_broadcaster is now False
+        me_after = client.get("/api/auth/me")
+        assert me_after.status_code == 200
+        assert me_after.json()["authenticated"] is False
+        assert me_after.json()["user"] is None
+
+        users_by_id = {u["user_id"]: u for u in client.get("/api/users").json()["users"]}
+        assert users_by_id["tw_rev_all_6001"]["is_broadcaster"] is False
+    finally:
+        client.post("/api/auth/logout")
+        _cleanup_user("tw_rev_all_6001")

@@ -45,12 +45,16 @@ function runSearch() {
   return search({
     ...filters.value,
     broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id,
-    viewer_user_id: isBroadcaster ? state.broadcasterId : state.viewerUserId,
+    viewer_user_id: state.authenticated
+      ? (isBroadcaster ? state.broadcasterId : state.viewerUserId)
+      : undefined,
   })
 }
 
 async function openThread(eventId) {
-  const actorUserId = state.role === 'broadcaster' ? state.broadcasterId : state.viewerUserId
+  const actorUserId = state.authenticated
+    ? (state.role === 'broadcaster' ? state.broadcasterId : state.viewerUserId)
+    : undefined
   activeThread.value = await api.getMessageThread(eventId, {
     viewer_user_id: actorUserId,
   })
@@ -83,7 +87,9 @@ function formatTime(iso) {
         {{
           state.role === 'broadcaster'
             ? `Search chat messages and conversation threads in ${activeBroadcaster?.user_name || state.broadcasterId}'s channel`
-            : `Search historical Twitch chat messages across channels as ${activeViewer?.user_name || state.viewerUserId}`
+            : state.authenticated
+              ? `Search historical Twitch chat messages across channels as ${activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId}`
+              : 'Search historical Twitch chat messages across all public channels'
         }}
       </p>
     </div>

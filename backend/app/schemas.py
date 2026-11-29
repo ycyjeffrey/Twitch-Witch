@@ -43,6 +43,7 @@ class AuthStatus(BaseModel):
     authenticated: bool
     user: User | None = None
     twitch_configured: bool
+    twitch_connections_url: str | None = None
 
 
 class EventSubSyncResult(BaseModel):

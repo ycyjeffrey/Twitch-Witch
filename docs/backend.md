@@ -11,7 +11,7 @@ backend/
     ├── main.py                 # FastAPI、CORS、健康檢查及統一錯誤回應
     ├── config.py               # 環境變數設定（支援 .env 與程序環境變數覆寫）
     ├── db.py                   # Thread-safe PG pool／Mongo client 與 shutdown
-    ├── deps.py                 # get_repo() 儲存層注入點
+    ├── deps.py                 # get_repo() 與三層身分／所有權依賴（OptionalUser、CurrentUser、CurrentBroadcaster、ensure_self_user、ensure_self_broadcaster）
     ├── schemas.py              # 請求／回應型別與 OpenAPI 規格
     ├── repositories/
     │   ├── base.py             # Repository Protocol 與領域錯誤
@@ -77,7 +77,7 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 - `backend/app/main.py` 啟動時會檢查 `<repo>/frontend/dist/index.html` 是否存在：
   - **存在（例如根目錄 `Dockerfile` 建置出的 Railway 單服務容器）**：自動掛載 `/assets` 靜態目錄，並於所有 `/api/*` 路由之後註冊 SPA catch-all 路由（安全限制於 `frontend/dist` 內防止路徑穿越；未知 `/api/*` 路徑仍回傳標準 `404` JSON，且 `/docs`、`/redoc`、`/openapi.json` 維持正常）。
   - **不存在（本機僅啟動後端開發／執行 pytest）**：不掛載任何額外靜態路由，對本機開發與測試零影響。
-- **站台維運者 vs. 造訪使用者／實況主（三層權限模型）**：站台維運者在 Railway 設定一次 `TWITCH_CLIENT_ID`、`TWITCH_CLIENT_SECRET`、`DATABASE_URL`、`MONGO_URL`、`AUTH_SECRET` 並在 Twitch Developer Console 加入 `https://<your-railway-domain>/api/auth/twitch/callback` 後，任何造訪的使用者皆無須設定任何環境變數：未登入為 Tier 1 Guest（唯讀搜尋）；點擊 **Login with Twitch** 進入 Tier 2 User（不請求 EventSub 權限，沿用既有 `users.is_broadcaster` 欄位、零 Schema 變動）；點擊 **Authorize Broadcaster** 進入 Tier 3 Broadcaster（設定 `is_broadcaster = TRUE`、解鎖實況主功能並於 HTTPS 自動訂閱 6 類 EventSub Webhook）。
+- **站台維運者 vs. 造訪使用者／實況主（嚴格身分隔離之三層權限模型）**：站台維運者在 Railway 設定一次 `TWITCH_CLIENT_ID`、`TWITCH_CLIENT_SECRET`、`DATABASE_URL`、`MONGO_URL`、`AUTH_SECRET` 並在 Twitch Developer Console 加入 `https://<your-railway-domain>/api/auth/twitch/callback` 後，任何造訪的使用者皆無須設定任何環境變數：未登入為 Tier 1 Guest（僅唯讀 **Message Search**，`GET /api/events` 回傳 `401`）；點擊 **Login with Twitch** 進入 Tier 2 User（不請求 EventSub 權限，於簽章 `HttpOnly` `tw_session` Cookie 保存 `login_token`，嚴格限定存取本人 `user_id == me` 之 Event Search、Collections、Keyword Tracking，沿用既有 `users.is_broadcaster` 欄位、零 Schema 變動）；點擊 **Authorize Broadcaster**（固定帶 `force_verify=true`）進入 Tier 3 Broadcaster（於 `tw_session` 保存 `broadcaster_token`、設定 `is_broadcaster = TRUE`、解鎖嚴格限定本人 `broadcaster_id == me` 之實況主功能，並於 HTTPS 自動訂閱 6 類 EventSub Webhook）。撤銷端點 `POST /api/auth/broadcaster/revoke` 與 `POST /api/auth/revoke` 皆會呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 實際撤銷 OAuth Token 並回傳 `twitch_connections_url`。
 
 Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。DB 模式分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`，任一失效時 `status:"degraded"`，不會偷偷退回 mock。資料端點連線失敗回傳 `503`。
 
@@ -128,31 +128,32 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
 | GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured}` |
 | GET | `/auth/twitch/login` | Tier 2 基本登入：設定 `tw_oauth_state`（`intent=login`）並 `302` 導向 Twitch OAuth（使用 `TWITCH_LOGIN_SCOPES`，預設空字串） |
-| GET | `/auth/twitch/authorize-broadcaster` | Tier 3 實況主授權：須已登入（否則導向 `?auth_error=login_required`），設定 `tw_oauth_state`（`intent=broadcaster_authorize`）並請求 `TWITCH_BROADCASTER_SCOPES` |
-| GET | `/auth/twitch/callback` | 交換 code、查詢 Helix 使用者、簽發 `tw_session` Cookie：`login` 保留既有 `is_broadcaster`（新使用者 `FALSE`）；`broadcaster_authorize` 設 `is_broadcaster = TRUE` 並於 HTTPS 自動註冊 6 類 EventSub 訂閱 |
-| POST | `/auth/broadcaster/revoke` | 需已登入（`401`）；best-effort 取消 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，鎖定實況主頁面退回 User 層級 |
+| GET | `/auth/twitch/authorize-broadcaster` | Tier 3 實況主授權：須已登入（否則導向 `?auth_error=login_required`），設定 `tw_oauth_state`（`intent=broadcaster_authorize`），固定帶入 `force_verify=true` 並請求 `TWITCH_BROADCASTER_SCOPES` |
+| GET | `/auth/twitch/callback` | 交換 code、查詢 Helix 使用者、簽發簽章 `HttpOnly` `tw_session` Cookie（於伺服器可驗證 payload 保存 `login_token`／`broadcaster_token`，不暴露給 JS）：`login` 保留既有 `is_broadcaster`（新使用者 `FALSE`）；`broadcaster_authorize` 設 `is_broadcaster = TRUE` 並於 HTTPS 自動註冊 6 類 EventSub 訂閱 |
+| POST | `/auth/broadcaster/revoke` | 需已登入（`401`）；透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`、刪除 EventSub Webhook、將 `is_broadcaster` 設回 `FALSE`，保留基本登入（退回 User 層級）並回傳 `twitch_connections_url` |
+| POST | `/auth/revoke` | 需已登入（`401`）；透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷所有持有的 OAuth Token（`broadcaster_token`、`login_token`）、若為實況主則取消 EventSub 訂閱並設 `is_broadcaster = FALSE`、清除 `tw_session` Cookie（登出退回 Guest）並回傳 `twitch_connections_url` |
 | POST | `/auth/eventsub/sync` | 同時要求已登入（`401`）與 `is_broadcaster = TRUE`（`403`）；手動為實況主頻道檢查並補建 6 類 EventSub Webhook 訂閱 |
 | POST | `/auth/logout` | 清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Guest 層級 |
-| GET | `/dashboard` | `broadcaster_id`、`period=7d|15d|30d` |
-| GET | `/messages` | `keyword`、頻道、發言者、日期、收藏視角及分頁 |
-| GET | `/messages/{event_id}/thread` | `viewer_user_id`；往上找根、往下展開整棵對話樹 |
-| GET | `/events` | `role`、頻道／收藏視角、`user_id`（主播視角篩選事件發起者）、事件類型、`query`、日期及分頁 |
-| GET／POST | `/collections` | 個人收藏清單／新增或重新收藏 |
-| DELETE | `/collections/{event_id}` | 必填 `user_id`；軟移除 |
-| GET／POST | `/keywords` | 個人關鍵字清單／新增追蹤 |
-| PATCH／DELETE | `/keywords/{keyword_id}` | 暫停、啟用／真實 `DELETE` 刪除追蹤 |
-| GET／POST | `/streams` | 場次清單（必填 `broadcaster_id`，可篩選 `tag_id`）／建立新場次（`201`） |
-| PATCH | `/streams/{stream_id}` | 更新場次標題、分類或結束時間 |
-| GET／POST | `/tags` | 頻道標籤清單／建立標籤 |
-| PUT／DELETE | `/tags/{tag_id}` | 更新標籤（須帶 `expected_updated_at`）／刪除標籤 |
-| POST | `/streams/{stream_id}/tags` | 指派同頻道標籤 |
-| DELETE | `/streams/{stream_id}/tags/{tag_id}` | 移除指派，須帶 `broadcaster_id` |
-| GET | `/analytics/overview` | 四項指標、每日訊息、五類分佈、今昨日摘要、追隨變化 |
-| GET | `/analytics/followers/changes` | 新增／流失名單與淨增數 |
-| GET | `/analytics/stream-timeline/{stream_id}` | `bucket_minutes`（預設 5）與高光區間 |
-| GET | `/analytics/tag-performance` | 標籤與遊戲分類成效 |
-| GET | `/analytics/top-interactors` | `broadcaster_id`、`period`；互動排行榜 |
-| GET | `/analytics/behavior-insights` | 熱搜與熱門對話 |
+| GET | `/dashboard` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；`period=7d|15d|30d` |
+| GET | `/messages` | 三層共用（Guest 唯讀且無書籤；已登入傳他人 `viewer_user_id` 回傳 `403`）；`keyword`、頻道、發言者、日期及分頁 |
+| GET | `/messages/{event_id}/thread` | 三層共用（Guest 唯讀；已登入傳他人 `viewer_user_id` 回傳 `403`）；往上找根、往下展開整棵對話樹 |
+| GET | `/events` | **需登入（Guest 回傳 `401`）**；`role=viewer` 限本人發起事件（`user_id == me`），`role=broadcaster` 限已授權實況主自身頻道（`broadcaster_id == me`），越權回傳 `403` |
+| GET／POST | `/collections` | 需登入（`401`），嚴格限定本人 `user_id == me`（跨使用者回傳 `403`）；個人收藏清單／新增或重新收藏 |
+| DELETE | `/collections/{event_id}` | 需登入（`401`），嚴格限定本人 `user_id == me`（`403`）；軟移除 |
+| GET／POST | `/keywords` | 需登入（`401`），嚴格限定本人 `user_id == me`（`403`）；個人關鍵字清單／新增追蹤 |
+| PATCH／DELETE | `/keywords/{keyword_id}` | 需登入（`401`），嚴格限定本人 `user_id == me`（`403`）；暫停、啟用／真實 `DELETE` 刪除追蹤 |
+| GET／POST | `/streams` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；場次清單（可篩選 `tag_id`）／建立新場次（`201`） |
+| PATCH | `/streams/{stream_id}` | Tier 3 Broadcaster 專屬（`401`/`403`，須為本人頻道場次）；更新場次標題、分類或結束時間 |
+| GET／POST | `/tags` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；頻道標籤清單／建立標籤 |
+| PUT／DELETE | `/tags/{tag_id}` | Tier 3 Broadcaster 專屬（`401`/`403`，須為本人頻道標籤）；更新標籤（須帶 `expected_updated_at`）／刪除標籤 |
+| POST | `/streams/{stream_id}/tags` | Tier 3 Broadcaster 專屬（`401`/`403`，限本人頻道）；指派同頻道標籤 |
+| DELETE | `/streams/{stream_id}/tags/{tag_id}` | Tier 3 Broadcaster 專屬（`401`/`403`，限本人頻道）；移除指派 |
+| GET | `/analytics/overview` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；四項指標、每日訊息、五類分佈、今昨日摘要、追隨變化 |
+| GET | `/analytics/followers/changes` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；新增／流失名單與淨增數 |
+| GET | `/analytics/stream-timeline/{stream_id}` | Tier 3 Broadcaster 專屬（`401`/`403`，驗證 `stream_id` 屬於本人頻道）；`bucket_minutes`（預設 5）與高光區間 |
+| GET | `/analytics/tag-performance` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；標籤與遊戲分類成效 |
+| GET | `/analytics/top-interactors` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；`period` 互動排行榜 |
+| GET | `/analytics/behavior-insights` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；熱搜與熱門對話 |
 | POST | `/webhooks/eventsub` | EventSub 通知、驗證與去重 |
 | POST | `/simulator/emit` | 後端測試輔助端點，產生並寫入模擬事件（前端無 Simulator UI） |
 
@@ -164,8 +165,8 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 - 建立場次、關鍵字及標籤：`201`。
 - OAuth 登入與回呼重導向：`302`。
 - 找不到使用者、頻道、訊息、事件、場次或標籤：`404`；其他使用者的關鍵字亦回傳 `404`。
-- 未登入存取受保護端點（`POST /api/auth/broadcaster/revoke`、`POST /api/auth/eventsub/sync`）：`401`。
-- 已登入但未授權實況主（`is_broadcaster = FALSE`）呼叫 `POST /api/auth/eventsub/sync`，或 EventSub Webhook HMAC 簽章不符：`403`。
+- 未登入存取受保護端點（`GET /api/events`、`/api/collections`、`/api/keywords`、`/api/dashboard`、`/api/streams`、`/api/tags`、`/api/analytics/*`、`POST /api/auth/broadcaster/revoke`、`POST /api/auth/revoke`、`POST /api/auth/eventsub/sync`）：`401`。
+- 越權存取（傳入他人 `user_id`／`viewer_user_id`、非實況主存取實況主端點、實況主存取他頻道 `broadcaster_id` 或他人場次之 `stream-timeline/{stream_id}`、或 EventSub Webhook HMAC 簽章不符）：`403`。
 - 重複的使用者／頻道／關鍵字組合、同頻道重複標籤名稱或標籤版本過期：`409`。
 - 跨頻道標籤指派／移除、跨頻道訊息回覆、不合法 EventSub 內容：`400`。
 - 缺少必填參數、錯誤列舉、無效日期、負分頁值：`422`。

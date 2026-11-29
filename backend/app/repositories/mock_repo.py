@@ -500,6 +500,11 @@ class MockRepository:
         return self._stream_item(stream)
 
     @locked
+    def get_stream_broadcaster_id(self, stream_id: str) -> str | None:
+        stream = self._streams.get(str(stream_id))
+        return str(stream["broadcaster_id"]) if stream else None
+
+    @locked
     def tags(self, broadcaster_id):
         self._require_user(broadcaster_id, broadcaster=True)
         items = [tag for tag in self._tags.values() if tag["broadcaster_id"] == broadcaster_id]

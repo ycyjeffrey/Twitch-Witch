@@ -6,12 +6,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.deps import get_repo
+from app.config import get_settings
+from app.deps import SESSION_COOKIE, get_repo, sign_token
 from app.main import app
+
+
+def _set_session_cookie(client: TestClient, user_id: str | None) -> None:
+    if user_id is None:
+        client.cookies.delete(SESSION_COOKIE)
+        return
+    token = sign_token(
+        {"user_id": user_id, "exp": int(time.time()) + 3600},
+        get_settings().auth_secret,
+    )
+    client.cookies.set(SESSION_COOKIE, token)
 
 
 @pytest.fixture
@@ -64,13 +77,16 @@ def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
     broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
     viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
 
-    for role in ("broadcaster", "viewer"):
+    for role, actor_id, scope_params in (
+        ("broadcaster", broadcaster_id, {"broadcaster_id": broadcaster_id}),
+        ("viewer", viewer_id, {"broadcaster_id": broadcaster_id, "viewer_user_id": viewer_id}),
+    ):
+        _set_session_cookie(client, actor_id)
         res = client.get(
             "/api/events",
             params={
                 "role": role,
-                "broadcaster_id": broadcaster_id,
-                "viewer_user_id": viewer_id,
+                **scope_params,
                 "start_date": "2020-01-01",
                 "end_date": "2030-12-31",
             },
@@ -80,8 +96,7 @@ def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
             "/api/events",
             params={
                 "role": role,
-                "broadcaster_id": broadcaster_id,
-                "viewer_user_id": viewer_id,
+                **scope_params,
                 "start_date": "2026-11-10",
                 "end_date": "2026-11-01",
             },
@@ -96,11 +111,12 @@ def test_b10_broadcaster_event_search_uses_initiator_selector(client):
     assert "Event Initiator" in event_view_vue
     assert 'v-model="filters.user_id"' in event_view_vue
     assert "user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined" in event_view_vue
-    assert "broadcaster_id: isBroadcaster ? state.broadcasterId : (filters.value.broadcaster_id || undefined)" in event_view_vue
+    assert "broadcaster_id: isBroadcaster ? (state.broadcasterId || undefined) : (filters.value.broadcaster_id || undefined)" in event_view_vue
 
     users = client.get("/api/users").json()["users"]
     broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
     viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
+    _set_session_cookie(client, broadcaster_id)
     res = client.get(
         "/api/events",
         params={"role": "broadcaster", "broadcaster_id": broadcaster_id, "user_id": viewer_id},
@@ -144,8 +160,10 @@ def test_b11_stream_management_tag_filter_and_mock_parity(client):
     users = client.get("/api/users").json()["users"]
     broadcasters = [u["user_id"] for u in users if u["is_broadcaster"]]
     bc_a = broadcasters[0]
+    _set_session_cookie(client, bc_a)
     tags_a = client.get("/api/tags", params={"broadcaster_id": bc_a}).json()["items"]
     if tags_a and len(broadcasters) > 1:
+        _set_session_cookie(client, broadcasters[1])
         cross = client.get("/api/streams", params={"broadcaster_id": broadcasters[1], "tag_id": tags_a[0]["tag_id"]})
         assert cross.status_code == 400
 
@@ -165,7 +183,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
       useSession,
     } from './src/composables/useSession.js';
 
-    const guestExpected = ['messages', 'events'];
+    const guestExpected = ['messages'];
     const bcExpected = ['dashboard', 'messages', 'events', 'analytics', 'streams'];
     const vwExpected = ['messages', 'events', 'collections', 'keywords'];
     if (JSON.stringify(GUEST_PAGES) !== JSON.stringify(guestExpected)) {
@@ -193,22 +211,20 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
       { user_id: 'u_bc_1', user_login: 'bc1', user_name: 'BC1', is_broadcaster: true },
       { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: false },
     ]);
-    if (state.broadcasterId !== 'u_bc_1' || state.viewerUserId !== 'u_vw_1') {
-      throw new Error('Expected first broadcaster and first non-broadcaster viewer defaults');
+    if (state.broadcasterId !== '' || state.viewerUserId !== '') {
+      throw new Error('Guest session should not pre-select any user or broadcaster identity');
     }
 
-    // Tier 1 (Guest, authenticated=false): ONLY ['messages', 'events'] allowed
+    // Tier 1 (Guest, authenticated=false): ONLY ['messages'] allowed
     if (state.authenticated || state.role !== 'viewer' || state.currentPage !== 'messages') {
       throw new Error('Guest session should default to viewer/messages');
     }
-    for (const p of ['messages', 'events']) {
-      if (!isPageAllowed('viewer', p, false, false)) {
-        throw new Error('Guest should be allowed on ' + p);
-      }
-      navigate(p);
-      if (state.currentPage !== p) throw new Error('Guest navigation failed for ' + p);
+    if (!isPageAllowed('viewer', 'messages', false, false)) {
+      throw new Error('Guest should be allowed on messages');
     }
-    for (const p of ['collections', 'keywords', 'dashboard', 'analytics', 'streams']) {
+    navigate('messages');
+    if (state.currentPage !== 'messages') throw new Error('Guest navigation failed for messages');
+    for (const p of ['events', 'collections', 'keywords', 'dashboard', 'analytics', 'streams']) {
       if (isPageAllowed('viewer', p, false, false) || isPageAllowed('broadcaster', p, false, false)) {
         throw new Error('Guest should NOT be allowed on ' + p);
       }
@@ -229,6 +245,9 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     });
     if (!state.authenticated || isBroadcasterAuthorized.value || state.role !== 'viewer') {
       throw new Error('Tier 2 user should be authenticated viewer without broadcaster access');
+    }
+    if (state.viewerUserId !== 'u_vw_1' || state.broadcasterId !== '') {
+      throw new Error('Tier 2 user must bind viewerUserId strictly to self and keep broadcasterId empty');
     }
     for (const p of ['messages', 'events', 'collections', 'keywords']) {
       if (!isPageAllowed('viewer', p, true, false)) {
@@ -261,6 +280,9 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     );
     if (!state.authenticated || !isBroadcasterAuthorized.value || state.role !== 'broadcaster' || state.currentPage !== 'dashboard') {
       throw new Error('Tier 3 broadcaster should unlock broadcaster dashboard');
+    }
+    if (state.broadcasterId !== 'u_vw_1' || state.viewerUserId !== 'u_vw_1') {
+      throw new Error('Tier 3 broadcaster must bind broadcasterId and viewerUserId strictly to self');
     }
     for (const p of ['dashboard', 'messages', 'events', 'analytics', 'streams']) {
       if (!isPageAllowed('broadcaster', p, true, true)) {
@@ -303,16 +325,24 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     if (!state.authenticated || isBroadcasterAuthorized.value || state.role !== 'viewer' || state.currentPage !== 'messages') {
       throw new Error('Revoking broadcaster should lock back to Tier 2 viewer/messages');
     }
+    if (state.broadcasterId !== '' || state.viewerUserId !== 'u_vw_1') {
+      throw new Error('Revoking broadcaster should clear broadcasterId while preserving self viewerUserId');
+    }
     navigate('collections');
     if (state.currentPage !== 'collections') throw new Error('Tier 2 after revoke should allow collections');
     setRole('broadcaster');
     if (state.role !== 'viewer') throw new Error('Tier 2 after revoke should block broadcaster role');
 
-    // Logout -> locks back to Tier 1 (['messages', 'events'] only)
+    // Revoke All / Logout -> locks back to Tier 1 (['messages'] only)
     setAuth({ authenticated: false, user: null, twitch_configured: true });
     if (state.authenticated || state.role !== 'viewer' || state.currentPage !== 'messages') {
       throw new Error('Logout should revert to Tier 1 guest viewer/messages');
     }
+    if (state.broadcasterId !== '' || state.viewerUserId !== '') {
+      throw new Error('Logout should clear both broadcasterId and viewerUserId');
+    }
+    navigate('events');
+    if (state.currentPage !== 'messages') throw new Error('Guest after logout should block events');
     navigate('collections');
     if (state.currentPage !== 'messages') throw new Error('Guest after logout should block collections');
     """
@@ -326,7 +356,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     )
     assert node_res.returncode == 0, node_res.stderr
 
-    # Verify component templates enforce 3-tier visibility, simulator removal, and broadcaster-scoped Message Search
+    # Verify component templates enforce 3-tier visibility, no identity switchers, revoke controls, and broadcaster-scoped Message Search
     sidebar_vue = (fe_src / "components" / "SidebarNav.vue").read_text(encoding="utf-8")
     app_vue = (fe_src / "App.vue").read_text(encoding="utf-8")
     msg_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
@@ -334,10 +364,14 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     thread_vue = (fe_src / "components" / "ThreadModal.vue").read_text(encoding="utf-8")
 
     assert 'v-for="item in visibleNavItems"' in sidebar_vue
+    assert 'v-model="state.broadcasterId"' not in sidebar_vue
+    assert 'v-model="state.viewerUserId"' not in sidebar_vue
     assert "EventSub Simulator" not in sidebar_vue
     assert "Login with Twitch" in sidebar_vue
     assert "Authorize Broadcaster" in sidebar_vue
     assert "Revoke Broadcaster" in sidebar_vue
+    assert "Revoke All &amp; Disconnect" in sidebar_vue
+    assert "https://www.twitch.tv/settings/connections" in sidebar_vue
     assert "Sync EventSub" in sidebar_vue
     assert 'v-if="isBroadcasterAuthorized"' in sidebar_vue
     assert "resolveRoleForAuth(state.role, state.authenticated, isBc)" in app_vue
@@ -351,6 +385,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     # Verify broadcaster-scoped message search returns only that broadcaster's messages
     users = client.get("/api/users").json()["users"]
     broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
+    _set_session_cookie(client, broadcaster_id)
     res = client.get(
         "/api/messages",
         params={"broadcaster_id": broadcaster_id, "viewer_user_id": broadcaster_id},
@@ -368,11 +403,13 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
 
     # 1. DashboardView
+    _set_session_cookie(client, broadcaster_id)
     dash = client.get("/api/dashboard", params={"broadcaster_id": broadcaster_id, "period": "7d"})
     assert dash.status_code == 200
     assert "metrics" in dash.json() and "event_activity" in dash.json()
 
     # 2. MessageSearchView + ThreadModal
+    _set_session_cookie(client, viewer_id)
     msgs = client.get(
         "/api/messages",
         params={"keyword": "play", "broadcaster_id": broadcaster_id, "viewer_user_id": viewer_id},
@@ -386,14 +423,16 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
         assert len(thread.json()["nodes"]) >= 1
 
     # 3. EventSearchView + CollectionsView
+    _set_session_cookie(client, broadcaster_id)
     evs = client.get(
         "/api/events",
-        params={"role": "broadcaster", "broadcaster_id": broadcaster_id, "viewer_user_id": viewer_id},
+        params={"role": "broadcaster", "broadcaster_id": broadcaster_id},
     )
     assert evs.status_code == 200
     assert "statistics" in evs.json()
     ev_id = evs.json()["items"][0]["event_id"]
 
+    _set_session_cookie(client, viewer_id)
     assert client.post("/api/collections", json={"user_id": viewer_id, "event_id": ev_id}).status_code in (200, 201)
     cols = client.get("/api/collections", params={"user_id": viewer_id, "event_type": "all", "sort": "collected_at"})
     assert cols.status_code == 200
@@ -416,6 +455,7 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     assert kw_del.status_code == 200
 
     # 5. StreamManagementView (create stream + create tag + attach + detach + end stream + delete tag)
+    _set_session_cookie(client, broadcaster_id)
     st_create = client.post(
         "/api/streams",
         json={"broadcaster_id": broadcaster_id, "title": "E2E Scrim Session", "game_name": "Valorant"},

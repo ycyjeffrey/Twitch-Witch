@@ -44,8 +44,8 @@ function runSearch() {
   const isBroadcaster = state.role === 'broadcaster'
   return search({
     role: state.role,
-    viewer_user_id: isBroadcaster ? undefined : state.viewerUserId,
-    broadcaster_id: isBroadcaster ? state.broadcasterId : (filters.value.broadcaster_id || undefined),
+    viewer_user_id: isBroadcaster ? undefined : (state.viewerUserId || undefined),
+    broadcaster_id: isBroadcaster ? (state.broadcasterId || undefined) : (filters.value.broadcaster_id || undefined),
     user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined,
     event_type: filters.value.event_type,
     query: filters.value.query,
@@ -86,8 +86,8 @@ function formatTime(iso) {
         <p class="text-sm text-zinc-400 mt-1">
           {{
             state.role === 'broadcaster'
-              ? `Search and analyze events occurring in ${activeBroadcaster.user_name}'s channel`
-              : `Viewing events initiated by ${activeViewer?.user_name || state.viewerUserId.replace('u_', '')}`
+              ? `Search and analyze events occurring in ${activeBroadcaster?.user_name || state.authUser?.user_name || state.broadcasterId}'s channel`
+              : `Viewing events initiated by ${activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId}`
           }}
         </p>
       </div>

@@ -3,10 +3,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 
-def test_message_keyword_channel_chatter_filters(client, chat, token):
+def test_message_keyword_channel_chatter_filters(client, login_as, chat, token):
     first = chat(f"Unique {token} GG")
     chat(f"Unique {token} GG", broadcaster_id="u_pokimane")
     chat(f"Unique {token} GG", user_id="u_gamer99")
+    login_as("u_viewer1")
     response = client.get("/api/messages", params={
         "keyword": token.upper(), "broadcaster_id": "u_shroud", "chatter_id": "u_viewer1",
         "viewer_user_id": "u_viewer1",
@@ -56,7 +57,8 @@ def test_invalid_message_filters(client, params):
     assert client.get("/api/messages", params=params).status_code == 422
 
 
-def test_recursive_seed_thread_from_leaf_includes_root_and_siblings(client):
+def test_recursive_seed_thread_from_leaf_includes_root_and_siblings(client, login_as):
+    login_as("u_viewer1")
     response = client.get("/api/messages/ev_msg_4/thread", params={"viewer_user_id": "u_viewer1"})
     assert response.status_code == 200
     body = response.json()
@@ -73,21 +75,24 @@ def test_recursive_seed_thread_from_leaf_includes_root_and_siblings(client):
         assert positions[parent["event_id"]] < positions[node["event_id"]]
 
 
-def test_ingested_replies_form_thread_and_collection_is_per_viewer(client, chat, token):
+def test_ingested_replies_form_thread_and_collection_is_per_viewer(client, login_as, chat, token):
     root = chat(token)
     child = chat(f"Reply {token}", parent_message_id=root["message_id"])
     grandchild = chat(f"Nested {token}", parent_message_id=child["message_id"])
+    login_as("u_viewer1")
     client.post("/api/collections", json={"user_id": "u_viewer1", "event_id": child["event_id"]}).raise_for_status()
     try:
         thread = client.get(f'/api/messages/{grandchild["event_id"]}/thread', params={"viewer_user_id": "u_viewer1"}).json()
         assert thread["root_event_id"] == root["event_id"]
         assert [node["depth"] for node in thread["nodes"]] == [0, 1, 2]
         assert thread["nodes"][1]["is_collected"] is True
+        login_as("u_chatfan")
         other = client.get(f'/api/messages/{child["event_id"]}/thread', params={"viewer_user_id": "u_chatfan"}).json()
         assert not any(node["is_collected"] for node in other["nodes"])
         messages = client.get("/api/messages", params={"keyword": token}).json()["items"]
         assert all(item["has_thread"] for item in messages)
     finally:
+        login_as("u_viewer1")
         client.delete(f'/api/collections/{child["event_id"]}', params={"user_id": "u_viewer1"})
 
 

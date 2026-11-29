@@ -28,7 +28,7 @@ frontend/src/
 │   ├── index.js                    # 統一 API 呼叫介面（支援 mock / http 無縫切換）
 │   └── mockData.js                 # 前端獨立開發與展示用互動式假資料
 ├── components/
-│   ├── SidebarNav.vue              # 依三層權限（Guest / User / Broadcaster）過濾之側邊欄導覽 + Broadcaster 授權後解鎖的角色／身份切換器 + 底部 Login with Twitch／Authorize Broadcaster／Revoke Broadcaster／Sync EventSub／Logout 控制區塊（已移除前端 EventSub 模擬器）
+│   ├── SidebarNav.vue              # 依三層權限（Guest / User / Broadcaster）過濾之側邊欄導覽 + 唯讀帳號身分卡（無「Active Channel」或「Viewing As」冒用下拉選單）+ Broadcaster 授權後解鎖之角色視角切換器 + 底部 Login with Twitch／Authorize Broadcaster／Sync EventSub／Revoke Broadcaster／Revoke All & Disconnect／Logout／Manage on Twitch 控制區塊（已移除前端 EventSub 模擬器）
 │   ├── StatCard.vue                # KPI 統計卡片（含漲跌幅百分比）
 │   ├── EventBadge.vue              # 事件類型標籤（Follow / Sub / Bits / Gift Subs / Reply）
 │   ├── DateFilterInput.vue         # 深色主題日期篩選元件（支援原生鍵盤區段輸入、行事曆彈窗觸發與一鍵清除）
@@ -36,35 +36,36 @@ frontend/src/
 │   ├── ThreadModal.vue             # 對話樹彈窗（視覺化 WITH RECURSIVE 多層縮排對話串；已登入 Viewer 角色顯示書籤收藏鈕）
 │   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜
 └── views/
-    ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 頻道總覽、事件趨勢折線圖、最新事件動態
-    ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹
-    ├── EventSearchView.vue         # [三層共用 | Figma P.13] Guest 唯讀查詢；已登入 Viewer 依頻道篩選個人事件與書籤收藏；Broadcaster 依事件發起者篩選頻道事件
-    ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 個人書籤收藏夾（依類型分頁篩選、排序、軟移除）
-    ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
-    ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸]
+    ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、事件趨勢折線圖、最新事件動態
+    ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹
+    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與發起者統計
+    ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 本人書籤收藏夾（依類型分頁篩選、排序、軟移除）
+    ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
+    ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道
     │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜
     │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜、MongoDB 熱搜詞與熱門對話樹排行
-    └── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 直播場次建立／結束、頻道自訂 Tag 建立、場次與 Tag 多對多標記，以及依標籤直接篩選實況場次資訊
+    └── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道之直播場次建立／結束、頻道自訂 Tag 建立、場次與 Tag 多對多標記，以及依標籤直接篩選實況場次資訊
 ```
 
-### 2.1 三層權限控管、角色導覽與權限邊界（Guest / User / Broadcaster）
+### 2.1 三層權限控管、嚴格身分隔離與權限邊界（Guest / User / Broadcaster）
 
-原先位於側邊欄底部的前端 **EventSub 模擬器**已自前端 UI 移除，改由三層權限認證區塊取代。`useSession.js` 定義 `GUEST_PAGES`、`ROLE_PAGES`、`isRoleAllowed()`、`isPageAllowed()` 與 `resolvePageForRole()`，同時在側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行三層權限邊界（沿用 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
+原先位於側邊欄底部的前端 **EventSub 模擬器**已自前端 UI 移除，改由三層權限認證與完整 OAuth 撤銷區塊取代；同時 `SidebarNav.vue` **已全面移除「Active Channel」與「Viewing As / Logged-in User」身分切換／冒用下拉選單**，目前操作的帳號與頻道身分嚴格由登入之 Twitch 帳號（`tw_session` Cookie）決定。`useSession.js` 定義 `GUEST_PAGES`、`ROLE_PAGES`、`isRoleAllowed()`、`isPageAllowed()` 與 `resolvePageForRole()`，於側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行三層權限邊界（沿用 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
 
 - **Tier 1 — 未登入訪客（Guest，預設狀態）**：
-  - 僅顯示且僅可存取 `GUEST_PAGES`（**`Message Search`**、**`Event Search`**），預設首頁為 `Message Search`。
-  - 隱藏 `Collections`、`Keyword Tracking`、搜尋／對話樹書籤收藏按鈕、所有實況主頁面（`Dashboard`、`Analytics`、`Stream Management`）與角色切換器。
+  - 僅顯示且僅可存取 `GUEST_PAGES`（**僅 `Message Search`**），預設首頁為 `Message Search`。
+  - 隱藏且鎖定 `Event Search`、`Collections`、`Keyword Tracking`、搜尋／對話樹書籤收藏按鈕、所有實況主頁面（`Dashboard`、`Analytics`、`Stream Management`）與角色切換器。
   - 側邊欄底部顯示附帶 Twitch Glitch 圖示的 **Login with Twitch** 按鈕。
 - **Tier 2 — 一般登入使用者（User，`authenticated = true` 且 `is_broadcaster = false`）**：
-  - 點擊 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）登入後，預設綁定已登入使用者帳號（`viewerUserId`），立即解鎖 **`Collections`**、**`Keyword Tracking`** 與搜尋／對話樹書籤收藏功能。
-  - 實況主專屬頁面與 `Broadcaster`／`Viewer (User)` 角色切換器仍保持鎖定；側邊欄底部顯示個人資訊卡片、**Authorize Broadcaster** 按鈕與 **Logout** 按鈕。
+  - 點擊 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）登入後，以唯讀身分卡顯示 `Signed in as @<user_login>`，嚴格綁定本人 `user_id`，立即解鎖 **`Event Search`**（僅本人發起事件）、**`Collections`**、**`Keyword Tracking`** 與搜尋／對話樹書籤收藏功能。
+  - 實況主專屬頁面與 `Broadcaster`／`Viewer (User)` 角色切換器仍保持鎖定；側邊欄底部顯示個人資訊卡片、**Authorize Broadcaster**、**Revoke All & Disconnect**、**Logout** 按鈕與 **Manage on Twitch ↗** 連結。
 - **Tier 3 — 已授權實況主（Broadcaster，`authenticated = true` 且 `is_broadcaster = true`）**：
-  - 點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，請求 `TWITCH_BROADCASTER_SCOPES` 四項 EventSub 權限）完成授權後，將 `users.is_broadcaster` 設為 `TRUE`，於 HTTPS 環境自動註冊 6 類 EventSub Webhook，並立即解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（**`Dashboard`**、**`Analytics`**、**`Stream Management`**），且後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權。
-  - **Broadcaster 視角（預設首頁：`Dashboard`）**：顯示 `Dashboard`、`Message Search`（鎖定當前管理頻道）、`Event Search`（依事件發起者篩選）、`Analytics`、`Stream Management`，並提供 `Active Channel` 切換、EventSub 手動同步（`POST /api/auth/eventsub/sync`）與 **Revoke Broadcaster** 按鈕；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
-  - **Viewer (User) 視角（預設首頁：`Message Search`）**：顯示 `Message Search`（跨頻道查詢）、`Event Search`（依頻道篩選個人事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕，並提供 `Logged-in User` 切換與 `Sync` 按鈕。
-- **撤銷、登出與切換角色自動導向**：
-  - 點擊 **Revoke Broadcaster**（`POST /api/auth/broadcaster/revoke`）會盡力取消 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，立即鎖定實況主頁面退回 Tier 2 User 層級（若原本停留在實況主頁面則自動導回 `Message Search`）。
-  - 點擊 **Logout**（`POST /api/auth/logout`）會清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Tier 1 Guest 層級（自動導回 `Message Search`）。
+  - 點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）完成授權後，將 `users.is_broadcaster` 設為 `TRUE`，於 HTTPS 環境自動註冊 6 類 EventSub Webhook，並立即解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（**`Dashboard`**、**`Analytics`**、**`Stream Management`**），且後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權。
+  - **Broadcaster 視角（預設首頁：`Dashboard`）**：唯讀顯示 `Your Channel: <user_name>`（不可切換其他頻道），顯示 `Dashboard`、`Message Search`（鎖定本人頻道）、`Event Search`（本人頻道事件與發起者篩選）、`Analytics`（本人頻道與本人場次時間軸）、`Stream Management`，並提供 **Sync EventSub**（`POST /api/auth/eventsub/sync`）、**Revoke Broadcaster**、**Revoke All & Disconnect** 與 **Logout** 按鈕；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
+  - **Viewer (User) 視角（預設首頁：`Message Search`）**：唯讀顯示 `Your Account: <user_name>`（不可冒用其他使用者），顯示 `Message Search`（跨頻道查詢）、`Event Search`（本人發起事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕。
+- **完整撤銷、登出與切換角色自動導向**：
+  - 點擊 **Revoke Broadcaster**（`POST /api/auth/broadcaster/revoke`）：後端呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷實況主 OAuth Token、刪除 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，保留基本登入退回 Tier 2 User 層級（若原本停留在實況主頁面則自動導回 `Message Search`）。
+  - 點擊 **Revoke All & Disconnect**（`POST /api/auth/revoke`）：後端呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷目前持有的**所有** OAuth Token、取消 EventSub 訂閱、將 `is_broadcaster` 設為 `FALSE` 並清除 `tw_session` Cookie，立即鎖定所有登入與實況主功能退回 Tier 1 Guest 層級（自動導回 `Message Search`）；同時可點擊 **Manage on Twitch ↗**（`https://www.twitch.tv/settings/connections`）於 Twitch 官方連線設定頁檢視。
+  - 點擊 **Logout**（`POST /api/auth/logout`）：清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Tier 1 Guest 層級（自動導回 `Message Search`）。
   - 在 Tier 3 切換角色時，若位於目標角色不支援的頁面會自動導向預設首頁（`Broadcaster -> Dashboard`、`Viewer -> Message Search`）；若位於共用頁面（`Message Search` 或 `Event Search`），則留在原頁並自動切換查詢範圍。
 
 ---

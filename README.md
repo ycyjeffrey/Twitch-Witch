@@ -88,22 +88,25 @@ npm install
 npm run dev
 ```
 
-打開瀏覽器前往 **`http://localhost:5173`** 即可開始使用（採用三層權限模型，沿用既有 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
-- **Tier 1 — 未登入訪客（Guest）**：僅開放唯讀 **Message Search** 與 **Event Search**（不提供收藏／關鍵字追蹤／實況主頁面）。
-- **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：點擊側邊欄底部的 **Login with Twitch** 完成基本 OAuth 登入（**不請求任何 EventSub 權限**），立即解鎖 **Collections**、**Keyword Tracking** 與搜尋頁書籤收藏，並在側邊欄顯示 **Authorize Broadcaster** 按鈕。
-- **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster** 授權 EventSub 權限，即設定 `users.is_broadcaster = TRUE`、解鎖全部 7 大功能頁面（含 `Dashboard`、`Analytics`、`Stream Management`）與角色視角切換，並於 HTTPS 環境自動訂閱 6 類 EventSub Webhook。後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權；可隨時撤銷實況主授權（退回 User）或登出（退回 Guest）。
+打開瀏覽器前往 **`http://localhost:5173`** 即可開始使用（採用嚴格每使用者／每實況主隔離之三層權限模型，沿用既有 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
+- **Tier 1 — 未登入訪客（Guest）**：**僅開放唯讀 Message Search**（`GET /api/messages`、`GET /api/messages/{id}/thread`，不提供書籤收藏；`Event Search`、`Collections`、`Keyword Tracking` 與所有實況主頁面皆須登入，未登入存取回傳 `401`）。
+- **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：點擊側邊欄底部的 **Login with Twitch** 完成基本 OAuth 登入（**不請求任何 EventSub 權限**），立即解鎖 **Event Search**（嚴格限定本人發起之事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）與搜尋頁書籤收藏，並在側邊欄顯示 **Authorize Broadcaster** 按鈕；傳入他人 `user_id`／`viewer_user_id` 一律回傳 `403`。
+- **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（帶 `force_verify=true` 確保每次重新授權皆由 Twitch 再次確認）授權 EventSub 權限，即設定 `users.is_broadcaster = TRUE`、解鎖 **Dashboard**、**Broadcaster Event Search**（僅限自身頻道）、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權檢查）與 **Stream Management / Tags**，所有實況主端點皆嚴格綁定本人 `broadcaster_id == me`（跨頻道存取回傳 `403`），前端亦不提供任何「Active Channel」或「Viewing As」身分切換／冒用下拉選單。後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權；可隨時撤銷實況主授權（`POST /api/auth/broadcaster/revoke`，透過 Twitch OAuth2 Revoke 撤銷實況主 Token 並退回 User）、完全撤銷並斷線（`POST /api/auth/revoke`，撤銷所有持有的 Twitch Token 並登出退回 Guest）或一般登出（`POST /api/auth/logout`）。
 
 ---
 
-## 3. 三層權限模型、Twitch OAuth 2.0 與 Railway 公開 HTTPS 部署
+## 3. 三層權限模型、嚴格身分隔離、完整 OAuth 撤銷與 Railway 公開 HTTPS 部署
 
-Twitch Witch 採用 **三層權限模型（Guest / User / Broadcaster）**，並搭配與 **VGen / StreamElements** 相同的 **「站台維運者（Site Operator） vs. 造訪使用者／實況主（Visiting Users & Streamers）」** 設計（完全沿用既有 `users.is_broadcaster` 欄位，無須修改資料庫 Schema）：
+Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模型（Guest / User / Broadcaster）**，並搭配與 **VGen / StreamElements** 相同的 **「站台維運者（Site Operator） vs. 造訪使用者／實況主（Visiting Users & Streamers）」** 設計（完全沿用既有 `users.is_broadcaster` 欄位，無須修改資料庫 Schema）：
 
-- **造訪使用者與實況主（End Users & Visiting Streamers）**：**零設定、免填任何環境變數或金鑰**。
-  - **Tier 1 — Guest（未登入）**：免登入即可唯讀查詢 **Message Search** 與 **Event Search**（無書籤收藏、無關鍵字追蹤、無實況主管理頁面）。
-  - **Tier 2 — User（一般登入，`is_broadcaster = FALSE`）**：點擊側邊欄 **Login with Twitch**（`GET /api/auth/twitch/login`），預設不請求任何 EventSub 權限（`TWITCH_LOGIN_SCOPES` 預設為空字串 `""`），登入後解鎖 **Collections**、**Keyword Tracking** 與搜尋結果書籤收藏，並於側邊欄顯示 **Authorize Broadcaster** 按鈕。
-  - **Tier 3 — Broadcaster（實況主授權，`is_broadcaster = TRUE`）**：登入後點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`），請求 EventSub 權限（`TWITCH_BROADCASTER_SCOPES`，預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`），寫入 `users.is_broadcaster = TRUE` 並於公開 HTTPS 環境自動為該頻道註冊 6 類即時 EventSub Webhook 訂閱。後續再次登入會保留 `is_broadcaster = TRUE`，無須重複授權。
-  - **撤銷與登出**：呼叫 `POST /api/auth/broadcaster/revoke` 會盡力（best-effort）取消 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，立即鎖定實況主頁面退回 User 層級；呼叫 `POST /api/auth/logout` 會清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Guest 層級。
+- **造訪使用者與實況主（End Users & Visiting Streamers）**：**零設定、免填任何環境變數或金鑰**，且前端側邊欄無任何「Active Channel」或「Viewing As」身分切換下拉選單，操作身分完全由目前登入之 Twitch 帳號決定。
+  - **Tier 1 — Guest（未登入）**：免登入僅可唯讀查詢 **Message Search**（`GET /api/messages`、`GET /api/messages/{id}/thread`，無書籤收藏）。`GET /api/events`、個人收藏、關鍵字追蹤與所有實況主端點皆需登入（回傳 `401`）。
+  - **Tier 2 — User（一般登入，`is_broadcaster = FALSE`）**：點擊側邊欄 **Login with Twitch**（`GET /api/auth/twitch/login`），預設不請求任何 EventSub 權限（`TWITCH_LOGIN_SCOPES` 預設為空字串 `""`），登入後以簽章 `HttpOnly` `tw_session` Cookie 安全保存 `login_token`（前端 JS 無法讀取），解鎖 **Event Search**（僅本人發起事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）與書籤收藏；傳入他人 `user_id`／`viewer_user_id` 回傳 `403`。
+  - **Tier 3 — Broadcaster（實況主授權，`is_broadcaster = TRUE`）**：登入後點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，自動附帶 `force_verify=true` 強制 Twitch 重新顯示授權確認頁），請求 EventSub 權限（`TWITCH_BROADCASTER_SCOPES`，預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`），於 `tw_session` Cookie 額外保存 `broadcaster_token`、寫入 `users.is_broadcaster = TRUE` 並於公開 HTTPS 環境自動為該頻道註冊 6 類即時 EventSub Webhook 訂閱；解鎖 **Dashboard**、**Broadcaster Event Search**、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權檢查）與 **Stream Management / Tags**，且嚴格限制只能操作本人 `broadcaster_id == me`（跨頻道回傳 `403`）。後續再次登入會保留 `is_broadcaster = TRUE`，無須重複授權。
+  - **完整 Twitch OAuth 撤銷與登出**：
+    - `POST /api/auth/broadcaster/revoke`（**Revoke Broadcaster**）：呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`、盡力（best-effort）刪除 EventSub Webhook 訂閱、將 `users.is_broadcaster` 設回 `FALSE`，保留基本登入狀態（退回 Tier 2 User），並回傳 `twitch_connections_url`（`https://www.twitch.tv/settings/connections`）。
+    - `POST /api/auth/revoke`（**Revoke All & Disconnect**）：呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷目前持有的**所有** OAuth Token（`broadcaster_token` 與 `login_token`）、若為實況主則一併取消 EventSub 訂閱並將 `is_broadcaster` 設為 `FALSE`、清除 `tw_session` Cookie（登出退回 Tier 1 Guest），並回傳 `twitch_connections_url: "https://www.twitch.tv/settings/connections"`。
+    - `POST /api/auth/logout`（**Logout**）：清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Guest 層級。
 - **站台維運者（Site Operator）**：僅需於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 註冊 **一個** Twitch OAuth App，即可服務所有前來登入的使用者與實況主。
 
 ### 3.1 Railway 單服務公開 HTTPS 部署（推薦）
@@ -129,7 +132,7 @@ Twitch Witch 採用 **三層權限模型（Guest / User / Broadcaster）**，並
 
 ### 3.2 本機開發啟用 Twitch OAuth 2.0 登入
 
-若僅於本機測試登入流程（未設定時仍可透過 Guest 層級唯讀瀏覽 Message Search 與 Event Search）：
+若僅於本機測試登入流程（未設定時仍可透過 Guest 層級唯讀瀏覽 **Message Search**）：
 
 1. 於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 將 **OAuth Redirect URLs** 加入 `http://localhost:8000/api/auth/twitch/callback`。
 2. 於專案根目錄複製 `.env.example` 為 `.env`（`backend/app/config.py` 會以 `load_dotenv(override=False)` 自動載入，程序環境變數仍保有最高優先權），並填入：

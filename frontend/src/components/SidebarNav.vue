@@ -14,12 +14,11 @@ import {
   LogOut,
   ShieldCheck,
   ShieldOff,
+  Unlink,
 } from 'lucide-vue-next'
 
 const {
   state,
-  broadcasters,
-  viewers,
   isBroadcasterAuthorized,
   isPageAllowed,
   resolveRoleForAuth,
@@ -123,6 +122,20 @@ async function handleRevokeBroadcaster() {
   }
 }
 
+async function handleRevokeAll() {
+  if (authBusy.value || eventsubBusy.value) return
+  authBusy.value = true
+  try {
+    const res = await api.revokeAllAuth()
+    setAuth(res)
+    notify('All Twitch permissions revoked & disconnected.', 'info')
+  } catch (err) {
+    notify(err.message || 'Failed to revoke Twitch permissions', 'error')
+  } finally {
+    authBusy.value = false
+  }
+}
+
 async function handleSyncEventSub() {
   if (eventsubBusy.value || authBusy.value) return
   eventsubBusy.value = true
@@ -183,58 +196,58 @@ async function handleLogout() {
         </div>
       </div>
 
-      <!-- Role & Active Identity Switcher -->
+      <!-- Read-Only Identity Status & Broadcaster Role Switcher -->
       <div class="mx-4 mb-5 p-3 rounded-xl bg-[#1B1B24] border border-zinc-800/80 space-y-2.5">
-        <div v-if="isBroadcasterAuthorized" class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
-          <button
-            type="button"
-            class="flex-1 py-1.5 rounded-md transition"
-            :class="effectiveRole === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
-            @click="setRole('broadcaster')"
-          >
-            Broadcaster
-          </button>
-          <button
-            type="button"
-            class="flex-1 py-1.5 rounded-md transition"
-            :class="effectiveRole === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
-            @click="setRole('viewer')"
-          >
-            Viewer (User)
-          </button>
-        </div>
-
-        <div v-if="effectiveRole === 'broadcaster'" class="space-y-1">
-          <label class="text-[11px] uppercase tracking-wider text-zinc-400">Active Channel</label>
-          <select
-            v-model="state.broadcasterId"
-            class="w-full bg-[#111116] border border-zinc-700/70 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">
-              {{ bc.user_name }}
-            </option>
-          </select>
-        </div>
-
-        <div v-else class="space-y-1.5">
-          <label class="block text-[11px] uppercase tracking-wider text-zinc-400">
-            {{ state.authenticated ? 'Viewer Identity' : 'Viewing As (Guest)' }}
-          </label>
-          <select
-            v-model="state.viewerUserId"
-            class="w-full bg-[#111116] border border-zinc-700/70 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option v-for="u in viewers" :key="u.user_id" :value="u.user_id">
-              {{ u.user_name }}
-            </option>
-          </select>
-          <p v-if="!state.authenticated" class="text-[11px] leading-snug text-zinc-500 pt-0.5">
-            Login with Twitch below to unlock Collections &amp; Keyword Tracking.
+        <template v-if="!state.authenticated">
+          <div class="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+            Guest Mode (Read-Only)
+          </div>
+          <p class="text-[11px] leading-snug text-zinc-500">
+            Search all public chat messages. Login with Twitch below to view your own Events, Collections &amp; Keyword Tracking.
           </p>
-          <p v-else-if="!isBroadcasterAuthorized" class="text-[11px] leading-snug text-zinc-500 pt-0.5">
-            Authorize Broadcaster access below to unlock Dashboard, Analytics &amp; Stream Management.
+        </template>
+
+        <template v-else-if="!isBroadcasterAuthorized">
+          <div class="space-y-1">
+            <div class="text-[11px] uppercase tracking-wider text-zinc-400">Signed in as</div>
+            <div class="text-xs font-semibold text-zinc-100 truncate">
+              @{{ state.authUser?.user_login || state.authUser?.user_id }}
+            </div>
+          </div>
+          <p class="text-[11px] leading-snug text-zinc-500">
+            Viewing your own Events, Collections &amp; Keywords. Authorize Broadcaster below to unlock channel tools.
           </p>
-        </div>
+        </template>
+
+        <template v-else>
+          <div class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
+            <button
+              type="button"
+              class="flex-1 py-1.5 rounded-md transition"
+              :class="effectiveRole === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+              @click="setRole('broadcaster')"
+            >
+              Broadcaster
+            </button>
+            <button
+              type="button"
+              class="flex-1 py-1.5 rounded-md transition"
+              :class="effectiveRole === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+              @click="setRole('viewer')"
+            >
+              Viewer (User)
+            </button>
+          </div>
+
+          <div class="text-xs text-zinc-300 truncate">
+            <span class="text-zinc-400">
+              {{ effectiveRole === 'broadcaster' ? 'Your Channel:' : 'Your Account:' }}
+            </span>
+            <span class="font-semibold text-white ml-1">
+              {{ state.authUser?.user_name || state.authUser?.user_login }}
+            </span>
+          </div>
+        </template>
       </div>
 
       <!-- Primary Navigation (auth & role-scoped) -->
@@ -367,6 +380,16 @@ async function handleLogout() {
 
           <button
             type="button"
+            :disabled="authBusy || eventsubBusy"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/30 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/25 text-xs font-medium text-rose-300 hover:text-white transition cursor-pointer"
+            @click="handleRevokeAll"
+          >
+            <Unlink class="w-3.5 h-3.5" />
+            <span>Revoke All &amp; Disconnect</span>
+          </button>
+
+          <button
+            type="button"
             :disabled="authBusy"
             class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
             @click="handleLogout"
@@ -374,6 +397,15 @@ async function handleLogout() {
             <LogOut class="w-3.5 h-3.5" />
             <span>Logout</span>
           </button>
+
+          <a
+            :href="state.twitchConnectionsUrl || 'https://www.twitch.tv/settings/connections'"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="block text-center text-[11px] text-zinc-400 hover:text-purple-300 transition pt-0.5"
+          >
+            Manage on Twitch ↗
+          </a>
         </div>
       </div>
     </div>
