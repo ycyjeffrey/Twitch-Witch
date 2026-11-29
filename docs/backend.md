@@ -1,4 +1,4 @@
-# Twitch Witch 後端（Phase 5）
+# Twitch Witch 後端
 
 ## 架構與啟動
 
@@ -9,7 +9,7 @@ backend/
 ├── requirements.txt
 └── app/
     ├── main.py                 # FastAPI、CORS、健康檢查及統一錯誤回應
-    ├── config.py               # 程序環境變數設定
+    ├── config.py               # 環境變數設定（支援 .env 與程序環境變數覆寫）
     ├── db.py                   # Thread-safe PG pool／Mongo client 與 shutdown
     ├── deps.py                 # get_repo() 儲存層注入點
     ├── schemas.py              # 請求／回應型別與 OpenAPI 規格
@@ -18,6 +18,7 @@ backend/
     │   ├── mock_repo.py        # 範例資料、查詢、寫入、分析與 reset()
     │   └── db_repo.py          # Native SQL、Mongo aggregation、交易與 row lock
     └── routers/
+        ├── auth.py             # Twitch OAuth 2.0 登入與 signed HttpOnly cookie session
         ├── users.py
         ├── dashboard.py
         ├── messages.py
@@ -52,7 +53,7 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 
 ### 設定
 
-`backend/app/config.py` 直接讀取程序環境變數，**不讀取任何 `.env` 檔案**：
+`backend/app/config.py` 啟動時會以 `load_dotenv(override=False)` 載入專案根目錄的 `.env`（**程序環境變數永遠優先於 `.env`**），同時內建與 `docker-compose.yml` 一致的預設連線值，因此若不啟用 Twitch OAuth 登入，無須建立 `.env` 即可直接啟動：
 
 | 變數 | 預設值／用途 |
 |---|---|
@@ -60,9 +61,15 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | `DATABASE_URL` | `postgresql://twitch:twitch_pw@localhost:5433/twitch_witch`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_URL` | `mongodb://localhost:27017`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_DB` | `twitch_witch` |
-| `CORS_ORIGINS` | `*`；可用逗號分隔允許的來源 |
+| `TWITCH_CLIENT_ID` | 空字串；Twitch Developer App Client ID（與 Secret 皆填寫時啟用 OAuth 登入） |
+| `TWITCH_CLIENT_SECRET` | 空字串；Twitch Developer App Client Secret |
+| `TWITCH_REDIRECT_URI` | `http://localhost:8000/api/auth/twitch/callback` |
+| `TWITCH_OAUTH_SCOPES` | `user:read:email` |
+| `FRONTEND_URL` | `http://localhost:5173`（OAuth 完成或錯誤後重導向目標） |
+| `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰） |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`，開啟 `allow_credentials=True` 以傳遞 HttpOnly Cookie） |
 
-預設 CORS 允許所有來源、方法與標頭，不開啟跨來源憑證。Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。DB 模式分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`，任一失效時 `status:"degraded"`，不會偷偷退回 mock。資料端點連線失敗回傳 `503`。
+Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。DB 模式分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`，任一失效時 `status:"degraded"`，不會偷偷退回 mock。資料端點連線失敗回傳 `503`。
 
 若使用專案根目錄 `docker compose up -d` 啟動預設容器，直接執行下列指令即可連接真實雙資料庫（免額外指定環境變數）：
 
@@ -82,7 +89,7 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
   DATA_BACKEND=database \
   DATABASE_URL=postgresql://twitch:twitch_pw@localhost:55432/twitch_witch \
   MONGO_URL=mongodb://localhost:57017 MONGO_DB=twitch_witch \
-  .venv/bin/python -m uvicorn app.main:app --app-dir backend --port 8000
+  .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
   ```
 - **🪟 Windows（`PowerShell`）**：
   ```powershell
@@ -90,27 +97,29 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
   $env:DATABASE_URL="postgresql://twitch:twitch_pw@localhost:55432/twitch_witch"
   $env:MONGO_URL="mongodb://localhost:57017"
   $env:MONGO_DB="twitch_witch"
-  .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --port 8000
+  .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
   ```
 
-如果沿用 Phase 3 既有資料庫，請先備份，再執行以下相容性 DDL；不要重新跑整份 schema：
+若沿用早期未含 `twitch_chat_message_id` 欄位的既有資料庫，請先備份，再執行以下相容性 DDL（無須重跑整份 schema）：
 
 ```sql
 ALTER TABLE message_event
 ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 ```
 
-舊訊息的 `message_id` 退回 `event_id`；原始聊天 UUID 無法從舊通知 ID 推回。
-新的 EventSub 通知與 Seed 都會保存明確聊天 ID。既有 Seed 資料不會被重複播種覆寫；
-完整對照功能測試請使用 Phase 5 新建的專用測試庫。
+舊訊息的 `message_id` 退回 `event_id`；原始聊天 UUID 無法從舊通知 ID 推回。新的 EventSub 通知與 Seed 都會保存明確聊天 ID。
 
 ## API 摘要
 
-以下路徑均需加上 `/api`；詳細欄位請參閱契約與 `/docs`。
+以下路徑均需加上 `/api`；詳細欄位請參閱契約與 `/docs`。PostgreSQL 實作中所有實體識別碼（`event_id`、`stream_id`、`tag_id`、`keyword_id`）皆為 `VARCHAR(64)` 字串。
 
 | 方法 | 路徑 | 功能／主要參數 |
 |---|---|---|
-| GET | `/health`、`/users` | 健康狀態、可切換角色 |
+| GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
+| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured}` |
+| GET | `/auth/twitch/login` | 設定 `tw_oauth_state` Cookie 並 `302` 導向 Twitch OAuth 授權頁 |
+| GET | `/auth/twitch/callback` | 交換 code、查詢 Helix 使用者、upsert `users`、簽發 `tw_session` Cookie 並導回前端 |
+| POST | `/auth/logout` | 清除 `tw_session` Cookie |
 | GET | `/dashboard` | `broadcaster_id`、`period=7d|15d|30d` |
 | GET | `/messages` | `keyword`、頻道、發言者、日期、收藏視角及分頁 |
 | GET | `/messages/{event_id}/thread` | `viewer_user_id`；往上找根、往下展開整棵對話樹 |
@@ -118,10 +127,11 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET／POST | `/collections` | 個人收藏清單／新增或重新收藏 |
 | DELETE | `/collections/{event_id}` | 必填 `user_id`；軟移除 |
 | GET／POST | `/keywords` | 個人關鍵字清單／新增追蹤 |
-| PATCH／DELETE | `/keywords/{keyword_id}` | 暫停、啟用／刪除追蹤 |
-| GET | `/streams` | 必填 `broadcaster_id`，可用 `tag_id` 篩選 |
+| PATCH／DELETE | `/keywords/{keyword_id}` | 暫停、啟用／真實 `DELETE` 刪除追蹤 |
+| GET／POST | `/streams` | 場次清單（必填 `broadcaster_id`，可篩選 `tag_id`）／建立新場次（`201`） |
+| PATCH | `/streams/{stream_id}` | 更新場次標題、分類或結束時間 |
 | GET／POST | `/tags` | 頻道標籤清單／建立標籤 |
-| PUT | `/tags/{tag_id}` | 更新標籤，須帶 `expected_updated_at` |
+| PUT／DELETE | `/tags/{tag_id}` | 更新標籤（須帶 `expected_updated_at`）／刪除標籤 |
 | POST | `/streams/{stream_id}/tags` | 指派同頻道標籤 |
 | DELETE | `/streams/{stream_id}/tags/{tag_id}` | 移除指派，須帶 `broadcaster_id` |
 | GET | `/analytics/overview` | 四項指標、每日訊息、五類分佈、今昨日摘要、追隨變化 |
@@ -131,22 +141,24 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/analytics/top-interactors` | `broadcaster_id`、`period`；互動排行榜 |
 | GET | `/analytics/behavior-insights` | 熱搜與熱門對話 |
 | POST | `/webhooks/eventsub` | EventSub 通知、驗證與去重 |
-| POST | `/simulator/emit` | 即時產生並寫入展示事件 |
+| POST | `/simulator/emit` | 後端測試輔助端點，產生並寫入模擬事件（前端無 Simulator UI） |
 
-任務指定的 `/analytics/interactions` 與 `/analytics/streams/{stream_id}/timeline` 分別是 `/analytics/behavior-insights` 與 `/analytics/stream-timeline/{stream_id}` 的相容別名，回應相同。
+相容別名 `/analytics/interactions` 與 `/analytics/streams/{stream_id}/timeline` 分別對應 `/analytics/behavior-insights` 與 `/analytics/stream-timeline/{stream_id}`，回應相同。
 
 ### 回應與錯誤慣例
 
-- 成功查詢與更新、收藏操作、Webhook、Simulator：`200`。
-- 建立關鍵字及標籤：`201`。
+- 成功查詢與更新、收藏操作、登出、Webhook、測試事件端點：`200`。
+- 建立場次、關鍵字及標籤：`201`。
+- OAuth 登入與回呼重導向：`302`。
 - 找不到使用者、頻道、訊息、事件、場次或標籤：`404`；其他使用者的關鍵字亦回傳 `404`。
 - 重複的使用者／頻道／關鍵字組合、同頻道重複標籤名稱或標籤版本過期：`409`。
 - 跨頻道標籤指派／移除、跨頻道訊息回覆、不合法 EventSub 內容：`400`。
 - 缺少必填參數、錯誤列舉、無效日期、負分頁值：`422`。
 - 錯誤回應使用 FastAPI 的 `detail` 欄位。沒有硬刪除歷史事件的 API。
 
-契約未展開的回應在此階段補充如下，供後續整合遵循：
+回應結構補充：
 
+- 使用者物件：`{user_id, user_login, user_name, profile_image_url, is_broadcaster, collection_status}`。
 - 場次、標籤及收藏清單：`{total, items}`；單筆建立／更新直接回傳物件。
 - 收藏寫入：`{user_id, event_id, status, collected_at}`。收藏清單項目含事件摘要、`message`、`collected_at`、`has_thread`、`is_collected`。
 - 標籤：`{tag_id, broadcaster_id, tag_name, description, updated_at}`；指派或移除回傳更新後的場次物件。
@@ -168,14 +180,14 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 - `viewer` 事件查詢須有 `viewer_user_id`，只含該使用者發起的非訊息事件（可搭配 `broadcaster_id` 篩選頻道）；`broadcaster` 須有 `broadcaster_id`，預設可看到該頻道含匿名在內的所有非訊息事件，亦可用 `user_id` 篩選特定發起者於該頻道之事件與統計。匿名事件一律 `user_id:null`、`user_name:"Anonymous"`。
 - 收藏採 `in_collection`／`removed` 軟狀態；重複 POST 不增加列數，會更新收藏時間；重複 DELETE 安全。收藏者與事件發起者是不同概念。
 - 收藏的 `collected_at`／`occurred_at` 排序由新到舊，`broadcaster` 依頻道名稱遞增；支援 `event_type` 篩選。
-- 關鍵字去除前後空白、比對時忽略大小寫；`null` 頻道代表全站。計數每次從訊息重新計算，回應依契約命名為 **`total_matches`／`today_matches`**，不是 `match_count`。暫停項目仍可檢視歷史及目前匹配；刪除後不列出，可重新建立。
+- 關鍵字去除前後空白、比對時忽略大小寫；`null` 頻道代表全站。計數每次從訊息重新計算，回應依契約命名為 **`total_matches`／`today_matches`**，不是 `match_count`。暫停項目仍可檢視歷史及目前匹配；`DELETE /api/keywords/{keyword_id}` 於 PostgreSQL 執行真實 `DELETE`（因 `tracked_keyword.status` 約束僅允許 `active` | `paused`），刪除後不列出並可重新建立。
 - 標籤更新以 `updated_at` 做樂觀鎖；全域可重入鎖讓 mock 的版本檢查、去重與寫入成為原子操作。此鎖只適用單一程序，展示請勿使用多 worker。
 - Dashboard 與分析依 UTC 日曆日統計；變化百分比比較前一段等長期間，前期為零時有新事件顯示 100%，兩期皆零則顯示 0%。追隨者指標表示期間內新增追隨事件數，淨增另由追隨變化提供。
 - 事件統計依目前篩選結果計算；`follow_days` 為距最早符合條件追隨事件的天數，`sub_months_est` 以符合條件的訂閱事件數估算，並非完整帳務或訂閱權益狀態。
 - 每次非空白關鍵字查詢寫入搜尋紀錄；全站搜尋歸入有命中結果的頻道。每次成功查看對話記錄根節點及焦點節點；熱門對話以根節點彙總，熱搜／熱門對話各回傳前十名。
 - 時間軸包含空區間；高光分數為「訊息數＋回覆數＋Bits／100＋新訂閱數×3＋新追隨數」，達峰值 80% 且非零標為高光。互動榜分數為「訊息數＋收到回覆數×2＋Bits 每滿 100 的點數＋贈訂數×5」。
 
-## EventSub 與 Simulator
+## EventSub 與後端測試輔助端點
 
 Webhook 支援：
 
@@ -195,9 +207,9 @@ Webhook 支援：
 {"status":"accepted","duplicate":true,"event_id":"ev_..."}
 ```
 
-未知發言者會建立平台使用者；頻道必須已存在。聊天使用 Twitch 的 `message.text`、`message_id`、`chatter_user_id` 等欄位；回覆以 `reply.parent_message_id` 對應已儲存訊息，找不到父訊息回傳 `404`，不同頻道回傳 `400`。這是展示用接收器，尚未實作簽章驗證、認證授權、失序訊息重試或外部訂閱建立，**不可直接作為公開正式環境 Webhook**。
+未知發言者會建立平台使用者；頻道必須已存在。聊天使用 Twitch 的 `message.text`、`message_id`、`chatter_user_id` 等欄位；回覆以 `reply.parent_message_id` 對應已儲存訊息，找不到父訊息回傳 `404`，不同頻道回傳 `400`。這是課程／開發用接收器，尚未實作 EventSub HMAC 簽章驗證、失序訊息重試或外部訂閱建立，**不可直接作為公開正式環境 Webhook**。
 
-Simulator 與 Webhook 共用同一條寫入流程，因此訊息搜尋、事件查詢、關鍵字計數、場次摘要及分析會立即反映新事件：
+`POST /api/simulator/emit` 為後端測試輔助端點（前端側邊欄已移除 EventSub Simulator UI），與 Webhook 共用同一條寫入流程，可供自動化測試或 `curl`／Python 腳本快速注入即時事件，並立即反映在訊息搜尋、事件查詢、關鍵字計數、場次摘要及分析中：
 
 ```bash
 curl -X POST http://localhost:8000/api/simulator/emit \
@@ -228,12 +240,10 @@ curl -X POST http://localhost:8000/api/simulator/emit \
   set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional -v & set "DATA_BACKEND="
   ```
 
-五個測試檔涵蓋健康檢查／儀表板、訊息與遞迴對話、事件與收藏、關鍵字與場次、分析與 Webhook；亦測試日期邊界、匿名化、重送、資料隔離、錯誤狀態碼及併行衝突。
+功能測試涵蓋健康檢查／儀表板、Twitch OAuth 認證流程、訊息與遞迴對話、事件與收藏、關鍵字與場次、分析與 Webhook；亦測試日期邊界、匿名化、重送、資料隔離、錯誤狀態碼及併行衝突。
 
 `conftest.py` 使用 `TestClient(app)`，**只有 `DATA_BACKEND=mock` 才呼叫 `reset()`**。測試主體不讀取 Repository 私有資料、SQL 或 MongoDB，新增資料均經 HTTP；採唯一測試名稱，避免與先前測試的關鍵字／標籤衝突。測試會產生永久事件，請只對專用測試資料庫執行；資料庫應預先載入上述 anchor 使用者、場次、標籤與對話樹。
 
-Phase 5 已實作完整 `Repository`，可改以 `DATA_BACKEND=database` 或 `db` 執行相同契約。
-資料庫端保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 原子去重與 MongoDB 行為紀錄。
-Seed 的歷史時間固定在 2026 年 10–11 月；日期範圍外的儀表板可能為零，可用 Simulator 產生即時資料。
+PostgreSQL／MongoDB `Repository` 已完整實作相同契約，預設即以 `DATA_BACKEND=database`（或 `db`）執行，保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 原子去重與 MongoDB 行為紀錄。Seed 的歷史時間固定在 2026 年 10–11 月；日期範圍外的儀表板可能為零，可透過 `POST /api/webhooks/eventsub` 或 `POST /api/simulator/emit` 寫入即時資料。
 
 `.venv/`、`.pytest_cache/` 與 `__pycache__/` 已由既有 `.gitignore` 排除，不納入提交。

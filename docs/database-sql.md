@@ -1,18 +1,18 @@
-# Twitch Witch：Phase 3 資料庫設計與查詢
+# Twitch Witch：資料庫設計與核心查詢
 
 ## 1. 範圍與規格優先順序
 
-本階段提供 PostgreSQL 16 的 **15 張正規化資料表**、完整性觸發器、獨立效能索引、MongoDB 7 行為紀錄、可重複種子資料，以及 Q1–Q10 的可執行查詢與整合測試。不包含後端授權、Webhook 接收器或 Docker Compose；Compose 屬於 Phase 6。
+本文件說明 PostgreSQL 16 的 **15 張正規化資料表**、完整性觸發器、獨立效能索引、MongoDB 7 行為紀錄、可重複種子資料，以及 Q1–Q10 的可執行查詢與整合測試。本專案已於根目錄整合 `docker-compose.yml`，可直接啟動 PostgreSQL 16 與 MongoDB 7。
 
-欄位與刪除規則以本次 Phase 3 的明確 DDL 要求為準，功能語意依 `docs/api-contract.md`，並參考原始 `data_dictionary.tex`、`EventSub-Webhook-Events.md`。原始資料字典的 `twitch_user`／`broadcaster` 在此合併為 `users`；數字型平台 ID 改為 `VARCHAR(64)`。原始規格中未納入本階段的 OAuth、VOD、Shared Chat、moderation 與事件來源欄位，不假裝已有保存。
+欄位與刪除規則以現行 `db/schema.sql` 的明確 DDL 要求為準，功能語意依 `docs/api-contract.md`，並參考原始 `data_dictionary.tex`、`EventSub-Webhook-Events.md`。原始資料字典的 `twitch_user`／`broadcaster` 在此合併為 `users`；數字型平台 ID 改為 `VARCHAR(64)`。使用者透過 Twitch OAuth 登入時，後端會透過 `upsert_twitch_user` 寫入或更新 `users`（填入 `profile_image_url` 並設 `is_broadcaster = TRUE`）；原始規格中其餘未實作的 VOD、Shared Chat、moderation 與事件來源欄位，不假裝已有保存。
 
 API 邊界注意事項：
 
 - `users.login`／`display_name` 對應 API 的 `user_login`／`user_name`，後端負責命名轉換。
 - ID 一律輸出字串；API 範例中的數字不應被前端強制轉型。
-- Phase 5 新增 `message_event.twitch_chat_message_id VARCHAR(128) UNIQUE` 保存 Twitch 聊天 UUID。Q1 的 `message_id` 優先回傳此欄位，舊資料才退回 `event_id`；不與傳輸通知 ID 混用。
+- `message_event.twitch_chat_message_id VARCHAR(128) UNIQUE` 保存 Twitch 聊天 UUID。Q1 的 `message_id` 優先回傳此欄位，舊資料才退回 `event_id`；不與傳輸通知 ID 混用。
 - `tracked_keyword.status` 只有 `active`／`paused`；刪除追蹤採 `DELETE`，不可寫入 `deleted`。
-- 本階段不保存 `collection_status`、`vod_status`；不得將推定值當成來源資料。
+- 資料庫不保存 `collection_status`、`vod_status`；不得將推定值當成來源資料。
 - `occurred_at`、`sub_end_event.ended_at` 在沒有來源精確時間時是專案採用的通知／觀測時間；`stream.ended_at` 亦不代表 Twitch 提供的精確下播時間。
 
 ## 2. PostgreSQL：15 張資料表
@@ -21,7 +21,7 @@ API 邊界注意事項：
 
 | # | 資料表 | 主鍵與關聯 | 主要內容及約束 |
 |---|---|---|---|
-| 1 | `users` | `user_id`；`login` 唯一 | 顯示名稱、頭像、實況主種類與角色旗標；匿名事件不建立假使用者 |
+| 1 | `users` | `user_id`；`login` 唯一 | 顯示名稱、頭像（`profile_image_url`，使用者透過 Twitch OAuth 登入時由 `upsert_twitch_user` 寫入並設 `is_broadcaster = TRUE`）、實況主種類與角色旗標；匿名事件不建立假使用者 |
 | 2 | `webhook_message` | `twitch_message_id` | 通知種類、訂閱種類、接收時間與可選 payload hash；傳輸層去重 |
 | 3 | `stream` | `stream_id` → `users` | 標題、遊戲、開始／結束時間；結束不可早於開始；另有 `(stream_id,broadcaster_id)` 唯一鍵 |
 | 4 | `tag` | `tag_id` → `users` | 非空標籤名、說明及版本時間；同頻道名稱唯一；另有 `(tag_id,broadcaster_id)` 唯一鍵 |
@@ -79,9 +79,9 @@ COMMIT;
 - `event.stream_id` 允許 NULL；事件可能在線下發生。場次配對與同頻道判定由接收端處理；只有 `stream_tag` 使用複合頻道 FK。
 - `webhook_message` 目前是去重 metadata，不是完整耐久 inbox；沒有 payload／processing_status，不可宣稱已完成生產用重試處理。
 
-## 3. 索引與 Phase 5 效能比較
+## 3. 索引與效能比較
 
-Phase 5 已以 120,000 筆事件完成實測；完整方法、真實計畫、加速比與併行交易測試見
+已以 120,000 筆事件完成索引前後實測；完整方法、真實計畫、加速比與併行交易測試見
 [`performance-concurrency.md`](performance-concurrency.md)。本文件 Q1–Q10 是資料庫教學查詢；
 HTTP adapter 為符合既有 Mock 契約，另實作空頁總數、日期含尾日與高光計分等語意。
 
@@ -263,7 +263,7 @@ hot_threads(database, start_date, end_date, broadcaster_id=None, limit=10)
 | 收藏／追蹤 | 有效及 removed 收藏；頻道／全站及 active／paused 關鍵字 |
 | 合成資料 | 固定 random seed、120 位合成使用者、90 場歷史直播、七種事件及回覆 |
 
-原始 API 契約沒有列出這組 anchor IDs，故以本次 Phase 3 明確清單為準。固定基準時間為 **2026-11-05 06:00 UTC**；合成事件分布於此前 30 天，另外兩個 anchor 頻道在次日／第三日。展示近期期間時需使用涵蓋此區間的篩選，不能預期執行日的「最近七天」永遠有固定資料。
+原始 API 契約沒有列出這組 anchor IDs，故以 `db/seed.py` 的明確清單為準。固定基準時間為 **2026-11-05 06:00 UTC**；合成事件分布於此前 30 天，另外兩個 anchor 頻道在次日／第三日。展示近期期間時需使用涵蓋此區間的篩選，不能預期執行日的「最近七天」永遠有固定資料。
 
 | scale | PostgreSQL 事件總數（含 anchors） | search logs | thread views |
 |---|---:|---:|---:|
@@ -349,4 +349,4 @@ docker rm -f tw_verify_pg tw_verify_mongo
 
 測試覆蓋 15 表與固定資料、七 subtype 的不匹配／匿名負例、數值與唯一約束、跨頻道標籤／回覆、循環、延遲 subtype 完整性、CASCADE／SET NULL、Q1–Q9 精確結果、Q10 grouping／邊界／獨立使用者計數、收藏競爭、Tag 版本衝突及重複種子資料。PostgreSQL 測試各自 rollback；Mongo 測試建立獨立測試 DB 並在結束時移除。併行測試僅短暫提交專用測試使用者，finally 刪除。
 
-本階段實測：PostgreSQL 16／MongoDB 7、medium 25,000 筆事件下 **88 項測試全部通過**；另驗證空 schema 的 small 1,500 筆、medium 重跑不增筆，以及 large 120,000 筆事件／12,000 筆搜尋／6,000 筆點閱。這些是功能與資料量驗證，並非 Phase 5 的索引效能比較結論。
+資料庫測試實測：PostgreSQL 16／MongoDB 7、medium 25,000 筆事件下 **88 項測試全部通過**；另驗證空 schema 的 small 1,500 筆、medium 重跑不增筆，以及 large 120,000 筆事件／12,000 筆搜尋／6,000 筆點閱。這些是功能與資料量驗證，完整的索引效能比較結論請參閱 [`performance-concurrency.md`](performance-concurrency.md)。

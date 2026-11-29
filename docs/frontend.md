@@ -21,14 +21,14 @@ frontend/src/
 ├── style.css                       # Tailwind v4 入口、深色 color-scheme 與日期選擇器跨瀏覽器修復
 ├── App.vue                         # 左側導覽列 + 右側動態主畫面 + 全局通知 Toast
 ├── composables/
-│   ├── useSession.js               # 共用狀態（角色選單邊界與自動跳轉、當前頻道／使用者、頁面搜尋草稿保留、跨分頁 Sync）
+│   ├── useSession.js               # 共用狀態（Twitch OAuth 登入狀態、角色選單邊界與自動跳轉、當前頻道／使用者、頁面搜尋草稿保留、跨分頁 Sync）
 │   ├── useSearchPagination.js      # 通用搜尋分頁、競態防護與錯誤重試狀態管理
 │   └── useCollectionActions.js     # 書籤收藏／取消收藏同步工具（同步更新清單與對話樹節點）
 ├── api/
 │   ├── index.js                    # 統一 API 呼叫介面（支援 mock / http 無縫切換）
 │   └── mockData.js                 # 前端獨立開發與展示用互動式假資料
 ├── components/
-│   ├── SidebarNav.vue              # 依角色過濾之側邊欄導覽 + 角色／身份切換器 + Broadcaster 專屬 EventSub 模擬器
+│   ├── SidebarNav.vue              # 依登入狀態與角色過濾之側邊欄導覽 + 登入後解鎖的角色／身份切換器 + 底部 Twitch Login／個人資訊卡片與登出按鈕（已移除前端 EventSub 模擬器）
 │   ├── StatCard.vue                # KPI 統計卡片（含漲跌幅百分比）
 │   ├── EventBadge.vue              # 事件類型標籤（Follow / Sub / Bits / Gift Subs / Reply）
 │   ├── DateFilterInput.vue         # 深色主題日期篩選元件（支援原生鍵盤區段輸入、行事曆彈窗觸發與一鍵清除）
@@ -47,25 +47,29 @@ frontend/src/
     └── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 直播場次建立／結束、頻道自訂 Tag 建立、場次與 Tag 多對多標記，以及依標籤直接篩選實況場次資訊
 ```
 
-### 2.1 角色導覽與權限邊界（Broadcaster vs. Viewer）
+### 2.1 登入控管、角色導覽與權限邊界（Broadcaster vs. Viewer）
 
-`useSession.js` 定義 `ROLE_PAGES` 與 `resolvePageForRole()`，同時在側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行角色邊界：
-- **Broadcaster（預設首頁：`Dashboard`）**：顯示 `Dashboard`、`Message Search`（鎖定當前管理頻道）、`Event Search`（依事件發起者篩選）、`Analytics`、`Stream Management`，並提供 `Active Channel` 切換與 `EventSub Simulator` 模擬事件按鈕；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
-- **Viewer（預設首頁：`Message Search`）**：顯示 `Message Search`（可跨頻道查詢）、`Event Search`（依頻道篩選個人事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕，並提供 `Logged-in User` 切換與 `Sync` 按鈕；隱藏主播專屬頁面與 `EventSub Simulator`。
-- **切換角色自動導向**：當使用者位於當前角色不支援的頁面時，切換角色會立即自動導向新角色的預設首頁（`Broadcaster -> Dashboard`、`Viewer -> Message Search`）；若位於雙角色共用頁面（`Message Search` 或 `Event Search`），則留在原頁並自動切換查詢範圍。
+原先位於側邊欄底部的前端 **EventSub 模擬器**已自前端 UI 移除，改由 **Twitch Login** 底部區塊取代：未登入時顯示附帶 Twitch Glitch 圖示的 **Login with Twitch** 按鈕；登入後則顯示已連線的 Twitch 個人檔案卡片與 **Logout** 按鈕。
+
+`useSession.js` 定義 `ROLE_PAGES` 與 `resolvePageForRole()`，同時在側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行登入與角色邊界：
+- **未登入（預設狀態）**：角色鎖定為 `Viewer (User)`，預設首頁為 `Message Search`，側邊欄僅顯示且僅可存取 4 個 Viewer 頁面（`Message Search`、`Event Search`、`Collections`、`Keyword Tracking`），並隱藏 `Broadcaster`／`Viewer (User)` 角色切換器。
+- **透過 Twitch OAuth 登入後**：解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（`Dashboard`、`Analytics`、`Stream Management`），並預設綁定已登入 Twitch 使用者本人的帳號（同時設定 `broadcasterId` 與 `viewerUserId`）。
+- **Broadcaster（預設首頁：`Dashboard`，登入後可用）**：顯示 `Dashboard`、`Message Search`（鎖定當前管理頻道）、`Event Search`（依事件發起者篩選）、`Analytics`、`Stream Management`，並提供 `Active Channel` 切換；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
+- **Viewer (User)（預設首頁：`Message Search`）**：顯示 `Message Search`（可跨頻道查詢）、`Event Search`（依頻道篩選個人事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕，並提供 `Logged-in User` 切換與 `Sync` 按鈕；隱藏主播專屬頁面。
+- **切換角色與登出自動導向**：當使用者位於當前角色不支援的頁面時，切換角色（或登出退回未登入 Viewer 狀態）會立即自動導向目標角色的預設首頁（`Broadcaster -> Dashboard`、`Viewer -> Message Search`）；若位於雙角色共用頁面（`Message Search` 或 `Event Search`），則留在原頁並自動切換查詢範圍。
 
 ---
 
 ## 3. Mock 模式與真實後端連線切換
 
 `src/api/index.js` 透過環境變數 `VITE_API_MODE` 控制資料來源：
-- **獨立前端展示模式（`feat/frontend` 預設）**：`VITE_API_MODE=mock`（使用記憶體狀態，點擊收藏、新增 Tag 或右側 EventSub Simulator 皆可即時互動）。
-- **串接真實 FastAPI 後端（整合分支預設）**：`VITE_API_MODE=http` 且 `VITE_API_BASE_URL=http://localhost:8000/api`。
+- **獨立前端展示模式**：`VITE_API_MODE=mock`（使用記憶體狀態，點擊收藏或新增 Tag 皆可即時互動；點擊側邊欄底部的 **Login with Twitch** 會透過 `mockApi.loginMockTwitch()` 模擬 Twitch 登入，方便離線預覽角色切換與主播介面）。
+- **串接真實 FastAPI 後端（預設）**：`VITE_API_MODE=http` 且 `VITE_API_BASE_URL=http://localhost:8000/api`。
 - **臨時以指令列切換為 Mock 模式**：
   - **macOS / Linux（`zsh` / `bash`）**：`VITE_API_MODE=mock npm run dev`
   - **Windows（`PowerShell`）**：`try { $env:VITE_API_MODE="mock"; npm run dev } finally { Remove-Item Env:VITE_API_MODE -ErrorAction SilentlyContinue }`
   - **Windows（`CMD`）**：`set "VITE_API_MODE=mock" && npm run dev & set "VITE_API_MODE="`
-- **雙開前端併行展示技巧**：開啟兩個瀏覽器分頁連向 `http://localhost:5173`，在分頁 A 點擊側邊欄下方 `+ Chat Msg` / `+ 300 Bits` 或標記場次 Tag，於分頁 B 點擊 `Sync` 即可驗證伺服器端狀態同步與併行控制。
+- **雙開前端併行展示技巧**：開啟兩個瀏覽器分頁連向 `http://localhost:5173`，登入後在分頁 A 進行收藏、關鍵字追蹤或標記場次 Tag，於分頁 B 點擊 `Sync` 即可驗證伺服器端狀態同步與併行控制。
 
 ---
 

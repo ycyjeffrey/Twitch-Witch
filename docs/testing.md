@@ -8,14 +8,14 @@
 
 | 測試套件 | 路徑 | 測試重點 | 測試數量 |
 |---|---|---|---|
-| **API 功能測試** | `tests/functional/` | 驗證所有 REST 端點：Dashboard、多條件訊息搜尋、`WITH RECURSIVE` 對話樹、事件發起者篩選與統計、匿名遮罩、收藏軟刪除、關鍵字追蹤、場次與自訂 Tag、EventSub Webhook 去重與 Simulator | 75 項 |
+| **API 功能測試** | `tests/functional/` | 驗證所有 REST 端點：Dashboard、多條件訊息搜尋、`WITH RECURSIVE` 對話樹、事件發起者篩選與統計、匿名遮罩、收藏軟刪除、關鍵字追蹤、場次與自訂 Tag、EventSub Webhook 去重，以及 Twitch OAuth 登入／回呼／`/me`／登出、state 驗證與使用者 Upsert（`tests/functional/test_auth.py`） | 81 項 |
 | **資料庫與核心查詢測試** | `tests/db/` | 驗證 PostgreSQL 16 共 15 張正規化資料表、子類別與匿名規則 Trigger、跨頻道複合外鍵約束、父訊息刪除 `ON DELETE SET NULL`，以及報告 10 組核心 SQL／MongoDB 查詢（Q1–Q10） | 88 項 |
 | **多客戶端併行控制測試** | `tests/concurrency/` | 以 `ThreadPoolExecutor` 模擬 2～8 個前端視窗同時發送請求，驗證 `SELECT ... FOR UPDATE` Row Lock、Tag 樂觀鎖 `409 Conflict`、收藏與關鍵字原子 Upsert／唯一約束、Webhook 高併發冪等去重 | 8 項 |
-| **前後端連通 E2E 測試** | `tests/e2e/` | 驗證 Vite 前端 (`localhost:5173`) CORS 預檢請求、預設 HTTP 模式設定、深色日期區間選擇器、事件發起者與場次 Tag 篩選、Broadcaster／Viewer 角色導覽邊界、完整 7 大頁面連續操作工作流，以及跨平台 Windows／Unix 設定與備份腳本驗證 | 8 項 |
+| **前後端連通 E2E 測試** | `tests/e2e/` | 驗證 Vite 前端 (`localhost:5173`) CORS 預檢請求、預設 HTTP 模式設定、深色日期區間選擇器、事件發起者與場次 Tag 篩選、登入狀態控管之 Broadcaster／Viewer 角色導覽邊界與前端 EventSub Simulator 移除驗證、完整 7 大頁面連續操作工作流，以及跨平台 Windows／Unix 設定與備份腳本驗證 | 8 項 |
 
 ---
 
-## 2. 一鍵執行全套測試（共 179 項，支援 Windows / macOS / Linux）
+## 2. 一鍵執行全套測試（共 185 項，支援 Windows / macOS / Linux）
 
 專案根目錄 `pytest.ini` 已設定 `pythonpath = . backend` 與 `testpaths = tests`，**無須在任何作業系統設定 `PYTHONPATH`**；Windows 直接呼叫 `.venv\Scripts\python -m ...` 亦可完全避開 PowerShell `Activate.ps1` 的 `ExecutionPolicy` 權限限制。
 
@@ -34,7 +34,7 @@ docker compose up -d
   # 匯入種子資料 (small 約 1,500 筆秒級完成；medium 約 25,000 筆；large 約 120,000 筆)
   .venv/bin/python db/seed.py --scale medium
 
-  # 一次跑完四大測試套件 (共 179 項測試)
+  # 一次跑完四大測試套件 (共 185 項測試)
   .venv/bin/python -m pytest -v
   ```
 
@@ -47,7 +47,7 @@ docker compose up -d
   # 匯入種子資料 (small / medium / large)
   .venv\Scripts\python db/seed.py --scale medium
 
-  # 一次跑完四大測試套件 (共 179 項測試)
+  # 一次跑完四大測試套件 (共 185 項測試)
   .venv\Scripts\python -m pytest -v
   ```
 

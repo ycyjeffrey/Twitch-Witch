@@ -1,7 +1,7 @@
 # Twitch Witch：混合資料庫整合、交易與併行控制實測
 
-> NTU DB115-1 期末專題，Phase 5（`feat/integrate-be-db`）。實測日期：2026-11-21。
-> 本階段使用獨立的 Docker 容器驗證 PostgreSQL 16 與 MongoDB 7；不建立 Docker Compose。
+> NTU DB115-1 期末專題。實測日期：2026-11-21。
+> 專案現已整合根目錄 `docker-compose.yml` 啟動 PostgreSQL 16 與 MongoDB 7；下方重現指令亦保留獨立拋棄式測試容器流程，以便在乾淨環境重現基準測試。
 
 ## 1. 混合儲存架構
 
@@ -78,7 +78,7 @@ Dashboard／Overview 的多個彙總查詢使用 **REPEATABLE READ READ ONLY**�
 | 更新 Tag | tag `FOR UPDATE` + `expected_updated_at` 比較 + DB 更新時間觸發器 | 同時編輯造成 lost update |
 | 場次套用／移除 Tag | 先 stream `FOR UPDATE`，再 tag `FOR SHARE`，檢查頻道 | M:N 競爭、跨頻道套用、鎖取得順序不一致 |
 | 建立關鍵字 | 含 NULL 頻道的大小寫不敏感唯一索引，捕捉 `UniqueViolation` | 「先查不存在、再插入」競爭 |
-| EventSub／Simulator | 通知唯一鍵 + 原子完整事件交易 | Webhook 重送造成重複事件、半套 subtype／使用者資料 |
+| EventSub Webhook（含後端模擬端點） | 通知唯一鍵 + 原子完整事件交易 | Webhook 重送造成重複事件、半套 subtype／使用者資料 |
 
 #### 收藏與冪等 Upsert
 
@@ -123,7 +123,7 @@ COMMIT;
 另外七位等待唯一鍵競爭結束後，在 READ COMMITTED 的下一個 statement 看見已提交的
 `event_id`，回傳相同 ID 與 `duplicate: true`。
 如果首位的內容不合法，通知鍵、未知使用者與 event 全部回滾，後續有效重送可重新成功。
-Simulator 呼叫相同私有寫入流程並共用同一條連線，不另開獨立交易。
+後端事件模擬端點（`POST /api/simulator/emit`）呼叫相同私有寫入流程並共用同一條連線，不另開獨立交易。
 
 ### 2.2 課堂雙分頁示範
 
@@ -161,7 +161,7 @@ var rename = async name => {
 
 在 A 執行 `await rename('分頁-A-' + id)`，再於尚未重載的 B 執行
 `await rename('分頁-B-' + id)`：A 得到 200，B 得到 409；重新 GET 後再更新才成功。
-順序演示驗證「過期版本不可覆蓋」；真正同時送出的競爭由下列 Barrier 測試證明。
+順序演示驗證「過期版本不可覆蓋」；真正同時送出的競爭由下方 `tests/concurrency/test_multi_client_concurrency.py` 的 Barrier 多執行緒併行測試證明。
 展示後可用 `DELETE /api/tags/{id}?broadcaster_id=u_shroud` 清理示範標籤。
 
 ## 3. 真實多客戶端測試結果
