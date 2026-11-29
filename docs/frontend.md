@@ -18,9 +18,12 @@
 ```text
 frontend/src/
 ├── main.js                         # 程式入口
+├── style.css                       # Tailwind v4 入口、深色 color-scheme 與日期選擇器跨瀏覽器修復
 ├── App.vue                         # 左側導覽列 + 右側動態主畫面 + 全局通知 Toast
 ├── composables/
-│   └── useSession.js               # 共用狀態（Broadcaster / Viewer 角色切換、當前頻道、跨分頁 Sync）
+│   ├── useSession.js               # 共用狀態（角色切換、當前頻道／使用者、頁面搜尋草稿保留、跨分頁 Sync）
+│   ├── useSearchPagination.js      # 通用搜尋分頁、競態防護與錯誤重試狀態管理
+│   └── useCollectionActions.js     # 書籤收藏／取消收藏同步工具（同步更新清單與對話樹節點）
 ├── api/
 │   ├── index.js                    # 統一 API 呼叫介面（支援 mock / http 無縫切換）
 │   └── mockData.js                 # 前端獨立開發與展示用互動式假資料
@@ -28,6 +31,8 @@ frontend/src/
 │   ├── SidebarNav.vue              # 側邊欄導覽 + 角色切換器 + EventSub 即時事件模擬器
 │   ├── StatCard.vue                # KPI 統計卡片（含漲跌幅百分比）
 │   ├── EventBadge.vue              # 事件類型標籤（Follow / Sub / Bits / Gift Subs / Reply）
+│   ├── DateFilterInput.vue         # 深色主題日期篩選元件（支援原生鍵盤區段輸入、行事曆彈窗觸發與一鍵清除）
+│   ├── SearchPagination.vue        # 分頁導覽列與錯誤重試提示元件
 │   ├── ThreadModal.vue             # 對話樹彈窗（視覺化 WITH RECURSIVE 多層縮排對話串）
 │   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜
 └── views/

@@ -5,6 +5,7 @@ import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
+import DateFilterInput from '../components/DateFilterInput.vue'
 import EventBadge from '../components/EventBadge.vue'
 
 const { state, broadcasters, notify, usePageDraft } = useSession()
@@ -95,10 +96,11 @@ function formatTime(iso) {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
         <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
+          <label for="event-filter-broadcaster" class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
           <select
+            id="event-filter-broadcaster"
             v-model="filters.broadcaster_id"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
@@ -108,40 +110,37 @@ function formatTime(iso) {
         </div>
 
         <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">Event Type</label>
+          <label for="event-filter-type" class="block text-xs text-zinc-400 mb-1.5">Event Type</label>
           <select
+            id="event-filter-type"
             v-model="filters.event_type"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
             <option value="">All Events</option>
             <option value="follow">Follow</option>
+            <option value="unfollow">Unfollow</option>
             <option value="sub">Subscription</option>
+            <option value="sub_end">Subscription End</option>
             <option value="gifting_sub">Gift Subscription</option>
             <option value="cheer">Bits Cheer</option>
           </select>
         </div>
 
-        <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">Start Date</label>
-          <input
-            v-model="filters.start_date"
-            type="date"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          />
-        </div>
+        <DateFilterInput
+          id="event-start-date"
+          v-model="filters.start_date"
+          label="Start Date"
+        />
 
-        <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">End Date</label>
-          <input
-            v-model="filters.end_date"
-            type="date"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          />
-        </div>
+        <DateFilterInput
+          id="event-end-date"
+          v-model="filters.end_date"
+          label="End Date"
+        />
 
         <button
           type="submit"
-          class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition"
+          class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition cursor-pointer"
         >
           Search
         </button>
