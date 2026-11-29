@@ -1,6 +1,6 @@
 <script setup>
-import { ref, watch, onMounted, toRefs } from 'vue'
-import { Radio, Tag, Plus, X, Trash2, StopCircle } from 'lucide-vue-next'
+import { ref, computed, watch, onMounted, toRefs } from 'vue'
+import { Radio, Tag, Plus, X, Trash2, StopCircle, Filter } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 
@@ -9,19 +9,37 @@ const { state, notify, usePageDraft } = useSession()
 const streams = ref([])
 const tags = ref([])
 
-const { streamForm, tagForm } = toRefs(usePageDraft('streams', {
+const { streamForm, tagForm, filterTagId } = toRefs(usePageDraft('streams', {
   streamForm: { title: '', game_name: 'Valorant' },
   tagForm: { tag_name: '', description: '' },
+  filterTagId: '',
 }).value)
 const selectedTagByStream = ref({})
 
+const activeFilterTag = computed(() =>
+  tags.value.find((t) => String(t.tag_id) === String(filterTagId.value)) || null,
+)
+
 async function load() {
-  const [stRes, tagRes] = await Promise.all([
-    api.getStreams({ broadcaster_id: state.broadcasterId }),
-    api.getTags({ broadcaster_id: state.broadcasterId }),
-  ])
-  streams.value = stRes.items || []
-  tags.value = tagRes.items || []
+  try {
+    const tagRes = await api.getTags({ broadcaster_id: state.broadcasterId })
+    tags.value = tagRes.items || []
+    if (filterTagId.value && !tags.value.some((t) => String(t.tag_id) === String(filterTagId.value))) {
+      filterTagId.value = ''
+    }
+    const stRes = await api.getStreams({
+      broadcaster_id: state.broadcasterId,
+      tag_id: filterTagId.value || undefined,
+    })
+    streams.value = stRes.items || []
+  } catch (err) {
+    notify(err.message, 'error')
+  }
+}
+
+function toggleTagFilter(tagId) {
+  const normalized = String(tagId)
+  filterTagId.value = String(filterTagId.value) === normalized ? '' : normalized
 }
 
 async function startStream() {
@@ -41,9 +59,13 @@ async function startStream() {
 }
 
 async function endStream(st) {
-  await api.updateStream(st.stream_id, { ended_at: new Date().toISOString() })
-  notify(`Ended stream "${st.title}"`, 'info')
-  await load()
+  try {
+    await api.updateStream(st.stream_id, { ended_at: new Date().toISOString() })
+    notify(`Ended stream "${st.title}"`, 'info')
+    await load()
+  } catch (err) {
+    notify(err.message, 'error')
+  }
 }
 
 async function createTag() {
@@ -64,9 +86,19 @@ async function createTag() {
 }
 
 async function removeTagDef(tag) {
-  await api.deleteTag(tag.tag_id, { broadcaster_id: state.broadcasterId })
-  notify(`Deleted tag "${tag.tag_name}"`, 'info')
-  await load()
+  try {
+    await api.deleteTag(tag.tag_id, { broadcaster_id: state.broadcasterId })
+    const wasFiltered = String(filterTagId.value) === String(tag.tag_id)
+    if (wasFiltered) {
+      filterTagId.value = ''
+    }
+    notify(`Deleted tag "${tag.tag_name}"`, 'info')
+    if (!wasFiltered) {
+      await load()
+    }
+  } catch (err) {
+    notify(err.message, 'error')
+  }
 }
 
 async function attachTag(st) {
@@ -83,12 +115,20 @@ async function attachTag(st) {
 }
 
 async function detachTag(st, tagId) {
-  await api.removeStreamTag(st.stream_id, tagId, { broadcaster_id: state.broadcasterId })
-  notify('Removed tag from stream', 'info')
-  await load()
+  try {
+    await api.removeStreamTag(st.stream_id, tagId, { broadcaster_id: state.broadcasterId })
+    notify('Removed tag from stream', 'info')
+    await load()
+  } catch (err) {
+    notify(err.message, 'error')
+  }
 }
 
-watch(() => [state.broadcasterId, state.refreshTick], load)
+watch(() => state.broadcasterId, () => {
+  filterTagId.value = ''
+  selectedTagByStream.value = {}
+}, { flush: 'sync' })
+watch(() => [state.broadcasterId, filterTagId.value, state.refreshTick], load)
 onMounted(load)
 
 function formatTime(iso) {
@@ -183,25 +223,97 @@ function formatTime(iso) {
           <div
             v-for="tg in tags"
             :key="tg.tag_id"
-            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#252530] border border-zinc-700 text-xs text-zinc-200"
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs transition"
+            :class="
+              String(filterTagId) === String(tg.tag_id)
+                ? 'bg-[#9146FF]/20 border-[#9146FF] text-white'
+                : 'bg-[#252530] border-zinc-700 text-zinc-200'
+            "
           >
-            <span class="font-semibold text-[#A970FF]">#{{ tg.tag_name }}</span>
-            <button type="button" class="text-zinc-400 hover:text-rose-400" title="Delete tag" @click="removeTagDef(tg)">
+            <button
+              type="button"
+              class="font-semibold text-[#A970FF] hover:text-white transition cursor-pointer"
+              :title="`Filter stream sessions by #${tg.tag_name}`"
+              @click="toggleTagFilter(tg.tag_id)"
+            >
+              #{{ tg.tag_name }}
+            </button>
+            <button
+              type="button"
+              class="text-zinc-400 hover:text-rose-400 cursor-pointer"
+              title="Delete tag"
+              @click="removeTagDef(tg)"
+            >
               <Trash2 class="w-3 h-3" />
             </button>
           </div>
+          <span v-if="!tags.length" class="text-xs text-zinc-500">No custom tags yet — create one above to categorize streams.</span>
         </div>
       </form>
     </div>
 
     <!-- Stream Sessions List -->
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 class="text-lg font-bold text-white">Channel Stream Sessions</h2>
-        <span class="text-sm text-zinc-400">{{ streams.length }} sessions</span>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <h2 class="text-lg font-bold text-white">Channel Stream Sessions</h2>
+          <span class="text-sm text-zinc-400">({{ streams.length }} sessions)</span>
+        </div>
+
+        <!-- Direct Tag Filter Bar (B11) -->
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="stream-filter-tag" class="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+            <Filter class="w-3.5 h-3.5 text-[#A970FF]" />
+            Filter by Tag
+          </label>
+          <select
+            id="stream-filter-tag"
+            v-model="filterTagId"
+            class="bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          >
+            <option value="">All Tags</option>
+            <option v-for="tg in tags" :key="tg.tag_id" :value="String(tg.tag_id)">
+              #{{ tg.tag_name }}
+            </option>
+          </select>
+          <button
+            v-if="filterTagId"
+            type="button"
+            class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 transition cursor-pointer"
+            @click="filterTagId = ''"
+          >
+            Clear
+          </button>
+        </div>
       </div>
 
-      <div class="space-y-3">
+      <div
+        v-if="activeFilterTag"
+        class="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#9146FF]/10 border border-[#9146FF]/30 text-xs text-purple-200"
+      >
+        <span>
+          Showing stream sessions tagged with <strong class="text-white">#{{ activeFilterTag.tag_name }}</strong>
+          <span v-if="activeFilterTag.description" class="text-zinc-400"> — {{ activeFilterTag.description }}</span>
+        </span>
+        <button type="button" class="text-[#A970FF] hover:text-white font-semibold cursor-pointer" @click="filterTagId = ''">
+          Show all
+        </button>
+      </div>
+
+      <div v-if="!streams.length" class="py-8 text-center text-sm text-zinc-400 space-y-2">
+        <p v-if="activeFilterTag">No stream sessions match tag <strong class="text-zinc-200">#{{ activeFilterTag.tag_name }}</strong>.</p>
+        <p v-else>No stream sessions recorded for this channel yet.</p>
+        <button
+          v-if="filterTagId"
+          type="button"
+          class="px-3.5 py-1.5 rounded-xl bg-[#9146FF]/20 hover:bg-[#9146FF]/30 text-xs font-semibold text-purple-200 transition cursor-pointer"
+          @click="filterTagId = ''"
+        >
+          Reset Tag Filter
+        </button>
+      </div>
+
+      <div v-else class="space-y-3">
         <div
           v-for="st in streams"
           :key="st.stream_id"
@@ -220,15 +332,17 @@ function formatTime(iso) {
               </span>
               <h3 class="text-base font-bold text-white">{{ st.title }}</h3>
               <span class="text-xs px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                {{ st.game_name }}
+                {{ st.stream_category || st.game_name }}
               </span>
             </div>
 
             <div class="text-xs text-zinc-400">
               Started: {{ formatTime(st.started_at) }}
               <span v-if="st.ended_at"> · Ended: {{ formatTime(st.ended_at) }}</span>
-              · <strong class="text-zinc-200">{{ st.message_count }}</strong> msgs ·
-              <strong class="text-zinc-200">{{ st.event_count }}</strong> events
+              · <strong class="text-zinc-200">{{ st.message_count ?? 0 }}</strong> msgs ·
+              <strong class="text-zinc-200">{{ st.new_follows ?? 0 }}</strong> follows ·
+              <strong class="text-zinc-200">{{ st.new_subs ?? 0 }}</strong> subs ·
+              <strong class="text-amber-300">{{ (st.cheer_bits ?? 0).toLocaleString() }}</strong> bits
             </div>
 
             <!-- Attached Tags -->
@@ -236,10 +350,22 @@ function formatTime(iso) {
               <span
                 v-for="tg in st.tags"
                 :key="tg.tag_id"
-                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#181820] border border-purple-500/30 text-xs text-purple-200"
+                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs transition"
+                :class="
+                  String(filterTagId) === String(tg.tag_id)
+                    ? 'bg-[#9146FF]/25 border-[#9146FF] text-white'
+                    : 'bg-[#181820] border-purple-500/30 text-purple-200'
+                "
               >
-                #{{ tg.tag_name }}
-                <button type="button" class="hover:text-rose-400" @click="detachTag(st, tg.tag_id)">
+                <button
+                  type="button"
+                  class="hover:text-white cursor-pointer"
+                  :title="`Filter sessions by #${tg.tag_name}`"
+                  @click="toggleTagFilter(tg.tag_id)"
+                >
+                  #{{ tg.tag_name }}
+                </button>
+                <button type="button" class="hover:text-rose-400 cursor-pointer" @click="detachTag(st, tg.tag_id)">
                   <X class="w-3 h-3" />
                 </button>
               </span>

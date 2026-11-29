@@ -106,6 +106,48 @@ def test_b10_broadcaster_event_search_uses_initiator_selector(client):
     assert all(item["user_id"] == viewer_id and item["broadcaster_id"] == broadcaster_id for item in res.json()["items"])
 
 
+def test_b11_stream_management_tag_filter_and_mock_parity(client):
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[2]
+    stream_view_vue = (repo_root / "frontend" / "src" / "views" / "StreamManagementView.vue").read_text(encoding="utf-8")
+    assert 'id="stream-filter-tag"' in stream_view_vue
+    assert "toggleTagFilter" in stream_view_vue
+    assert "st.stream_category" in stream_view_vue
+    assert "tag_id: filterTagId.value || undefined" in stream_view_vue
+
+    # Verify frontend mockData.js getStreams handles both numeric and string tag_id plus stream_category/total
+    node_check = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            (
+                "import { mockApi } from './frontend/src/api/mockData.js';"
+                "const all = await mockApi.getStreams({ broadcaster_id: 'u_streamer_abc' });"
+                "const byStr = await mockApi.getStreams({ broadcaster_id: 'u_streamer_abc', tag_id: '1' });"
+                "const byNum = await mockApi.getStreams({ broadcaster_id: 'u_streamer_abc', tag_id: 1 });"
+                "if (!all.total || !byStr.items.length || byStr.total !== byNum.total) process.exit(1);"
+                "if (!byStr.items.every(s => s.stream_category && s.tags.some(t => String(t.tag_id) === '1'))) process.exit(1);"
+            ),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert node_check.returncode == 0, node_check.stderr
+
+    # Verify backend rejects cross-broadcaster tag_id and filters channel streams accurately
+    users = client.get("/api/users").json()["users"]
+    broadcasters = [u["user_id"] for u in users if u["is_broadcaster"]]
+    bc_a = broadcasters[0]
+    tags_a = client.get("/api/tags", params={"broadcaster_id": bc_a}).json()["items"]
+    if tags_a and len(broadcasters) > 1:
+        cross = client.get("/api/streams", params={"broadcaster_id": broadcasters[1], "tag_id": tags_a[0]["tag_id"]})
+        assert cross.status_code == 400
+
+
 def test_full_frontend_seven_views_workflow_against_backend(client):
     # 0. App.vue initial user bootstrap
     users_res = client.get("/api/users")
@@ -184,11 +226,38 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     assert attach.status_code == 200
     assert any(str(t["tag_id"]) == str(tag_id) for t in attach.json()["tags"])
 
+    # B11: Verify StreamManagementView wires tag_id filter and backend returns matching tagged stream
+    stream_view_vue = (
+        Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "StreamManagementView.vue"
+    ).read_text(encoding="utf-8")
+    assert 'id="stream-filter-tag"' in stream_view_vue
+    assert 'v-model="filterTagId"' in stream_view_vue
+    assert "tag_id: filterTagId.value || undefined" in stream_view_vue
+
+    tagged_streams = client.get(
+        "/api/streams",
+        params={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
+    )
+    assert tagged_streams.status_code == 200
+    assert any(s["stream_id"] == stream_id for s in tagged_streams.json()["items"])
+    assert all(
+        any(str(t["tag_id"]) == str(tag_id) for t in s["tags"])
+        for s in tagged_streams.json()["items"]
+    )
+
     detach = client.delete(
         f"/api/streams/{stream_id}/tags/{tag_id}",
         params={"broadcaster_id": broadcaster_id},
     )
     assert detach.status_code == 200
+
+    # After detaching, filtering by tag_id no longer returns that stream
+    after_detach = client.get(
+        "/api/streams",
+        params={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
+    )
+    assert after_detach.status_code == 200
+    assert all(s["stream_id"] != stream_id for s in after_detach.json()["items"])
 
     end_res = client.patch(f"/api/streams/{stream_id}", json={"ended_at": datetime.now(timezone.utc).isoformat()})
     assert end_res.status_code == 200
