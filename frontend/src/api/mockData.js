@@ -552,19 +552,24 @@ export const mockApi = {
 
   async getStreams({ broadcaster_id = 'u_streamer_abc', tag_id = '' } = {}) {
     const items = mockStreams
-      .filter((s) => (!broadcaster_id || s.broadcaster_id === broadcaster_id) && (!tag_id || s.tag_ids.includes(Number(tag_id))))
+      .filter(
+        (s) =>
+          (!broadcaster_id || s.broadcaster_id === broadcaster_id) &&
+          (!tag_id || s.tag_ids.some((tid) => String(tid) === String(tag_id))),
+      )
       .map((s) => {
         const eventCount =
           s.event_count ?? (s.new_follows || 0) + (s.new_subs || 0) + Math.round((s.cheer_bits || 0) / 250)
         return {
           ...s,
           title: s.stream_title,
+          stream_category: s.stream_category,
           game_name: s.stream_category,
           event_count: eventCount,
-          tags: s.tag_ids.map((tid) => mockTags.find((t) => t.tag_id === tid)).filter(Boolean),
+          tags: s.tag_ids.map((tid) => mockTags.find((t) => String(t.tag_id) === String(tid))).filter(Boolean),
         }
       })
-    return { items }
+    return { total: items.length, items }
   },
 
   async createStream({ broadcaster_id = 'u_streamer_abc', title = '', game_name = '', stream_title = '', stream_category = '' } = {}) {
