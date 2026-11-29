@@ -12,7 +12,7 @@ import KeywordTrackingView from './views/KeywordTrackingView.vue'
 import AnalyticsView from './views/AnalyticsView.vue'
 import StreamManagementView from './views/StreamManagementView.vue'
 
-const { state, sessionReady, initializeUsers } = useSession()
+const { state, sessionReady, initializeUsers, resolvePageForRole } = useSession()
 
 const views = {
   dashboard: DashboardView,
@@ -24,7 +24,7 @@ const views = {
   streams: StreamManagementView,
 }
 
-const currentViewComponent = computed(() => views[state.currentPage] || DashboardView)
+const currentViewComponent = computed(() => views[resolvePageForRole(state.role, state.currentPage)] || DashboardView)
 // Identity changes discard the old page instance, including any pending responses.
 const identityKey = computed(() => JSON.stringify([state.role, state.broadcasterId, state.viewerUserId]))
 

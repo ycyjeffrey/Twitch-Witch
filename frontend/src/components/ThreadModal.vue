@@ -5,6 +5,7 @@ import EventBadge from './EventBadge.vue'
 defineProps({
   open: { type: Boolean, default: false },
   thread: { type: Object, default: () => ({ nodes: [] }) },
+  showBookmark: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['close', 'toggle-collect'])
@@ -60,6 +61,7 @@ function formatTime(iso) {
             <div class="flex items-center gap-2 text-xs text-zinc-400">
               <span>{{ formatTime(node.occurred_at) }}</span>
               <button
+                v-if="showBookmark"
                 type="button"
                 class="p-1 rounded hover:bg-zinc-700/60 transition"
                 :class="node.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"

@@ -9,7 +9,7 @@ import SearchPagination from '../components/SearchPagination.vue'
 import DateFilterInput from '../components/DateFilterInput.vue'
 import ThreadModal from '../components/ThreadModal.vue'
 
-const { state, broadcasters, viewers, notify, usePageDraft } = useSession()
+const { state, broadcasters, viewers, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
 
 const filters = usePageDraft('messages', {
   keyword: '',
@@ -33,20 +33,23 @@ const { toggleCollect } = useCollectionActions({
 })
 
 function runSearch() {
+  const isBroadcaster = state.role === 'broadcaster'
   return search({
     ...filters.value,
-    viewer_user_id: state.viewerUserId,
+    broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id,
+    viewer_user_id: isBroadcaster ? state.broadcasterId : state.viewerUserId,
   })
 }
 
 async function openThread(eventId) {
+  const actorUserId = state.role === 'broadcaster' ? state.broadcasterId : state.viewerUserId
   activeThread.value = await api.getMessageThread(eventId, {
-    viewer_user_id: state.viewerUserId,
+    viewer_user_id: actorUserId,
   })
   threadOpen.value = true
 }
 
-watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch, { flush: 'sync' })
+watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
 onMounted(() => {
   if (state.messageSearchKeyword) {
     filters.value.keyword = state.messageSearchKeyword
@@ -68,7 +71,13 @@ function formatTime(iso) {
   <div class="space-y-6">
     <div>
       <h1 class="text-3xl font-bold text-white">Message Search</h1>
-      <p class="text-sm text-zinc-400 mt-1">Search historical Twitch chat messages and view conversation threads</p>
+      <p class="text-sm text-zinc-400 mt-1">
+        {{
+          state.role === 'broadcaster'
+            ? `Search chat messages and conversation threads in ${activeBroadcaster?.user_name || state.broadcasterId}'s channel`
+            : `Search historical Twitch chat messages across channels as ${activeViewer?.user_name || state.viewerUserId}`
+        }}
+      </p>
     </div>
 
     <!-- Filter Panel (Figma Page 11) -->
@@ -87,7 +96,14 @@ function formatTime(iso) {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
-        <div>
+        <div v-if="state.role === 'broadcaster'">
+          <label class="block text-xs text-zinc-400 mb-1.5">Active Channel</label>
+          <div class="w-full bg-[#13131A]/70 border border-zinc-800 rounded-xl px-3 py-2.5 text-sm font-medium text-purple-300 truncate">
+            {{ activeBroadcaster?.user_name || state.broadcasterId }}
+          </div>
+        </div>
+
+        <div v-else>
           <label for="message-filter-broadcaster" class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
           <select
             id="message-filter-broadcaster"
@@ -173,6 +189,7 @@ function formatTime(iso) {
             <div class="flex items-center gap-2 text-xs text-zinc-400">
               <span>{{ formatTime(msg.occurred_at) }}</span>
               <button
+                v-if="state.role === 'viewer'"
                 type="button"
                 class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
                 :class="msg.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"
@@ -197,6 +214,7 @@ function formatTime(iso) {
     <ThreadModal
       :open="threadOpen"
       :thread="activeThread"
+      :show-bookmark="state.role === 'viewer'"
       @close="threadOpen = false"
       @toggle-collect="toggleCollect"
     />

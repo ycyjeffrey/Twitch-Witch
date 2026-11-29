@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import { useSession } from '../composables/useSession'
 import { api } from '../api'
 import {
@@ -13,7 +14,16 @@ import {
   RefreshCw,
 } from 'lucide-vue-next'
 
-const { state, broadcasters, viewers, navigate, notify, triggerRefresh } = useSession()
+const {
+  state,
+  broadcasters,
+  viewers,
+  isPageAllowed,
+  setRole,
+  navigate,
+  notify,
+  triggerRefresh,
+} = useSession()
 
 const navItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -25,7 +35,12 @@ const navItems = [
   { id: 'streams', label: 'Stream Management', icon: Radio },
 ]
 
+const visibleNavItems = computed(() =>
+  navItems.filter((item) => isPageAllowed(state.role, item.id)),
+)
+
 async function handleSimulate(eventType) {
+  if (state.role !== 'broadcaster') return
   try {
     await api.simulateEvent({
       broadcaster_id: state.broadcasterId,
@@ -59,7 +74,7 @@ async function handleSimulate(eventType) {
             type="button"
             class="flex-1 py-1.5 rounded-md transition"
             :class="state.role === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
-            @click="state.role = 'broadcaster'"
+            @click="setRole('broadcaster')"
           >
             Broadcaster
           </button>
@@ -67,7 +82,7 @@ async function handleSimulate(eventType) {
             type="button"
             class="flex-1 py-1.5 rounded-md transition"
             :class="state.role === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
-            @click="state.role = 'viewer'"
+            @click="setRole('viewer')"
           >
             Viewer (User)
           </button>
@@ -85,7 +100,7 @@ async function handleSimulate(eventType) {
           </select>
         </div>
 
-        <div class="space-y-1">
+        <div v-else class="space-y-1">
           <label class="text-[11px] uppercase tracking-wider text-zinc-400">Logged-in User</label>
           <select
             v-model="state.viewerUserId"
@@ -98,10 +113,10 @@ async function handleSimulate(eventType) {
         </div>
       </div>
 
-      <!-- Primary Navigation (matches Figma Sidebar) -->
+      <!-- Primary Navigation (role-scoped per B12) -->
       <nav class="px-3 space-y-1">
         <button
-          v-for="item in navItems"
+          v-for="item in visibleNavItems"
           :key="item.id"
           type="button"
           class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition"
@@ -118,13 +133,14 @@ async function handleSimulate(eventType) {
       </nav>
     </div>
 
-    <!-- Live Simulator & Sync Box (Great for Multi-Tab Demo!) -->
+    <!-- Live Simulator (Broadcaster-only) & Multi-Tab Sync -->
     <div class="p-4 border-t border-zinc-800/80 space-y-2">
       <div class="flex items-center justify-between text-[11px] text-zinc-400">
-        <span class="flex items-center gap-1.5">
+        <span v-if="state.role === 'broadcaster'" class="flex items-center gap-1.5">
           <Zap class="w-3.5 h-3.5 text-amber-400" />
           EventSub Simulator
         </span>
+        <span v-else class="text-zinc-500">Multi-Tab Data Sync</span>
         <button
           type="button"
           title="Sync data from server"
@@ -134,7 +150,7 @@ async function handleSimulate(eventType) {
           <RefreshCw class="w-3 h-3" /> Sync
         </button>
       </div>
-      <div class="grid grid-cols-2 gap-1.5">
+      <div v-if="state.role === 'broadcaster'" class="grid grid-cols-2 gap-1.5">
         <button
           type="button"
           class="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 transition"

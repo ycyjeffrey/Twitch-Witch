@@ -143,12 +143,6 @@ function formatTime(iso) {
         <h1 class="text-3xl font-bold text-white">Stream Management</h1>
         <p class="text-sm text-zinc-400 mt-1">Manage stream sessions and custom channel tags (tag + stream_tag M:N)</p>
       </div>
-      <span
-        v-if="state.role !== 'broadcaster'"
-        class="px-3 py-1 rounded-full text-xs bg-amber-500/15 text-amber-300 border border-amber-500/30"
-      >
-        Switch to Broadcaster in sidebar for full channel context
-      </span>
     </div>
 
     <!-- Top Management Forms -->
