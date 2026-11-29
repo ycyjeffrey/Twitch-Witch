@@ -94,24 +94,47 @@ npm run dev
 
 ---
 
-## 3. Twitch OAuth 2.0 登入設定步驟
+## 3. Twitch OAuth 2.0 登入、EventSub 自動訂閱與 Railway 公開 HTTPS 部署
 
-若要啟用側邊欄底部的 **Login with Twitch** 登入流程（解鎖 Broadcaster 實況主頁面），請依下列步驟設定（未設定時仍可瀏覽 Viewer 頁面）：
+Twitch Witch 採用與 **VGen / StreamElements** 相同的 **「站台維運者（Site Operator） vs. 造訪實況主（Visiting Streamer）」** 權限模型：
 
-1. 前往 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 登入 Twitch 帳號並點擊 **Register Your Application**。
-2. 填寫應用程式名稱、選擇分類（如 `Website Integration`），並將 **OAuth Redirect URLs** 設為：
+- **造訪實況主（Visiting Streamers / End Users）**：**零設定、免填任何環境變數或金鑰**。只要打開站台公開 HTTPS 網址，點擊側邊欄底部的 **Login with Twitch** 並授權頻道 EventSub 權限，系統即自動建立帳號、解鎖實況主（Broadcaster）模式，並立即為該頻道註冊即時 EventSub Webhook 訂閱。
+- **站台維運者（Site Operator）**：僅需於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 註冊 **一個** Twitch OAuth App，即可服務所有前來登入的 Twitch 實況主。
+
+### 3.1 Railway 單服務公開 HTTPS 部署（推薦）
+
+根目錄提供多階段建置 `Dockerfile`（Stage 1 編譯 Vue 3 SPA，Stage 2 由 FastAPI 同時提供 `/api/*` 與同源前端靜態資源），部署至 Railway 後即具備正式公開 HTTPS 網域與即時 EventSub 接收能力：
+
+1. 在 Railway 建立專案，新增 **PostgreSQL** 與 **MongoDB** 服務，並匯入 `db/schema.sql`、`db/indexes.sql`（PostgreSQL）與 `db/mongo_init.js`（MongoDB）。
+2. 新增從本 Git 儲存庫建置的 Web Service（Railway 自動偵測根目錄 `Dockerfile`），於 Networking 產生公開 HTTPS 網域（例如 `https://<your-railway-domain>`）。
+3. 前往 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 註冊應用程式，將 **OAuth Redirect URLs** 設為：
    ```text
-   http://localhost:8000/api/auth/twitch/callback
+   https://<your-railway-domain>/api/auth/twitch/callback
    ```
-3. 建立完成後進入應用程式管理頁，複製 **Client ID** 並產生 **Client Secret**。
-4. 於專案根目錄複製 `.env.example` 為 `.env`（`backend/app/config.py` 會以 `load_dotenv(override=False)` 自動載入，程序環境變數仍保有最高優先權），並填入：
+4. 在 Railway Web Service 的 **Variables** 設定以下 5 個必要環境變數：
+   ```dotenv
+   TWITCH_CLIENT_ID=你的_Client_ID
+   TWITCH_CLIENT_SECRET=你的_Client_Secret
+   DATABASE_URL=${{Postgres.DATABASE_URL}}
+   MONGO_URL=${{MongoDB.MONGO_URL}}
+   AUTH_SECRET=<高強度隨機字串>
+   ```
+   > 💡 `TWITCH_REDIRECT_URI`、`FRONTEND_URL`、`EVENTSUB_CALLBACK_URL`（`https://<your-railway-domain>/api/webhooks/eventsub`）與 `TWITCH_WEBHOOK_SECRET` 均會於 Railway 環境自動推導，無須手動設定（需要自訂網域時才選用覆寫）。
+5. 部署完成後，任何實況主造訪 `https://<your-railway-domain>` 點擊 **Login with Twitch**，預設授權範圍為 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`；在 HTTPS 環境登入完成後會自動向 Twitch 註冊 EventSub Webhook 訂閱（亦可隨時呼叫 `POST /api/auth/eventsub/sync` 重新同步），且 `POST /api/webhooks/eventsub` 會強制驗證 **HMAC-SHA256 簽章**並處理 `revocation` 撤銷通知。
+
+### 3.2 本機開發啟用 Twitch OAuth 2.0 登入
+
+若僅於本機測試登入流程（未設定時仍可瀏覽 Viewer 頁面）：
+
+1. 於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 將 **OAuth Redirect URLs** 加入 `http://localhost:8000/api/auth/twitch/callback`。
+2. 於專案根目錄複製 `.env.example` 為 `.env`（`backend/app/config.py` 會以 `load_dotenv(override=False)` 自動載入，程序環境變數仍保有最高優先權），並填入：
    ```dotenv
    TWITCH_CLIENT_ID=你的_Client_ID
    TWITCH_CLIENT_SECRET=你的_Client_Secret
    TWITCH_REDIRECT_URI=http://localhost:8000/api/auth/twitch/callback
    FRONTEND_URL=http://localhost:5173
    ```
-5. 重新啟動 FastAPI 後端，回到 `http://localhost:5173` 點擊側邊欄底部的 **Login with Twitch**，授權後系統會將你的 Twitch 帳號寫入 `users`（`is_broadcaster = TRUE`）、簽發 `tw_session` HttpOnly Cookie，並導回主畫面解鎖實況主功能。
+3. 重新啟動 FastAPI 後端，回到 `http://localhost:5173` 點擊側邊欄底部的 **Login with Twitch**，授權後系統會將你的 Twitch 帳號寫入 `users`（`is_broadcaster = TRUE`）、簽發 `tw_session` HttpOnly Cookie，並導回主畫面解鎖實況主功能（本機 `http://localhost` 無法接收 Twitch 外部 HTTPS EventSub 推播，正式即時訂閱請部署至 Railway HTTPS）。
 
 ---
 

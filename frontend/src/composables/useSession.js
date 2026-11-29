@@ -35,6 +35,7 @@ const state = reactive({
   authenticated: false,
   authUser: null,
   twitchConfigured: false,
+  eventsubStatus: '',
   viewerUserId: '',
   broadcasterId: '',
   selectedStreamIdForTimeline: 'st_101',
@@ -71,6 +72,7 @@ watch(
   () => state.authenticated,
   (authenticated) => {
     if (!authenticated) {
+      state.eventsubStatus = ''
       if (state.role !== 'viewer') {
         state.role = 'viewer'
       }
@@ -170,6 +172,7 @@ export function useSession() {
     }
 
     if (!state.authenticated) {
+      state.eventsubStatus = ''
       state.role = 'viewer'
       state.currentPage = resolvePageForRole('viewer', state.currentPage)
     }
@@ -221,13 +224,16 @@ export function useSession() {
 
     let authParam = null
     let authErrorParam = null
+    let eventsubParam = null
     if (typeof window !== 'undefined' && window.location) {
       const params = new URLSearchParams(window.location.search)
       authParam = params.get('auth')
       authErrorParam = params.get('auth_error')
-      if (authParam !== null || authErrorParam !== null) {
+      eventsubParam = params.get('eventsub')
+      if (authParam !== null || authErrorParam !== null || eventsubParam !== null) {
         params.delete('auth')
         params.delete('auth_error')
+        params.delete('eventsub')
         const cleanSearch = params.toString()
         const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash || ''}`
         window.history?.replaceState?.({}, '', cleanUrl)
@@ -250,7 +256,15 @@ export function useSession() {
       if (authErrorParam) {
         notify(formatAuthError(authErrorParam), 'error')
       } else if (authParam === 'success' && state.authenticated && state.authUser) {
-        notify(`Welcome, ${state.authUser.user_name}! Broadcaster tools unlocked.`, 'success')
+        state.eventsubStatus = eventsubParam || ''
+        const name = state.authUser.user_name
+        if (eventsubParam === 'subscribed') {
+          notify(`Welcome, ${name}! Broadcaster tools unlocked & EventSub live.`, 'success')
+        } else if (eventsubParam === 'skipped_non_https') {
+          notify(`Welcome, ${name}! Broadcaster tools unlocked (EventSub requires HTTPS).`, 'success')
+        } else {
+          notify(`Welcome, ${name}! Broadcaster tools unlocked.`, 'success')
+        }
       }
     } catch (err) {
       if (request !== identityRequest) return

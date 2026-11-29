@@ -317,6 +317,23 @@ export const mockApi = {
     }
   },
 
+  async syncEventSub() {
+    return {
+      status: 'subscribed',
+      callback_url: 'https://mock.local/api/webhooks/eventsub',
+      subscribed: [
+        'channel.chat.message',
+        'channel.follow',
+        'channel.subscribe',
+        'channel.subscription.end',
+        'channel.subscription.gift',
+        'channel.cheer',
+      ],
+      already_subscribed: [],
+      errors: [],
+    }
+  },
+
   async getDashboard({ broadcaster_id = 'u_streamer_abc', period = '7d' } = {}) {
     const scale = period === '30d' ? 3.4 : period === '15d' ? 1.9 : 1
     const recent = [...mockEvents, ...mockMessages.map((m) => ({

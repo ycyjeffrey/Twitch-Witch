@@ -28,6 +28,7 @@ const {
 } = useSession()
 
 const authBusy = ref(false)
+const eventsubBusy = ref(false)
 const avatarLoadError = ref(false)
 
 watch(
@@ -74,6 +75,34 @@ async function handleTwitchLogin() {
     return
   }
   window.location.href = api.getTwitchLoginUrl()
+}
+
+async function handleSyncEventSub() {
+  if (eventsubBusy.value || authBusy.value) return
+  eventsubBusy.value = true
+  try {
+    const res = await api.syncEventSub()
+    const status = res?.status || ''
+    state.eventsubStatus = status
+    const activeCount = (res?.subscribed?.length || 0) + (res?.already_subscribed?.length || 0)
+    const topicLabel = activeCount === 1 ? 'topic' : 'topics'
+
+    if (status === 'skipped_non_https') {
+      notify('EventSub sync skipped: HTTPS public URL is required (local dev).', 'info')
+    } else if (status === 'partial') {
+      const errCount = res?.errors?.length || 0
+      notify(`EventSub synced: ${activeCount} ${topicLabel} active (${errCount} failed).`, 'info')
+    } else if (status === 'failed') {
+      notify(res?.errors?.[0] || 'EventSub sync failed.', 'error')
+    } else {
+      notify(`EventSub synced: ${activeCount} ${topicLabel} active.`, 'success')
+    }
+  } catch (err) {
+    state.eventsubStatus = 'failed'
+    notify(err.message || 'EventSub sync failed.', 'error')
+  } finally {
+    eventsubBusy.value = false
+  }
 }
 
 async function handleLogout() {
@@ -241,15 +270,27 @@ async function handleLogout() {
           </div>
         </div>
 
-        <button
-          type="button"
-          :disabled="authBusy"
-          class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          @click="handleLogout"
-        >
-          <LogOut class="w-3.5 h-3.5" />
-          <span>Logout</span>
-        </button>
+        <div class="space-y-1.5">
+          <button
+            type="button"
+            :disabled="eventsubBusy || authBusy"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition cursor-pointer"
+            @click="handleSyncEventSub"
+          >
+            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': eventsubBusy }" />
+            <span>{{ eventsubBusy ? 'Syncing EventSub...' : 'Sync EventSub' }}</span>
+          </button>
+
+          <button
+            type="button"
+            :disabled="authBusy"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+            @click="handleLogout"
+          >
+            <LogOut class="w-3.5 h-3.5" />
+            <span>Logout</span>
+          </button>
+        </div>
       </div>
     </div>
   </aside>

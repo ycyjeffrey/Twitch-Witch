@@ -51,9 +51,12 @@
     }
     ```
 - **`GET /api/auth/twitch/login`**
-  - 產生簽章防偽 `state` 並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
+  - 產生簽章防偽 `state` 並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`（預設請求 EventSub 所需權限 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`）。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
+  - **站台維運者 vs. 造訪實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的實況主皆無須設定環境變數即可直接登入授權。
 - **`GET /api/auth/twitch/callback`**
-  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料，upsert 至 `users`（`is_broadcaster = TRUE`），簽發 `tw_session` HttpOnly Cookie 並重導向至 `${FRONTEND_URL}/?auth=success`；失敗時重導向至 `${FRONTEND_URL}/?auth_error=...`。
+  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料，upsert 至 `users`（`is_broadcaster = TRUE`），簽發 `tw_session` HttpOnly Cookie；若 `EVENTSUB_CALLBACK_URL` 為有效公開 `https://` 網址，會自動為該實況主頻道註冊 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=success`；失敗時重導向至 `${FRONTEND_URL}/?auth_error=...`。
+- **`POST /api/auth/eventsub/sync`**
+  - 需已登入（有效 `tw_session` Cookie）。主動為目前登入之實況主頻道檢查並補建 Twitch EventSub Webhook 訂閱（`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.gift`、`channel.cheer`），回傳同步結果摘要；若未設定公開 HTTPS `EVENTSUB_CALLBACK_URL` 或未設定 Twitch 憑證則回傳對應錯誤狀態。
 - **`POST /api/auth/logout`**
   - 清除 `tw_session` Cookie，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
 - **`GET /api/users`**
@@ -262,5 +265,7 @@
   - 透過 MongoDB Aggregation 統計熱搜關鍵字排行與最常被點閱回顧的對話串（Hot Threads）。
 
 ### 2.9 EventSub Webhook 與後端測試事件端點
-- **`POST /api/webhooks/eventsub`** — 接收標準格式 EventSub 通知（透過 `notification_id` 去重寫入）。
+- **`POST /api/webhooks/eventsub`** — 接收標準格式 Twitch EventSub Webhook 請求：
+  - 當已設定 `TWITCH_WEBHOOK_SECRET`（或於公開 HTTPS / Railway 環境自動推導）且請求帶入 EventSub 標頭時，強制執行 **HMAC-SHA256** 簽章驗證（`Twitch-Eventsub-Message-Signature` 與防重放時間戳驗證），簽章不符回傳 `403`。
+  - 支援 `webhook_callback_verification`（以 `text/plain` 回傳 `challenge`）、`notification`（透過 `Twitch-Eventsub-Message-Id`／`notification_id` 冪等去重寫入），以及 `revocation`（回傳 `204`／`200` 確認接收並記錄撤銷狀態）。
 - **`POST /api/simulator/emit`** — 後端測試輔助端點，供自動化測試、壓測或 `curl`／Python 腳本寫入模擬事件（`message`、`cheer`、`follow`、`sub`、`gifting_sub`）；前端側邊欄已移除 Simulator UI。

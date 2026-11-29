@@ -61,13 +61,22 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | `DATABASE_URL` | `postgresql://twitch:twitch_pw@localhost:5433/twitch_witch`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_URL` | `mongodb://localhost:27017`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_DB` | `twitch_witch` |
-| `TWITCH_CLIENT_ID` | 空字串；Twitch Developer App Client ID（與 Secret 皆填寫時啟用 OAuth 登入） |
+| `TWITCH_CLIENT_ID` | 空字串；Twitch Developer App Client ID（僅由站台維運者設定一次，與 Secret 皆填寫時啟用 OAuth 登入與 EventSub 訂閱） |
 | `TWITCH_CLIENT_SECRET` | 空字串；Twitch Developer App Client Secret |
-| `TWITCH_REDIRECT_URI` | `http://localhost:8000/api/auth/twitch/callback` |
-| `TWITCH_OAUTH_SCOPES` | `user:read:email` |
-| `FRONTEND_URL` | `http://localhost:5173`（OAuth 完成或錯誤後重導向目標） |
-| `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰） |
+| `TWITCH_REDIRECT_URI` | 本機預設 `http://localhost:8000/api/auth/twitch/callback`；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>/api/auth/twitch/callback`（選用覆寫） |
+| `TWITCH_OAUTH_SCOPES` | `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`（涵蓋即時 EventSub 訂閱所需權限） |
+| `FRONTEND_URL` | 本機預設 `http://localhost:5173`；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>`（選用覆寫） |
+| `EVENTSUB_CALLBACK_URL` | 本機預設空字串；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>/api/webhooks/eventsub`（僅公開 `https://` 網址時於登入後自動註冊 EventSub 訂閱） |
+| `TWITCH_WEBHOOK_SECRET` | EventSub Webhook HMAC-SHA256 驗證金鑰；於 Railway 環境未手動指定時自動由 `AUTH_SECRET` 衍生（選用覆寫） |
+| `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰；正式環境務必設為高強度隨機字串） |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`，開啟 `allow_credentials=True` 以傳遞 HttpOnly Cookie） |
+
+### 單容器 SPA 靜態檔案託管與 Railway 部署
+
+- `backend/app/main.py` 啟動時會檢查 `<repo>/frontend/dist/index.html` 是否存在：
+  - **存在（例如根目錄 `Dockerfile` 建置出的 Railway 單服務容器）**：自動掛載 `/assets` 靜態目錄，並於所有 `/api/*` 路由之後註冊 SPA catch-all 路由（安全限制於 `frontend/dist` 內防止路徑穿越；未知 `/api/*` 路徑仍回傳標準 `404` JSON，且 `/docs`、`/redoc`、`/openapi.json` 維持正常）。
+  - **不存在（本機僅啟動後端開發／執行 pytest）**：不掛載任何額外靜態路由，對本機開發與測試零影響。
+- **站台維運者 vs. 造訪實況主模型**：站台維運者在 Railway 設定一次 `TWITCH_CLIENT_ID`、`TWITCH_CLIENT_SECRET`、`DATABASE_URL`、`MONGO_URL`、`AUTH_SECRET` 並在 Twitch Developer Console 加入 `https://<your-railway-domain>/api/auth/twitch/callback` 後，任何造訪的實況主皆無須設定任何環境變數，點擊 **Login with Twitch** 即可登入、解鎖 Broadcaster 功能並自動訂閱 EventSub。
 
 Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。DB 模式分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`，任一失效時 `status:"degraded"`，不會偷偷退回 mock。資料端點連線失敗回傳 `503`。
 
@@ -118,7 +127,8 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
 | GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured}` |
 | GET | `/auth/twitch/login` | 設定 `tw_oauth_state` Cookie 並 `302` 導向 Twitch OAuth 授權頁 |
-| GET | `/auth/twitch/callback` | 交換 code、查詢 Helix 使用者、upsert `users`、簽發 `tw_session` Cookie 並導回前端 |
+| GET | `/auth/twitch/callback` | 交換 code、查詢 Helix 使用者、upsert `users`、簽發 `tw_session` Cookie、HTTPS 環境自動註冊 EventSub 訂閱並導回前端 |
+| POST | `/auth/eventsub/sync` | 需已登入；手動為目前實況主頻道檢查並補建 Twitch EventSub Webhook 訂閱 |
 | POST | `/auth/logout` | 清除 `tw_session` Cookie |
 | GET | `/dashboard` | `broadcaster_id`、`period=7d|15d|30d` |
 | GET | `/messages` | `keyword`、頻道、發言者、日期、收藏視角及分頁 |
@@ -199,7 +209,12 @@ Webhook 支援：
 | `channel.subscription.gift` | `gifting_sub` |
 | `channel.cheer` | `cheer` |
 
-從 `Twitch-Eventsub-Subscription-Type` 或 `subscription.type` 判斷類型；`Twitch-Eventsub-Message-Type: webhook_callback_verification` 時直接以 `text/plain` 回傳 `challenge`。
+從 `Twitch-Eventsub-Subscription-Type` 或 `subscription.type` 判斷類型；依 `Twitch-Eventsub-Message-Type` 處理三種訊息類型：
+- `webhook_callback_verification`：以 `text/plain` 直接回傳 `challenge`。
+- `notification`：寫入對應 PostgreSQL 事件表。
+- `revocation`：確認接收並記錄 Twitch 撤銷訂閱通知（例如權限遭使用者移除或回呼連續失敗）。
+
+當設定 `TWITCH_WEBHOOK_SECRET`（或於 Railway 公開 HTTPS 環境自動衍生）且請求包含 Twitch EventSub 標頭時，端點會使用 `Twitch-Eventsub-Message-Id + Twitch-Eventsub-Message-Timestamp + raw_body` 驗證 **HMAC-SHA256** 簽章（`Twitch-Eventsub-Message-Signature`）與時間戳有效性，簽章不符回傳 `403`。
 
 通知以 `Twitch-Eventsub-Message-Id` 優先，否則使用 body 的 `notification_id` 去重。兩者皆未提供時產生新識別碼，因此無法辨識重送。成功寫入才記錄去重鍵，無效事件不會消耗識別碼；重送及併行重送都回傳原本的事件：
 
@@ -207,7 +222,7 @@ Webhook 支援：
 {"status":"accepted","duplicate":true,"event_id":"ev_..."}
 ```
 
-未知發言者會建立平台使用者；頻道必須已存在。聊天使用 Twitch 的 `message.text`、`message_id`、`chatter_user_id` 等欄位；回覆以 `reply.parent_message_id` 對應已儲存訊息，找不到父訊息回傳 `404`，不同頻道回傳 `400`。這是課程／開發用接收器，尚未實作 EventSub HMAC 簽章驗證、失序訊息重試或外部訂閱建立，**不可直接作為公開正式環境 Webhook**。
+未知發言者會建立平台使用者；頻道必須已存在。聊天使用 Twitch 的 `message.text`、`message_id`、`chatter_user_id` 等欄位；回覆以 `reply.parent_message_id` 對應已儲存訊息，找不到父訊息回傳 `404`，不同頻道回傳 `400`。於公開 HTTPS 環境（如 Railway）透過 Twitch OAuth 登入時，後端會自動呼叫 Twitch Helix EventSub API 為該實況主建立上述 5 類 Webhook 訂閱，亦可透過 `POST /api/auth/eventsub/sync` 手動重新同步。
 
 `POST /api/simulator/emit` 為後端測試輔助端點（前端側邊欄已移除 EventSub Simulator UI），與 Webhook 共用同一條寫入流程，可供自動化測試或 `curl`／Python 腳本快速注入即時事件，並立即反映在訊息搜尋、事件查詢、關鍵字計數、場次摘要及分析中：
 

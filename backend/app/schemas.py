@@ -45,6 +45,14 @@ class AuthStatus(BaseModel):
     twitch_configured: bool
 
 
+class EventSubSyncResult(BaseModel):
+    status: str
+    callback_url: str
+    subscribed: list[str]
+    already_subscribed: list[str]
+    errors: list[str]
+
+
 class UsersResponse(BaseModel):
     users: list[User]
 
