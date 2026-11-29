@@ -21,7 +21,8 @@ def test_users_include_anchor_roles(client):
 
 
 @pytest.mark.parametrize("period,days", [("7d", 7), ("15d", 15), ("30d", 30)])
-def test_dashboard_period_and_shape(client, period, days):
+def test_dashboard_period_and_shape(client, login_as, period, days):
+    login_as("u_shroud")
     response = client.get("/api/dashboard", params={"broadcaster_id": "u_shroud", "period": period})
     assert response.status_code == 200
     body = response.json()
@@ -33,8 +34,9 @@ def test_dashboard_period_and_shape(client, period, days):
     assert all(event["broadcaster_id"] == "u_shroud" for event in body["recent_events"])
 
 
-def test_dashboard_reflects_ingestion_and_channel_scope(client, emit):
+def test_dashboard_reflects_ingestion_and_channel_scope(client, login_as, emit):
     def metrics(broadcaster):
+        login_as(broadcaster)
         return client.get("/api/dashboard", params={"broadcaster_id": broadcaster}).json()["metrics"]
     before, other = metrics("u_shroud"), metrics("u_pokimane")
     emit("message")
@@ -44,10 +46,14 @@ def test_dashboard_reflects_ingestion_and_channel_scope(client, emit):
     assert metrics("u_pokimane") == other
 
 
-def test_dashboard_rejects_missing_broadcaster_and_invalid_period(client):
-    assert client.get("/api/dashboard", params={"broadcaster_id": "missing"}).status_code == 404
+def test_dashboard_rejects_missing_broadcaster_and_invalid_period(client, login_as):
+    assert client.get("/api/dashboard").status_code == 401
+    login_as("u_shroud")
+    assert client.get("/api/dashboard", params={"broadcaster_id": "missing"}).status_code == 403
     assert client.get("/api/dashboard", params={"broadcaster_id": "u_shroud", "period": "1d"}).status_code == 422
-    assert client.get("/api/dashboard").status_code == 422
+    default_resp = client.get("/api/dashboard")
+    assert default_resp.status_code == 200
+    assert default_resp.json()["broadcaster_id"] == "u_shroud"
 
 
 def test_cors_preflight_and_interactive_docs(client):

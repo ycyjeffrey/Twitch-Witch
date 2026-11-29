@@ -9,6 +9,7 @@ import httpx
 from ..config import Settings
 
 TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+TWITCH_REVOKE_URL = "https://id.twitch.tv/oauth2/revoke"
 TWITCH_EVENTSUB_URL = "https://api.twitch.tv/helix/eventsub/subscriptions"
 
 EVENTSUB_SUBSCRIPTIONS: tuple[tuple[str, str, Callable[[str], dict[str, str]]], ...] = (
@@ -233,3 +234,23 @@ def unsubscribe_broadcaster_eventsub(
         "removed": removed,
         "errors": errors,
     }
+
+
+def revoke_twitch_token(access_token: str | None, settings: Settings) -> dict[str, Any]:
+    if not access_token or not settings.twitch_client_id:
+        return {"status": "skipped", "revoked": False}
+
+    try:
+        resp = httpx.post(
+            TWITCH_REVOKE_URL,
+            data={
+                "client_id": settings.twitch_client_id,
+                "token": access_token,
+            },
+            timeout=10.0,
+        )
+        if 200 <= resp.status_code < 300:
+            return {"status": "revoked", "revoked": True}
+        return {"status": "failed", "revoked": False}
+    except httpx.HTTPError:
+        return {"status": "failed", "revoked": False}

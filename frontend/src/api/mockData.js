@@ -343,6 +343,24 @@ export const mockApi = {
       authenticated: Boolean(mockAuthUser),
       user: mockAuthUser ? { ...mockAuthUser } : null,
       twitch_configured: true,
+      twitch_connections_url: 'https://www.twitch.tv/settings/connections',
+    }
+  },
+
+  async revokeAllAuth() {
+    if (mockAuthUser) {
+      mockAuthUser = {
+        ...mockAuthUser,
+        is_broadcaster: false,
+        collection_status: null,
+      }
+    }
+    mockAuthUser = null
+    return {
+      authenticated: false,
+      user: null,
+      twitch_configured: true,
+      twitch_connections_url: 'https://www.twitch.tv/settings/connections',
     }
   },
 

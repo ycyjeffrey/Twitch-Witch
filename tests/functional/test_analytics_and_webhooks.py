@@ -4,7 +4,8 @@ from uuid import uuid4
 import pytest
 
 
-def test_analytics_overview_and_follower_changes(client):
+def test_analytics_overview_and_follower_changes(client, login_as):
+    login_as("u_shroud")
     params = {"broadcaster_id": "u_shroud", "period": "15d"}
     overview = client.get("/api/analytics/overview", params=params)
     assert overview.status_code == 200
@@ -18,37 +19,45 @@ def test_analytics_overview_and_follower_changes(client):
     assert {"messages", "events", "bits", "subscriptions", "follows"} == body["today"].keys()
 
 
-def test_search_logs_drive_trending_and_ignore_empty_queries(client, chat, token):
+def test_search_logs_drive_trending_and_ignore_empty_queries(client, login_as, chat, token):
     chat(token)
     params = {"broadcaster_id": "u_shroud"}
+    login_as("u_shroud")
     before = client.get("/api/analytics/interactions", params=params).json()
     client.get("/api/messages", params=params).raise_for_status()
     client.get("/api/messages", params={**params, "keyword": "  "}).raise_for_status()
     assert client.get("/api/analytics/interactions", params=params).json() == before
     searches = max((item["count"] for item in before["trending_searches"]), default=0) + 3
+    login_as("u_viewer1")
     for index in range(searches):
         keyword = token.upper() if index % 2 else token
         client.get("/api/messages", params={**params, "keyword": keyword, "viewer_user_id": "u_viewer1"}).raise_for_status()
+    login_as("u_shroud")
     data = client.get("/api/analytics/interactions", params=params).json()
     assert next(item["count"] for item in data["trending_searches"] if item["keyword"] == token) == searches
     assert client.get("/api/analytics/behavior-insights", params=params).json() == data
+    login_as("u_pokimane")
     other = client.get("/api/analytics/interactions", params={"broadcaster_id": "u_pokimane"}).json()
     assert token not in {item["keyword"] for item in other["trending_searches"]}
 
 
-def test_thread_views_aggregate_by_root(client, chat, token):
+def test_thread_views_aggregate_by_root(client, login_as, chat, token):
     root = chat(token)
     child = chat(f"reply {token}", parent_message_id=root["message_id"])
+    login_as("u_shroud")
     before = client.get("/api/analytics/interactions", params={"broadcaster_id": "u_shroud"}).json()
     views = max((item["view_count"] for item in before["hot_threads"]), default=0) + 3
+    login_as("u_viewer1")
     for index in range(views):
         event_id = child["event_id"] if index % 2 else root["event_id"]
         client.get(f"/api/messages/{event_id}/thread", params={"viewer_user_id": "u_viewer1"}).raise_for_status()
+    login_as("u_shroud")
     data = client.get("/api/analytics/interactions", params={"broadcaster_id": "u_shroud"}).json()
     assert next(item["view_count"] for item in data["hot_threads"] if item["root_event_id"] == root["event_id"]) == views
 
 
-def test_timeline_alias_and_stream_aggregates(client):
+def test_timeline_alias_and_stream_aggregates(client, login_as):
+    login_as("u_shroud")
     response = client.get("/api/analytics/stream-timeline/st_101", params={"bucket_minutes": 5})
     assert response.status_code == 200
     timeline = response.json()
@@ -63,7 +72,8 @@ def test_timeline_alias_and_stream_aggregates(client):
     assert timeline["highlights"] == [bucket for bucket in buckets if bucket["is_highlight"]]
 
 
-def test_tag_performance_and_top_interactors(client, emit):
+def test_tag_performance_and_top_interactors(client, login_as, emit):
+    login_as("u_shroud")
     before = client.get("/api/analytics/top-interactors", params={"broadcaster_id": "u_shroud"}).json()
     old_bits = next(item["bits"] for item in before["items"] if item["user_id"] == "u_viewer1")
     emit("cheer")
@@ -77,8 +87,9 @@ def test_tag_performance_and_top_interactors(client, emit):
     assert all(0 <= item["reply_rate"] <= 1 for item in performance.json()["tags"])
 
 
-def test_analytics_validation_and_missing_entities(client):
-    assert client.get("/api/analytics/overview", params={"broadcaster_id": "missing"}).status_code == 404
+def test_analytics_validation_and_missing_entities(client, login_as):
+    login_as("u_shroud")
+    assert client.get("/api/analytics/overview", params={"broadcaster_id": "missing"}).status_code == 403
     assert client.get("/api/analytics/stream-timeline/missing").status_code == 404
     assert client.get("/api/analytics/stream-timeline/st_101", params={"bucket_minutes": 0}).status_code == 422
     assert client.get("/api/analytics/overview", params={"broadcaster_id": "u_shroud", "period": "90d"}).status_code == 422
@@ -102,7 +113,7 @@ def test_webhook_verification_returns_plain_challenge(client):
     ("channel.subscription.gift", "gifting_sub", {"total": 7, "tier": "1000"}),
     ("channel.cheer", "cheer", {"bits": 123, "message": "Test cheer"}),
 ])
-def test_webhook_ingestion_deduplicates_and_is_searchable(client, token, subscription, event_type, extra):
+def test_webhook_ingestion_deduplicates_and_is_searchable(client, login_as, token, subscription, event_type, extra):
     payload = {"subscription": {"type": subscription}, "event": {
         "broadcaster_user_id": "u_shroud", "user_id": "u_gamer99",
         "user_name": "Gamer99", "user_login": "gamer99", **extra,
@@ -114,6 +125,7 @@ def test_webhook_ingestion_deduplicates_and_is_searchable(client, token, subscri
     assert first.json() == {"status": "accepted", "duplicate": False, "event_id": event_id}
     second = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
     assert second.json() == {"status": "accepted", "duplicate": True, "event_id": event_id}
+    login_as("u_shroud")
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud",
                                             "event_type": event_type, "limit": 500}).json()["items"]
     assert sum(item["event_id"] == event_id for item in items) == 1
@@ -130,15 +142,17 @@ def test_webhook_ingestion_deduplicates_and_is_searchable(client, token, subscri
     ("channel.cheer", {"bits": 75}),
     ("channel.subscription.gift", {"total": 2, "tier": "1000"}),
 ])
-def test_anonymous_webhook_discards_user_identity(client, token, subscription, extra):
+def test_anonymous_webhook_discards_user_identity(client, login_as, token, subscription, extra):
     response = client.post("/api/webhooks/eventsub", headers={
         "Twitch-Eventsub-Message-Id": token, "Twitch-Eventsub-Subscription-Type": subscription,
     }, json={"event": {"broadcaster_user_id": "u_shroud", "user_id": "u_viewer1",
                       "user_name": "Should not appear", "is_anonymous": True, **extra}})
     assert response.status_code == 200
+    login_as("u_shroud")
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()["items"]
     event = next(item for item in items if item["event_id"] == response.json()["event_id"])
     assert event["is_anonymous"] is True and event["user_id"] is None and event["user_name"] == "Anonymous"
+    login_as("u_viewer1")
     viewer = client.get("/api/events", params={"viewer_user_id": "u_viewer1", "limit": 500}).json()["items"]
     assert event["event_id"] not in {item["event_id"] for item in viewer}
 
@@ -159,7 +173,7 @@ def test_webhook_chat_with_new_user_and_body_notification_id(client, token):
 
 
 @pytest.mark.parametrize("event_type", ["message", "cheer", "sub", "follow", "gifting_sub"])
-def test_simulator_returns_persisted_event(client, emit, event_type):
+def test_simulator_returns_persisted_event(client, login_as, emit, event_type):
     event = emit(event_type)
     assert event["event_type"] == event_type and event["broadcaster_id"] == "u_shroud"
     if event_type == "message":
@@ -167,6 +181,7 @@ def test_simulator_returns_persisted_event(client, emit, event_type):
         assert result.status_code == 200
         assert result.json()["nodes"][0]["message"] == event["message"]
     else:
+        login_as("u_shroud")
         result = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud",
                                                   "event_type": event_type, "limit": 500})
         assert event["event_id"] in {item["event_id"] for item in result.json()["items"]}
@@ -225,19 +240,23 @@ def test_invalid_reply_cannot_reference_nonmessage_event(client, token, reply, e
     assert response.status_code == expected
 
 
-def test_global_search_logs_all_matching_channels_before_pagination(client, chat, token):
+def test_global_search_logs_all_matching_channels_before_pagination(client, login_as, chat, token):
     channels = ("u_shroud", "u_pokimane")
     for channel in channels:
         chat(token, broadcaster_id=channel)
-    before = [client.get("/api/analytics/interactions", params={
-        "broadcaster_id": channel,
-    }).json() for channel in channels]
+    before = []
+    for channel in channels:
+        login_as(channel)
+        before.append(client.get("/api/analytics/interactions", params={"broadcaster_id": channel}).json())
     searches = max((item["count"] for result in before for item in result["trending_searches"]), default=0) + 1
+    login_as(None)
     for _ in range(searches):
         response = client.get("/api/messages", params={"keyword": token, "limit": 1, "offset": 500})
         assert response.json() == {"total": 2, "items": []}
     for channel in channels:
+        login_as(channel)
         analytics = client.get("/api/analytics/interactions", params={"broadcaster_id": channel}).json()
         assert next(row["count"] for row in analytics["trending_searches"] if row["keyword"] == token) == searches
+    login_as("u_xqc")
     unrelated = client.get("/api/analytics/interactions", params={"broadcaster_id": "u_xqc"}).json()
     assert token not in {row["keyword"] for row in unrelated["trending_searches"]}

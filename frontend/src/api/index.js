@@ -48,6 +48,8 @@ export const api = {
   getBroadcasterAuthorizeUrl: () => `${API_BASE}/auth/twitch/authorize-broadcaster`,
   revokeBroadcaster: () =>
     API_MODE === 'mock' ? mockApi.revokeBroadcaster() : http('/auth/broadcaster/revoke', { method: 'POST' }),
+  revokeAllAuth: () =>
+    API_MODE === 'mock' ? mockApi.revokeAllAuth() : http('/auth/revoke', { method: 'POST' }),
   logout: () => (API_MODE === 'mock' ? mockApi.logout() : http('/auth/logout', { method: 'POST' })),
   syncEventSub: () => (API_MODE === 'mock' ? mockApi.syncEventSub() : http('/auth/eventsub/sync', { method: 'POST' })),
   loginMockTwitch: () => mockApi.loginMockTwitch(),

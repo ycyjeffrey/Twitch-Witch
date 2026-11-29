@@ -496,6 +496,14 @@ class DatabaseRepository:
         return self._stream_items(conn, "s.stream_id = %s", (str(stream_id),))[0]
 
     @transaction
+    def get_stream_broadcaster_id(self, conn, stream_id: str) -> str | None:
+        row = conn.execute(
+            "SELECT broadcaster_id FROM stream WHERE stream_id = %s",
+            (str(stream_id),),
+        ).fetchone()
+        return str(row["broadcaster_id"]) if row else None
+
+    @transaction
     def tags(self, conn, broadcaster_id):
         self._user(conn, broadcaster_id, True)
         items = conn.execute("SELECT * FROM tag WHERE broadcaster_id = %s ORDER BY tag_id",

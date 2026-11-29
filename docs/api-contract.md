@@ -16,12 +16,13 @@
   - `"sub_end"`：訂閱權益到期
   - `"gifting_sub"`：批次贈送訂閱
   - `"message"`：聊天室訊息（含一般訊息與回覆 `reply_to_event_id`）
-- **三層角色視角與登入權限（3-Tier Guest / User / Broadcaster Model，沿用 `users.is_broadcaster` 零資料庫 Schema 變動）**：
-  - **Tier 1 — 未登入訪客（Guest）**：僅可使用唯讀 **Message Search** 與 **Event Search**（不可書籤收藏、不可存取 `Collections` 與 `Keyword Tracking`、不可存取實況主頁面，且隱藏角色切換器）。
-  - **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：透過 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）簽發 `tw_session` HttpOnly Cookie 後，以 `viewer` 視角（`viewer_user_id`）解鎖 **Collections**、**Keyword Tracking** 以及搜尋／對話樹書籤收藏；側邊欄顯示 **Authorize Broadcaster** 按鈕。
-  - **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`）授權 EventSub 權限後，將 `users.is_broadcaster` 設為 `TRUE`，解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與實況主專屬頁面（`Dashboard`、`Analytics`、`Stream Management`），並於 HTTPS 環境自動訂閱該頻道之 6 類 EventSub Webhook。後續重新登入保留 `is_broadcaster = TRUE` 無須重複授權；撤銷實況主授權（`POST /api/auth/broadcaster/revoke`）退回 Tier 2 User，登出（`POST /api/auth/logout`）退回 Tier 1 Guest。
-  - `viewer` 視角（Guest 唯讀／User 完整）：使用 `viewer_user_id` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、個人發起事件查詢與統計（`Event Search`）；登入後另可使用個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
-  - `broadcaster` 視角（Tier 3 Broadcaster 專屬）：使用 `broadcaster_id` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）以及場次與自訂 Tag 管理（`Stream Management`）。
+- **嚴格每使用者／每實況主隔離之三層權限模型（3-Tier Guest / User / Broadcaster Model，沿用 `users.is_broadcaster` 零資料庫 Schema 變動）**：
+  - **Tier 1 — 未登入訪客（Guest）**：**僅可唯讀存取 Message Search**（`GET /api/messages`、`GET /api/messages/{id}/thread`，不可書籤收藏）。`GET /api/events`、`Collections`、`Keyword Tracking` 與所有實況主端點皆須登入，未登入呼叫回傳 `401`。
+  - **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：透過 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）簽發簽章 `HttpOnly` `tw_session` Cookie（內含伺服器可驗證之 `login_token`，前端 JS 無法讀取），以 `viewer` 視角解鎖 **Message Search**、**Event Search**（嚴格限定本人發起事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）及書籤收藏；側邊欄顯示 **Authorize Broadcaster** 按鈕。傳入他人 `user_id` 或 `viewer_user_id` 一律回傳 `403`。
+  - **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）授權 EventSub 權限後，於 `tw_session` Cookie 保存 `broadcaster_token`、將 `users.is_broadcaster` 設為 `TRUE`，解鎖 **Dashboard**、**Broadcaster Event Search**（僅本人頻道）、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權驗證）與 **Stream Management / Tags**，所有實況主端點皆嚴格綁定本人 `broadcaster_id == me`（跨頻道存取回傳 `403`），並於 HTTPS 環境自動訂閱該頻道之 6 類 EventSub Webhook。後續重新登入保留 `is_broadcaster = TRUE` 無須重複授權。
+  - **撤銷與登出**：呼叫 `POST /api/auth/broadcaster/revoke` 會透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`、刪除 EventSub Webhook 訂閱並將 `is_broadcaster` 設回 `FALSE`（保留基本登入退回 Tier 2 User，並回傳 `twitch_connections_url`）；呼叫 `POST /api/auth/revoke` 會撤銷所有持有的 Twitch OAuth Token（`broadcaster_token` 與 `login_token`）、取消 EventSub 訂閱、將 `is_broadcaster` 設為 `FALSE` 並清除 `tw_session` Cookie（退回 Tier 1 Guest，並回傳 `twitch_connections_url`）；呼叫 `POST /api/auth/logout` 則清除 `tw_session` Cookie 退回 Tier 1 Guest。
+  - `viewer` 視角（User／Broadcaster 切換至個人視角）：使用本人 `viewer_user_id == me` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、本人發起事件查詢與統計（`Event Search`）、個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
+  - `broadcaster` 視角（Tier 3 Broadcaster 專屬）：嚴格限定本人 `broadcaster_id == me` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、本頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）以及場次與自訂 Tag 管理（`Stream Management`）。前端不提供任何「Active Channel」或「Viewing As」身分冒用下拉選單。
 - **依據助教回饋修正**：
   - 移除實況主手動硬刪除歷史事件之 API。
   - `tag` 與 `stream_tag` 拆分為獨立表與複合外鍵，確保同頻道標籤唯一且不跨頻道混用。
@@ -57,20 +58,22 @@
   - **站台維運者 vs. 造訪使用者／實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的使用者與實況主皆無須設定環境變數即可直接登入與授權。
 - **`GET /api/auth/twitch/authorize-broadcaster`**（Tier 3 實況主授權）
   - 需先登入（有效 `tw_session` Cookie）；未登入時重導向至 `${FRONTEND_URL}/?auth_error=login_required`。
-  - 產生簽章防偽 `state`（`intent = "broadcaster_authorize"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`，請求 `TWITCH_BROADCASTER_SCOPES`（預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`，未設定時退回 `TWITCH_OAUTH_SCOPES`）。
+  - 產生簽章防偽 `state`（`intent = "broadcaster_authorize"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`，固定帶入 `force_verify=true`（確保重新授權時 Twitch 必然提示同意畫面）並請求 `TWITCH_BROADCASTER_SCOPES`（預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`，未設定時退回 `TWITCH_OAUTH_SCOPES`）。
 - **`GET /api/auth/twitch/callback`**
-  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料並簽發 `tw_session` HttpOnly Cookie：
-    - 若 `intent == "login"`：upsert 至 `users` 時**保留既有 `is_broadcaster` 狀態**（新使用者預設為 `FALSE`，已授權實況主再次登入仍維持 `TRUE` 無須重複授權），並重導向至 `${FRONTEND_URL}/?auth=success`。
-    - 若 `intent == "broadcaster_authorize"`：upsert 至 `users` 並設定 `is_broadcaster = TRUE`；若 `EVENTSUB_CALLBACK_URL`（或公開網址推導）為有效公開 `https://` 網址，會自動為該實況主頻道註冊 6 類 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=broadcaster_authorized&eventsub=<status>`。
+  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料並簽發簽章 `HttpOnly` `tw_session` Cookie（於伺服器可驗證之 payload 中保存 `login_token`／`broadcaster_token`，不暴露給前端 JS）：
+    - 若 `intent == "login"`：upsert 至 `users` 時**保留既有 `is_broadcaster` 狀態**（新使用者預設為 `FALSE`，已授權實況主再次登入仍維持 `TRUE` 無須重複授權），保存 `login_token`，並重導向至 `${FRONTEND_URL}/?auth=success`。
+    - 若 `intent == "broadcaster_authorize"`：upsert 至 `users` 並設定 `is_broadcaster = TRUE`，保存 `broadcaster_token`（同時保留既有 `login_token`）；若 `EVENTSUB_CALLBACK_URL`（或公開網址推導）為有效公開 `https://` 網址，會自動為該實況主頻道註冊 6 類 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=broadcaster_authorized&eventsub=<status>`。
   - 失敗時清除 `tw_oauth_state` 並重導向至 `${FRONTEND_URL}/?auth_error=...`。
 - **`POST /api/auth/broadcaster/revoke`**
-  - 需已登入（未登入回傳 `401`）。盡力（best-effort）取消該頻道之 Twitch EventSub Webhook 訂閱，並將 `users.is_broadcaster` 設為 `FALSE`，回傳更新後的 `AuthStatus`（`authenticated: true`、`user.is_broadcaster: false`），前端隨即鎖定實況主頁面退回 User 層級。
+  - 需已登入（未登入回傳 `401`）。透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `tw_session` 中的 `broadcaster_token`、盡力（best-effort）刪除該頻道之 EventSub Webhook 訂閱，並將 `users.is_broadcaster` 設為 `FALSE`；保留基本登入狀態（`login_token` 與有效 `tw_session` Cookie），回傳更新後的 `AuthStatus`（`authenticated: true`、`user.is_broadcaster: false`、`twitch_connections_url: "https://www.twitch.tv/settings/connections"`），前端隨即鎖定實況主頁面退回 Tier 2 User 層級。
+- **`POST /api/auth/revoke`**
+  - 需已登入（未登入回傳 `401`）。透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷目前持有的**所有** Twitch OAuth Token（`broadcaster_token` 與 `login_token`）；若使用者具實況主身分則一併取消 EventSub Webhook 訂閱並將 `users.is_broadcaster` 設為 `FALSE`；清除 `tw_session` Cookie（登出退回 Tier 1 Guest），並回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false, "twitch_connections_url": "https://www.twitch.tv/settings/connections" }`。
 - **`POST /api/auth/eventsub/sync`**
   - 同時要求**已登入（未登入回傳 `401`）**與**已授權實況主（`is_broadcaster = TRUE`，否則回傳 `403`）**。主動為目前登入之實況主頻道檢查並補建 6 類 Twitch EventSub Webhook 訂閱（`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`），回傳同步結果摘要；若非公開 HTTPS `EVENTSUB_CALLBACK_URL` 或未設定 Twitch 憑證則回傳對應狀態。
 - **`POST /api/auth/logout`**
   - 清除 `tw_session` Cookie，鎖定 Broadcaster 與 User 專屬功能並退回 Guest 層級，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
 - **`GET /api/users`**
-  - 取得可切換體驗之平台使用者與實況主清單（登入後方便雙開視窗展示不同角色或併行操作）。
+  - 取得平台使用者與實況主目錄清單（供搜尋篩選器選單使用；**不可用於前端身分冒用或切換操作帳號**）。
   - 回傳：
     ```json
     {
@@ -87,8 +90,9 @@
     }
     ```
 
-### 2.2 Dashboard（總覽儀表板）
+### 2.2 Dashboard（總覽儀表板 — Tier 3 Broadcaster 專屬）
 - **`GET /api/dashboard?broadcaster_id={id}&period=7d|15d|30d`**
+  - **權限**：需已登入（`401`）且 `is_broadcaster = TRUE`，且 `broadcaster_id` 若有提供須等於本人 `user_id`（否則回傳 `403`）。
   - 回傳：
     ```json
     {
@@ -118,8 +122,9 @@
     }
     ```
 
-### 2.3 Message Search & Recursive Thread（訊息搜尋與對話樹）
+### 2.3 Message Search & Recursive Thread（訊息搜尋與對話樹 — 三層共用，Guest 唯讀）
 - **`GET /api/messages`**
+  - **權限**：未登入訪客（Guest）可唯讀查詢公開訊息（忽略 `viewer_user_id`，回傳 `is_collected: false`）；已登入使用者若傳入他人 `viewer_user_id` 回傳 `403`。
   - Query 參數：`keyword`、`broadcaster_id`、`chatter_id`、`start_date`、`end_date`、`viewer_user_id`、`limit`（預設 30）、`offset`（預設 0）
   - 副作用：非空白關鍵字查詢於 MongoDB `search_logs` 寫入一筆搜尋行為紀錄；全站搜尋保存未分頁結果的命中頻道。
   - `message_id` 為 `message_event.twitch_chat_message_id`，舊資料無原始 UUID 時退回 `event_id`；可用於 EventSub `reply.parent_message_id`。
@@ -146,6 +151,7 @@
     }
     ```
 - **`GET /api/messages/{event_id}/thread?viewer_user_id={uid}`**
+  - **權限**：未登入訪客（Guest）可唯讀展開對話樹（`is_collected: false`）；已登入使用者若傳入他人 `viewer_user_id` 回傳 `403`。
   - 使用 PostgreSQL `WITH RECURSIVE` 向上追溯對話根節點並向下展開所有回覆樹。
   - 副作用：於 MongoDB `thread_view_logs` 寫入 root／focal 點閱紀錄；DB 節點依 `depth, occurred_at, event_id` 排序，根節點優先。
   - 回傳：
@@ -170,8 +176,11 @@
     }
     ```
 
-### 2.4 Event Search（事件查詢與參與度／貢獻統計）
+### 2.4 Event Search（事件查詢與參與度／貢獻統計 — 需登入）
 - **`GET /api/events`**
+  - **權限**：**需要登入（Guest 呼叫回傳 `401`）**。
+    - `role=viewer`：嚴格限定查詢本人發起之事件（`user_id == me`）；若傳入他人 `viewer_user_id` 或 `user_id` 回傳 `403`。
+    - `role=broadcaster`：須具備 `is_broadcaster = TRUE` 且 `broadcaster_id == me`（未授權實況主或查詢他頻道皆回傳 `403`）。
   - Query 參數：`role`（`viewer` | `broadcaster`）、`viewer_user_id`、`broadcaster_id`、`user_id`（`role=broadcaster` 時可選填事件發起者 ID，用於篩選特定觀眾於該頻道發起之事件與累積貢獻）、`event_type`（可選：`follow`, `sub`, `gifting_sub`, `cheer`, `unfollow`, `sub_end`）、`query`（發起者名稱或附帶文字）、`start_date`、`end_date`、`limit`、`offset`
   - 回傳：
     ```json
@@ -204,7 +213,8 @@
     }
     ```
 
-### 2.5 Collections（事件與訊息收藏）
+### 2.5 Collections（事件與訊息收藏 — 需登入，僅限本人）
+- **權限**：所有收藏端點皆需登入（未登入回傳 `401`），且嚴格綁定本人 `user_id == me`（傳入他人 `user_id` 回傳 `403`）。
 - **`GET /api/collections?user_id={uid}&event_type={all|message|follow|sub|cheer|gifting_sub}&sort={collected_at|occurred_at|broadcaster}`**
   - 回傳：`{ "total": 3, "items": [ ...含 event 摘要、collected_at、has_thread... ] }`
 - **`POST /api/collections`**
@@ -213,7 +223,8 @@
 - **`DELETE /api/collections/{event_id}?user_id={uid}`**
   - 將 `collects.status` 更新為 `'removed'`（軟移除，保留歷史狀態）。
 
-### 2.6 Keyword Tracking（關鍵字追蹤）
+### 2.6 Keyword Tracking（關鍵字追蹤 — 需登入，僅限本人）
+- **權限**：所有關鍵字端點皆需登入（未登入回傳 `401`），且嚴格綁定本人 `user_id == me`（傳入他人 `user_id` 回傳 `403`）。
 - **`GET /api/keywords?user_id={uid}`**
   - 每個項目另含 `created_at`（真實建立時間，UTC）；全域 `broadcaster_id`／`broadcaster_name` 為 `null`，由前端顯示 All Broadcasters。
   - 回傳：
@@ -246,7 +257,8 @@
 - **`PATCH /api/keywords/{keyword_id}`** — Body：`{ "user_id": "...", "status": "active" | "paused" }`
 - **`DELETE /api/keywords/{keyword_id}?user_id={uid}`** — 於 PostgreSQL 執行真實 `DELETE` 移除該筆追蹤紀錄（因 `tracked_keyword.status` 約束僅允許 `'active'` | `'paused'`，非軟刪除；回應物件會回傳 `status: "deleted"` 作為刪除確認）。
 
-### 2.7 Stream Management（直播場次與自訂 Tag 管理）
+### 2.7 Stream Management（直播場次與自訂 Tag 管理 — Tier 3 Broadcaster 專屬）
+- **權限**：所有場次與 Tag 端點皆需登入（`401`）且 `is_broadcaster = TRUE`，並嚴格驗證 `broadcaster_id == me` 與資源所有權（非實況主或操作他頻道資源皆回傳 `403`）。
 - **`GET /api/streams?broadcaster_id={id}&tag_id={optional}`**
   - 回傳場次列表（含標題、分類、起迄時間、`vod_status`、已套用的 `tags` 陣列，以及該場次的即時互動摘要 `message_count`, `cheer_bits`, `new_follows`, `new_subs`）。
 - **`POST /api/streams`** — Body：`{ "broadcaster_id": "...", "title": "...", "game_name": "Just Chatting", "stream_category": "..." }`（回傳 `201` 與建立後的場次物件）。
@@ -258,7 +270,8 @@
 - **`POST /api/streams/{stream_id}/tags`** — Body：`{ "broadcaster_id": "...", "tag_id": "tag_1" }`
 - **`DELETE /api/streams/{stream_id}/tags/{tag_id}?broadcaster_id={id}`**
 
-### 2.8 Analytics & Channel Interaction Extensions（頻道互動分析）
+### 2.8 Analytics & Channel Interaction Extensions（頻道互動分析 — Tier 3 Broadcaster 專屬）
+- **權限**：所有分析端點皆需登入（`401`）且 `is_broadcaster = TRUE`，並嚴格驗證 `broadcaster_id == me`（含 `GET /api/analytics/stream-timeline/{stream_id}` 驗證該場次屬於本人頻道；跨頻道存取一律回傳 `403`）。
 - **`GET /api/analytics/overview?broadcaster_id={id}&period=7d|15d|30d`**
   - 回傳 Figma `Analytics` 頁面所需的 4 大指標、每日訊息折線圖、5 類事件分佈長條圖、今昨日摘要，以及 `follower_changes`（新增／流失／淨增追隨者名單）。
   - 指標僅代表選定 UTC 期間內已收錄事件，不是目前追隨／訂閱會員總數或金額。新增 `metrics.total_bits`、`metrics.avg_messages_per_day`、`daily_follows`、`daily_bits`、`subscription_distribution` 與 `gift_stats`。

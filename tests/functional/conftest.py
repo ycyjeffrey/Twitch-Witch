@@ -1,12 +1,34 @@
 """HTTP-only functional fixtures, except for resetting the mock adapter."""
 
 import os
+import time
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import get_settings
+from app.deps import SESSION_COOKIE, sign_token
 from app.main import app
+
+
+def set_session_cookie(
+    client: TestClient,
+    user_id: str,
+    login_token: str | None = None,
+    broadcaster_token: str | None = None,
+) -> str:
+    payload: dict[str, object] = {
+        "user_id": user_id,
+        "exp": int(time.time()) + 3600,
+    }
+    if login_token is not None:
+        payload["login_token"] = login_token
+    if broadcaster_token is not None:
+        payload["broadcaster_token"] = broadcaster_token
+    signed = sign_token(payload, get_settings().auth_secret)
+    client.cookies.set(SESSION_COOKIE, signed)
+    return signed
 
 
 @pytest.fixture
@@ -16,6 +38,26 @@ def client():
         get_repo().reset()
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def login_as(client):
+    def _login(
+        user_id: str | None,
+        login_token: str | None = None,
+        broadcaster_token: str | None = None,
+    ) -> str | None:
+        if user_id is None:
+            client.cookies.delete(SESSION_COOKIE)
+            return None
+        return set_session_cookie(
+            client,
+            user_id,
+            login_token=login_token,
+            broadcaster_token=broadcaster_token,
+        )
+
+    return _login
 
 
 @pytest.fixture

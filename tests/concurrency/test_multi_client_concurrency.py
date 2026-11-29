@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import os
 from threading import Barrier
+import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -13,8 +14,17 @@ from pymongo.errors import InvalidOperation
 import pytest
 
 from app.config import get_settings
+from app.deps import SESSION_COOKIE, sign_token
 from app.main import app
 from app.db import get_mongo_client, get_pg_pool
+
+
+def _set_session_cookie(client: TestClient, user_id: str) -> None:
+    token = sign_token(
+        {"user_id": user_id, "exp": int(time.time()) + 3600},
+        get_settings().auth_secret,
+    )
+    client.cookies.set(SESSION_COOKIE, token)
 
 
 pytestmark = pytest.mark.skipif(
@@ -59,6 +69,9 @@ def race(workers, count, action):
 
 def test_optimistic_row_lock_tag_update_exactly_one_winner(clients, token):
     control, workers, pg = clients
+    _set_session_cookie(control, "u_shroud")
+    for worker in workers[:2]:
+        _set_session_cookie(worker, "u_shroud")
     tag = control.post("/api/tags", json={"broadcaster_id": "u_shroud", "tag_name": token}).json()
     path = f'/api/tags/{tag["tag_id"]}'
     try:
@@ -81,6 +94,9 @@ def test_optimistic_row_lock_tag_update_exactly_one_winner(clients, token):
 
 def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(clients, token):
     control, workers, pg = clients
+    _set_session_cookie(control, "u_shroud")
+    for worker in workers:
+        _set_session_cookie(worker, "u_shroud")
     stream = control.post("/api/streams", json={"broadcaster_id": "u_shroud", "title": token}).json()
     tags = [control.post("/api/tags", json={
         "broadcaster_id": "u_shroud", "tag_name": f"{token}-{i}",
@@ -116,6 +132,8 @@ def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(client
 
 def test_eight_concurrent_collection_upserts_store_one_bookmark(clients):
     control, workers, pg = clients
+    for worker in workers:
+        _set_session_cookie(worker, "u_viewer1")
     event_id = control.post("/api/simulator/emit", json={
         "broadcaster_id": "u_shroud", "event_type": "message",
     }).json()["event"]["event_id"]
@@ -142,6 +160,8 @@ def test_eight_concurrent_collection_upserts_store_one_bookmark(clients):
 
 def test_six_duplicate_keyword_creates_one_winner(clients, token):
     _, workers, pg = clients
+    for worker in workers[:6]:
+        _set_session_cookie(worker, "u_viewer1")
     try:
         responses = race(workers, 6, lambda client, i: client.post("/api/keywords", json={
             "user_id": "u_viewer1", "broadcaster_id": None,
