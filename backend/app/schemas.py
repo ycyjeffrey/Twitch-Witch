@@ -34,8 +34,15 @@ class User(BaseModel):
     user_id: str
     user_login: str
     user_name: str
+    profile_image_url: str | None = None
     is_broadcaster: bool
     collection_status: str
+
+
+class AuthStatus(BaseModel):
+    authenticated: bool
+    user: User | None = None
+    twitch_configured: bool
 
 
 class UsersResponse(BaseModel):

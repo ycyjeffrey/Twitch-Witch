@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .db import close_db_clients, ping_databases
 from .repositories.base import RepositoryError
-from .routers import analytics, collections, dashboard, events, keywords, messages, streams, users, webhooks
+from .routers import analytics, auth, collections, dashboard, events, keywords, messages, streams, users, webhooks
 from .schemas import Health
 
 @asynccontextmanager
@@ -19,12 +19,24 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Twitch Witch API", version="0.5.0", lifespan=lifespan)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=get_settings().cors_origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+_settings = get_settings()
+if "*" in _settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[],
+        allow_origin_regex=".*",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 @app.exception_handler(RepositoryError)
@@ -41,7 +53,7 @@ def health():
 
 
 for router in (
-    users.router, dashboard.router, messages.router, events.router, collections.router,
+    auth.router, users.router, dashboard.router, messages.router, events.router, collections.router,
     keywords.router, streams.router, analytics.router, webhooks.router,
 ):
     app.include_router(router, prefix="/api")

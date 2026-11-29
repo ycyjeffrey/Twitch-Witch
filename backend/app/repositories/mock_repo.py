@@ -56,6 +56,7 @@ class MockRepository:
         ]:
             self._users[user_id] = {
                 "user_id": user_id, "user_login": login, "user_name": name,
+                "profile_image_url": None,
                 "is_broadcaster": broadcaster, "collection_status": "active",
             }
         self._streams = {}
@@ -234,7 +235,32 @@ class MockRepository:
 
     @locked
     def users(self):
-        return {"users": list(self._users.values())}
+        return {"users": [{"profile_image_url": None, **user} for user in self._users.values()]}
+
+    @locked
+    def get_user(self, user_id: str):
+        user = self._users.get(user_id)
+        return {"profile_image_url": None, **user} if user else None
+
+    @locked
+    def upsert_twitch_user(
+        self,
+        user_id: str,
+        login: str,
+        display_name: str,
+        profile_image_url: str | None = None,
+        broadcaster_type: str = "",
+    ):
+        user = {
+            "user_id": user_id,
+            "user_login": login,
+            "user_name": display_name,
+            "profile_image_url": profile_image_url,
+            "is_broadcaster": True,
+            "collection_status": "active",
+        }
+        self._users[user_id] = user
+        return user
 
     @locked
     def messages(self, keyword=None, broadcaster_id=None, chatter_id=None, start_date=None,
