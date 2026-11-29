@@ -25,12 +25,20 @@ const {
 const threadOpen = ref(false)
 const activeThread = ref({ nodes: [] })
 
-const { toggleCollect } = useCollectionActions({
+const { toggleCollect: rawToggleCollect } = useCollectionActions({
   getUserId: () => state.viewerUserId,
   getItems: () => results.value.items,
   getNodes: () => activeThread.value.nodes || [],
   notify,
 })
+
+function toggleCollect(item) {
+  if (!state.authenticated) {
+    notify('Please login with Twitch to collect messages.', 'info')
+    return
+  }
+  return rawToggleCollect(item)
+}
 
 function runSearch() {
   const isBroadcaster = state.role === 'broadcaster'
@@ -189,7 +197,7 @@ function formatTime(iso) {
             <div class="flex items-center gap-2 text-xs text-zinc-400">
               <span>{{ formatTime(msg.occurred_at) }}</span>
               <button
-                v-if="state.role === 'viewer'"
+                v-if="state.authenticated && state.role === 'viewer'"
                 type="button"
                 class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
                 :class="msg.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"
@@ -214,7 +222,7 @@ function formatTime(iso) {
     <ThreadModal
       :open="threadOpen"
       :thread="activeThread"
-      :show-bookmark="state.role === 'viewer'"
+      :show-bookmark="state.authenticated && state.role === 'viewer'"
       @close="threadOpen = false"
       @toggle-collect="toggleCollect"
     />

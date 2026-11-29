@@ -250,17 +250,31 @@ class MockRepository:
         display_name: str,
         profile_image_url: str | None = None,
         broadcaster_type: str = "",
+        is_broadcaster: bool | None = None,
     ):
+        existing = self._users.get(user_id)
+        if is_broadcaster is None:
+            resolved_broadcaster = bool(existing["is_broadcaster"]) if existing else False
+        else:
+            resolved_broadcaster = bool(is_broadcaster)
         user = {
             "user_id": user_id,
             "user_login": login,
             "user_name": display_name,
             "profile_image_url": profile_image_url,
-            "is_broadcaster": True,
+            "is_broadcaster": resolved_broadcaster,
             "collection_status": "active",
         }
         self._users[user_id] = user
-        return user
+        return dict(user)
+
+    @locked
+    def set_broadcaster_status(self, user_id: str, is_broadcaster: bool):
+        existing = self._users.get(user_id)
+        if not existing:
+            raise RepositoryError(404, "User not found")
+        existing["is_broadcaster"] = bool(is_broadcaster)
+        return {"profile_image_url": None, **existing}
 
     @locked
     def messages(self, keyword=None, broadcaster_id=None, chatter_id=None, start_date=None,

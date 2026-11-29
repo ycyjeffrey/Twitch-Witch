@@ -12,12 +12,15 @@ import {
   Radio,
   RefreshCw,
   LogOut,
+  ShieldCheck,
+  ShieldOff,
 } from 'lucide-vue-next'
 
 const {
   state,
   broadcasters,
   viewers,
+  isBroadcasterAuthorized,
   isPageAllowed,
   resolveRoleForAuth,
   setAuth,
@@ -48,10 +51,14 @@ const navItems = [
   { id: 'streams', label: 'Stream Management', icon: Radio },
 ]
 
-const effectiveRole = computed(() => resolveRoleForAuth(state.role, state.authenticated))
+const effectiveRole = computed(() =>
+  resolveRoleForAuth(state.role, state.authenticated, isBroadcasterAuthorized.value),
+)
 
 const visibleNavItems = computed(() =>
-  navItems.filter((item) => isPageAllowed(effectiveRole.value, item.id)),
+  navItems.filter((item) =>
+    isPageAllowed(effectiveRole.value, item.id, state.authenticated, isBroadcasterAuthorized.value),
+  ),
 )
 
 const userInitial = computed(() => {
@@ -65,8 +72,14 @@ async function handleTwitchLogin() {
     authBusy.value = true
     try {
       const authData = await api.loginMockTwitch()
-      setAuth(authData, { switchToBroadcaster: true })
-      notify(`Welcome, ${authData.user?.user_name || 'Broadcaster'}! Broadcaster tools unlocked.`, 'success')
+      const isBc = Boolean(authData.user?.is_broadcaster)
+      setAuth(authData, { switchToBroadcaster: isBc })
+      const name = authData.user?.user_name || authData.user?.user_login || 'User'
+      if (isBc) {
+        notify(`Welcome back, ${name}! Broadcaster tools are unlocked.`, 'success')
+      } else {
+        notify(`Welcome, ${name}! Collections & Keyword Tracking unlocked.`, 'success')
+      }
     } catch (err) {
       notify(err.message || 'Twitch login failed', 'error')
     } finally {
@@ -75,6 +88,39 @@ async function handleTwitchLogin() {
     return
   }
   window.location.href = api.getTwitchLoginUrl()
+}
+
+async function handleAuthorizeBroadcaster() {
+  if (authBusy.value) return
+  if (api.mode === 'mock') {
+    authBusy.value = true
+    try {
+      const authData = await api.authorizeMockBroadcaster()
+      setAuth(authData, { switchToBroadcaster: true })
+      const name = authData.user?.user_name || authData.user?.user_login || 'Broadcaster'
+      notify(`Broadcaster authorized for ${name}!`, 'success')
+    } catch (err) {
+      notify(err.message || 'Broadcaster authorization failed', 'error')
+    } finally {
+      authBusy.value = false
+    }
+    return
+  }
+  window.location.href = api.getBroadcasterAuthorizeUrl()
+}
+
+async function handleRevokeBroadcaster() {
+  if (authBusy.value || eventsubBusy.value) return
+  authBusy.value = true
+  try {
+    const res = await api.revokeBroadcaster()
+    setAuth(res)
+    notify('Broadcaster authorization revoked. Broadcaster tools locked.', 'info')
+  } catch (err) {
+    notify(err.message || 'Failed to revoke Broadcaster authorization', 'error')
+  } finally {
+    authBusy.value = false
+  }
 }
 
 async function handleSyncEventSub() {
@@ -119,7 +165,7 @@ async function handleLogout() {
       twitch_configured: state.twitchConfigured,
     })
     authBusy.value = false
-    notify('Logged out of Twitch. Broadcaster tools locked.', 'info')
+    notify('Logged out of Twitch. Broadcaster and User features locked.', 'info')
   }
 }
 </script>
@@ -139,7 +185,7 @@ async function handleLogout() {
 
       <!-- Role & Active Identity Switcher -->
       <div class="mx-4 mb-5 p-3 rounded-xl bg-[#1B1B24] border border-zinc-800/80 space-y-2.5">
-        <div v-if="state.authenticated" class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
+        <div v-if="isBroadcasterAuthorized" class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
           <button
             type="button"
             class="flex-1 py-1.5 rounded-md transition"
@@ -172,7 +218,7 @@ async function handleLogout() {
 
         <div v-else class="space-y-1.5">
           <label class="block text-[11px] uppercase tracking-wider text-zinc-400">
-            {{ state.authenticated ? 'Viewer Identity' : 'Viewing As (User)' }}
+            {{ state.authenticated ? 'Viewer Identity' : 'Viewing As (Guest)' }}
           </label>
           <select
             v-model="state.viewerUserId"
@@ -183,7 +229,10 @@ async function handleLogout() {
             </option>
           </select>
           <p v-if="!state.authenticated" class="text-[11px] leading-snug text-zinc-500 pt-0.5">
-            Login with Twitch below to unlock Broadcaster dashboard, analytics &amp; stream tools.
+            Login with Twitch below to unlock Collections &amp; Keyword Tracking.
+          </p>
+          <p v-else-if="!isBroadcasterAuthorized" class="text-[11px] leading-snug text-zinc-500 pt-0.5">
+            Authorize Broadcaster access below to unlock Dashboard, Analytics &amp; Stream Management.
           </p>
         </div>
       </div>
@@ -222,7 +271,7 @@ async function handleLogout() {
         </button>
       </div>
 
-      <!-- Unauthenticated: Login with Twitch -->
+      <!-- Tier 1 (Guest): Login with Twitch -->
       <button
         v-if="!state.authenticated"
         type="button"
@@ -236,7 +285,7 @@ async function handleLogout() {
         <span>Login with Twitch</span>
       </button>
 
-      <!-- Authenticated: Connected Twitch Profile & Logout -->
+      <!-- Tier 2 (Twitch User) & Tier 3 (Broadcaster Authorized) -->
       <div
         v-else
         class="p-2.5 rounded-xl bg-[#1B1B24] border border-zinc-800/90 space-y-2.5"
@@ -263,23 +312,58 @@ async function handleLogout() {
             <div class="text-[11px] text-zinc-400 truncate">
               @{{ state.authUser?.user_login || state.authUser?.user_id }}
             </div>
-            <div class="mt-0.5 flex items-center gap-1.5 text-[10px] text-emerald-400 font-medium">
+            <div
+              v-if="isBroadcasterAuthorized"
+              class="mt-0.5 flex items-center gap-1.5 text-[10px] text-emerald-400 font-medium"
+            >
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-              <span>Twitch Connected</span>
+              <span>Broadcaster Authorized</span>
+            </div>
+            <div
+              v-else
+              class="mt-0.5 flex items-center gap-1.5 text-[10px] text-purple-300 font-medium"
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-purple-400 inline-block"></span>
+              <span>Twitch User</span>
             </div>
           </div>
         </div>
 
         <div class="space-y-1.5">
+          <!-- Tier 2: Upgrade to Broadcaster -->
           <button
+            v-if="!isBroadcasterAuthorized"
             type="button"
-            :disabled="eventsubBusy || authBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition cursor-pointer"
-            @click="handleSyncEventSub"
+            :disabled="authBusy"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-xs font-semibold text-white shadow-sm shadow-purple-600/20 transition cursor-pointer"
+            @click="handleAuthorizeBroadcaster"
           >
-            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': eventsubBusy }" />
-            <span>{{ eventsubBusy ? 'Syncing EventSub...' : 'Sync EventSub' }}</span>
+            <ShieldCheck class="w-3.5 h-3.5" />
+            <span>Authorize Broadcaster</span>
           </button>
+
+          <!-- Tier 3: EventSub Sync & Revoke Broadcaster -->
+          <template v-else>
+            <button
+              type="button"
+              :disabled="eventsubBusy || authBusy"
+              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition cursor-pointer"
+              @click="handleSyncEventSub"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': eventsubBusy }" />
+              <span>{{ eventsubBusy ? 'Syncing EventSub...' : 'Sync EventSub' }}</span>
+            </button>
+
+            <button
+              type="button"
+              :disabled="authBusy || eventsubBusy"
+              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/30 text-xs font-medium text-rose-200 hover:text-white transition cursor-pointer"
+              @click="handleRevokeBroadcaster"
+            >
+              <ShieldOff class="w-3.5 h-3.5" />
+              <span>Revoke Broadcaster</span>
+            </button>
+          </template>
 
           <button
             type="button"

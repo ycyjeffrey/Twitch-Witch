@@ -45,9 +45,13 @@ export const api = {
   getUsers: () => (API_MODE === 'mock' ? mockApi.getUsers() : http('/users')),
   getAuthMe: () => (API_MODE === 'mock' ? mockApi.getAuthMe() : http('/auth/me')),
   getTwitchLoginUrl: () => `${API_BASE}/auth/twitch/login`,
+  getBroadcasterAuthorizeUrl: () => `${API_BASE}/auth/twitch/authorize-broadcaster`,
+  revokeBroadcaster: () =>
+    API_MODE === 'mock' ? mockApi.revokeBroadcaster() : http('/auth/broadcaster/revoke', { method: 'POST' }),
   logout: () => (API_MODE === 'mock' ? mockApi.logout() : http('/auth/logout', { method: 'POST' })),
   syncEventSub: () => (API_MODE === 'mock' ? mockApi.syncEventSub() : http('/auth/eventsub/sync', { method: 'POST' })),
   loginMockTwitch: () => mockApi.loginMockTwitch(),
+  authorizeMockBroadcaster: () => mockApi.authorizeMockBroadcaster(),
 
   getDashboard: (params) =>
     API_MODE === 'mock' ? mockApi.getDashboard(params) : http(`/dashboard${qs(params)}`),

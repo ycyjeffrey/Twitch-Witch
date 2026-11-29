@@ -192,19 +192,48 @@ class DatabaseRepository:
         display_name: str,
         profile_image_url: str | None = None,
         broadcaster_type: str = "",
+        is_broadcaster: bool | None = None,
     ):
+        if is_broadcaster is None:
+            return conn.execute("""
+                INSERT INTO users (user_id, login, display_name, profile_image_url, broadcaster_type, is_broadcaster)
+                VALUES (%s, %s, %s, %s, %s, FALSE)
+                ON CONFLICT (user_id) DO UPDATE SET
+                    login = EXCLUDED.login,
+                    display_name = EXCLUDED.display_name,
+                    profile_image_url = EXCLUDED.profile_image_url,
+                    broadcaster_type = EXCLUDED.broadcaster_type,
+                    updated_at = NOW()
+                RETURNING user_id, login AS user_login, display_name AS user_name,
+                          profile_image_url, is_broadcaster, 'active' AS collection_status
+            """, (user_id, login, display_name, profile_image_url, broadcaster_type)).fetchone()
         return conn.execute("""
             INSERT INTO users (user_id, login, display_name, profile_image_url, broadcaster_type, is_broadcaster)
-            VALUES (%s, %s, %s, %s, %s, TRUE)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (user_id) DO UPDATE SET
                 login = EXCLUDED.login,
                 display_name = EXCLUDED.display_name,
                 profile_image_url = EXCLUDED.profile_image_url,
                 broadcaster_type = EXCLUDED.broadcaster_type,
-                is_broadcaster = TRUE
+                is_broadcaster = EXCLUDED.is_broadcaster,
+                updated_at = NOW()
             RETURNING user_id, login AS user_login, display_name AS user_name,
                       profile_image_url, is_broadcaster, 'active' AS collection_status
-        """, (user_id, login, display_name, profile_image_url, broadcaster_type)).fetchone()
+        """, (user_id, login, display_name, profile_image_url, broadcaster_type, bool(is_broadcaster))).fetchone()
+
+    @transaction
+    def set_broadcaster_status(self, conn, user_id: str, is_broadcaster: bool):
+        row = conn.execute("""
+            UPDATE users
+            SET is_broadcaster = %s,
+                updated_at = NOW()
+            WHERE user_id = %s
+            RETURNING user_id, login AS user_login, display_name AS user_name,
+                      profile_image_url, is_broadcaster, 'active' AS collection_status
+        """, (bool(is_broadcaster), user_id)).fetchone()
+        if row is None:
+            raise RepositoryError(404, "User not found")
+        return row
 
     @transaction
     def messages(self, conn, keyword=None, broadcaster_id=None, chatter_id=None,

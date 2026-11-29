@@ -143,3 +143,93 @@ def subscribe_broadcaster_eventsub(
         "already_subscribed": already_subscribed,
         "errors": errors,
     }
+
+
+def unsubscribe_broadcaster_eventsub(
+    broadcaster_id: str,
+    settings: Settings,
+) -> dict[str, Any]:
+    if not settings.twitch_configured:
+        return {
+            "status": "not_configured",
+            "removed": [],
+            "errors": [],
+        }
+
+    try:
+        app_token = get_app_access_token(settings)
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        return {
+            "status": "failed",
+            "removed": [],
+            "errors": [f"app_token: {exc}"],
+        }
+
+    headers = {
+        "Authorization": f"Bearer {app_token}",
+        "Client-Id": settings.twitch_client_id,
+    }
+
+    try:
+        list_resp = httpx.get(
+            TWITCH_EVENTSUB_URL,
+            params={"user_id": broadcaster_id},
+            headers=headers,
+            timeout=10.0,
+        )
+        if list_resp.status_code < 200 or list_resp.status_code >= 300:
+            return {
+                "status": "failed",
+                "removed": [],
+                "errors": [f"list: HTTP {list_resp.status_code}"],
+            }
+        payload = list_resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        return {
+            "status": "failed",
+            "removed": [],
+            "errors": [f"list: {exc}"],
+        }
+
+    items = payload.get("data") if isinstance(payload, dict) else []
+    if not isinstance(items, list):
+        items = []
+
+    removed: list[str] = []
+    errors: list[str] = []
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        condition = item.get("condition")
+        if not isinstance(condition, dict) or condition.get("broadcaster_user_id") != broadcaster_id:
+            continue
+        sub_id = item.get("id")
+        if not sub_id:
+            continue
+        try:
+            del_resp = httpx.delete(
+                TWITCH_EVENTSUB_URL,
+                params={"id": sub_id},
+                headers=headers,
+                timeout=10.0,
+            )
+            if 200 <= del_resp.status_code < 300 or del_resp.status_code == 404:
+                removed.append(str(sub_id))
+            else:
+                errors.append(f"{sub_id}: HTTP {del_resp.status_code}")
+        except httpx.HTTPError as exc:
+            errors.append(f"{sub_id}: {exc}")
+
+    if not errors:
+        status = "revoked"
+    elif removed:
+        status = "partial"
+    else:
+        status = "failed"
+
+    return {
+        "status": status,
+        "removed": removed,
+        "errors": errors,
+    }

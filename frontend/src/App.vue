@@ -12,7 +12,7 @@ import KeywordTrackingView from './views/KeywordTrackingView.vue'
 import AnalyticsView from './views/AnalyticsView.vue'
 import StreamManagementView from './views/StreamManagementView.vue'
 
-const { state, sessionReady, initializeSession, resolvePageForRole, resolveRoleForAuth } = useSession()
+const { state, sessionReady, isBroadcasterAuthorized, initializeSession, resolvePageForRole, resolveRoleForAuth } = useSession()
 
 const views = {
   dashboard: DashboardView,
@@ -24,13 +24,22 @@ const views = {
   streams: StreamManagementView,
 }
 
-const currentViewComponent = computed(
-  () => views[resolvePageForRole(resolveRoleForAuth(state.role, state.authenticated), state.currentPage)] || MessageSearchView
-)
+const currentViewComponent = computed(() => {
+  const isBc = isBroadcasterAuthorized.value
+  const effectiveRole = resolveRoleForAuth(state.role, state.authenticated, isBc)
+  return views[resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc)] || MessageSearchView
+})
 // Identity changes discard the old page instance, including any pending responses.
-const identityKey = computed(
-  () => JSON.stringify([state.authenticated, resolveRoleForAuth(state.role, state.authenticated), state.broadcasterId, state.viewerUserId])
-)
+const identityKey = computed(() => {
+  const isBc = isBroadcasterAuthorized.value
+  return JSON.stringify([
+    state.authenticated,
+    isBc,
+    resolveRoleForAuth(state.role, state.authenticated, isBc),
+    state.broadcasterId,
+    state.viewerUserId,
+  ])
+})
 
 function loadIdentities() {
   return initializeSession(api.getUsers, api.getAuthMe)

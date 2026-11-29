@@ -55,6 +55,10 @@ function runSearch() {
 }
 
 async function toggleCollect(ev) {
+  if (!state.authenticated) {
+    notify('Please login with Twitch to collect events.', 'info')
+    return
+  }
   if (ev.is_collected) {
     await api.removeCollection(ev.event_id, { user_id: state.viewerUserId })
     ev.is_collected = false
@@ -204,7 +208,7 @@ function formatTime(iso) {
             <div class="flex flex-col items-end justify-between gap-2 shrink-0">
               <span class="text-xs text-zinc-400">{{ formatTime(ev.occurred_at) }}</span>
               <button
-                v-if="state.role === 'viewer'"
+                v-if="state.authenticated && state.role === 'viewer'"
                 type="button"
                 class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
                 :class="ev.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"

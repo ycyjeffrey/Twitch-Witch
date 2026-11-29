@@ -16,9 +16,10 @@ DEFAULT_PG_URL = "postgresql://twitch:twitch_pw@localhost:5433/twitch_witch"
 DEFAULT_MONGO_URL = "mongodb://localhost:27017"
 DEFAULT_FRONTEND_URL = "http://localhost:5173"
 DEFAULT_TWITCH_REDIRECT_URI = "http://localhost:8000/api/auth/twitch/callback"
-DEFAULT_TWITCH_OAUTH_SCOPES = (
+DEFAULT_BROADCASTER_SCOPES = (
     "user:read:chat moderator:read:followers channel:read:subscriptions bits:read"
 )
+DEFAULT_TWITCH_OAUTH_SCOPES = DEFAULT_BROADCASTER_SCOPES
 DEFAULT_AUTH_SECRET = "twitch-witch-dev-secret-change-in-prod"
 DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
@@ -31,7 +32,9 @@ class Settings(BaseModel):
     twitch_client_id: str = ""
     twitch_client_secret: str = Field(default="", repr=False)
     twitch_redirect_uri: str = ""
-    twitch_oauth_scopes: str = DEFAULT_TWITCH_OAUTH_SCOPES
+    twitch_login_scopes: str = ""
+    twitch_broadcaster_scopes: str = DEFAULT_BROADCASTER_SCOPES
+    twitch_oauth_scopes: str = DEFAULT_BROADCASTER_SCOPES
     public_base_url: str = ""
     frontend_url: str = ""
     twitch_webhook_secret: str = Field(default="", repr=False)
@@ -81,6 +84,13 @@ def get_settings() -> Settings:
             if origin and origin not in cors_origins:
                 cors_origins.append(origin)
 
+    twitch_login_scopes = os.getenv("TWITCH_LOGIN_SCOPES", "").strip()
+    twitch_broadcaster_scopes = (
+        os.getenv("TWITCH_BROADCASTER_SCOPES", "").strip()
+        or os.getenv("TWITCH_OAUTH_SCOPES", "").strip()
+        or DEFAULT_BROADCASTER_SCOPES
+    )
+
     return Settings(
         data_backend=os.getenv("DATA_BACKEND", "database").strip().lower(),
         database_url=os.getenv("DATABASE_URL") or DEFAULT_PG_URL,
@@ -89,7 +99,9 @@ def get_settings() -> Settings:
         twitch_client_id=os.getenv("TWITCH_CLIENT_ID", "").strip(),
         twitch_client_secret=os.getenv("TWITCH_CLIENT_SECRET", "").strip(),
         twitch_redirect_uri=os.getenv("TWITCH_REDIRECT_URI", "").strip(),
-        twitch_oauth_scopes=os.getenv("TWITCH_OAUTH_SCOPES", DEFAULT_TWITCH_OAUTH_SCOPES).strip(),
+        twitch_login_scopes=twitch_login_scopes,
+        twitch_broadcaster_scopes=twitch_broadcaster_scopes,
+        twitch_oauth_scopes=twitch_broadcaster_scopes,
         public_base_url=public_base_url,
         frontend_url=frontend_url,
         twitch_webhook_secret=os.getenv("TWITCH_WEBHOOK_SECRET", "").strip(),
