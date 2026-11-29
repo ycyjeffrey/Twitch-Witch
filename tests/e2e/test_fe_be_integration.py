@@ -39,6 +39,53 @@ def test_frontend_api_client_defaults_to_http_mode():
     assert "import.meta.env.VITE_API_MODE || 'http'" in api_js
 
 
+def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
+    root = Path(__file__).resolve().parents[2] / "frontend" / "src"
+    style_css = (root / "style.css").read_text(encoding="utf-8")
+    date_input_vue = (root / "components" / "DateFilterInput.vue").read_text(encoding="utf-8")
+    event_view_vue = (root / "views" / "EventSearchView.vue").read_text(encoding="utf-8")
+    msg_view_vue = (root / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
+
+    # Verify dark color-scheme and Safari/WebKit Tailwind v4 datetime-edit revert fix
+    assert "color-scheme: dark;" in style_css
+    assert "::-webkit-datetime-edit" in style_css and "display: revert;" in style_css
+    assert 'v-model="model"' in date_input_vue and 'type="date"' in date_input_vue
+    assert "showPicker" in date_input_vue
+    assert 'v-model="filters.start_date"' in event_view_vue
+    assert 'v-model="filters.end_date"' in event_view_vue
+    assert 'v-model="filters.start_date"' in msg_view_vue
+    assert 'v-model="filters.end_date"' in msg_view_vue
+
+    # Verify both broadcaster and viewer date range filtering work end-to-end
+    users = client.get("/api/users").json()["users"]
+    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
+    viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
+
+    for role in ("broadcaster", "viewer"):
+        res = client.get(
+            "/api/events",
+            params={
+                "role": role,
+                "broadcaster_id": broadcaster_id,
+                "viewer_user_id": viewer_id,
+                "start_date": "2020-01-01",
+                "end_date": "2030-12-31",
+            },
+        )
+        assert res.status_code == 200
+        bad = client.get(
+            "/api/events",
+            params={
+                "role": role,
+                "broadcaster_id": broadcaster_id,
+                "viewer_user_id": viewer_id,
+                "start_date": "2026-11-10",
+                "end_date": "2026-11-01",
+            },
+        )
+        assert bad.status_code == 422
+
+
 def test_full_frontend_seven_views_workflow_against_backend(client):
     # 0. App.vue initial user bootstrap
     users_res = client.get("/api/users")

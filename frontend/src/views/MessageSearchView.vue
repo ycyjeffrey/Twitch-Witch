@@ -6,6 +6,7 @@ import { useSession } from '../composables/useSession'
 import { useCollectionActions } from '../composables/useCollectionActions'
 import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
+import DateFilterInput from '../components/DateFilterInput.vue'
 import ThreadModal from '../components/ThreadModal.vue'
 
 const { state, broadcasters, viewers, notify, usePageDraft } = useSession()
@@ -85,10 +86,11 @@ function formatTime(iso) {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
         <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
+          <label for="message-filter-broadcaster" class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
           <select
+            id="message-filter-broadcaster"
             v-model="filters.broadcaster_id"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
@@ -98,8 +100,9 @@ function formatTime(iso) {
         </div>
 
         <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">Chatter</label>
+          <label for="message-filter-chatter" class="block text-xs text-zinc-400 mb-1.5">Chatter</label>
           <select
+            id="message-filter-chatter"
             v-model="filters.chatter_id"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
@@ -108,27 +111,21 @@ function formatTime(iso) {
           </select>
         </div>
 
-        <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">Start Date</label>
-          <input
-            v-model="filters.start_date"
-            type="date"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          />
-        </div>
+        <DateFilterInput
+          id="message-start-date"
+          v-model="filters.start_date"
+          label="Start Date"
+        />
 
-        <div>
-          <label class="block text-xs text-zinc-400 mb-1.5">End Date</label>
-          <input
-            v-model="filters.end_date"
-            type="date"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          />
-        </div>
+        <DateFilterInput
+          id="message-end-date"
+          v-model="filters.end_date"
+          label="End Date"
+        />
 
         <button
           type="submit"
-          class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition shadow-lg shadow-purple-600/20"
+          class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition shadow-lg shadow-purple-600/20 cursor-pointer"
         >
           Search
         </button>
