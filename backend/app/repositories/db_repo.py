@@ -222,14 +222,18 @@ class DatabaseRepository:
 
     @transaction
     def channel_events(self, conn, role="viewer", viewer_user_id=None, broadcaster_id=None,
-                       event_type=None, query=None, start_date=None, end_date=None, limit=30, offset=0):
-        self._scope(conn, broadcaster_id, viewer_user_id)
+                       user_id=None, event_type=None, query=None, start_date=None, end_date=None, limit=30, offset=0):
+        broadcaster_id = broadcaster_id or None
+        viewer_user_id = viewer_user_id or None
+        user_id = user_id or None
+        self._scope(conn, broadcaster_id, viewer_user_id, user_id)
         if role == "viewer" and not viewer_user_id:
             raise RepositoryError(422, "viewer_user_id is required for the viewer role")
         if role == "broadcaster" and not broadcaster_id:
             raise RepositoryError(422, "broadcaster_id is required for the broadcaster role")
         start, end = self._bounds(start_date, end_date)
-        clauses, params = self._filters(broadcaster_id, viewer_user_id if role == "viewer" else None, start, end)
+        actor_filter = viewer_user_id if role == "viewer" else user_id
+        clauses, params = self._filters(broadcaster_id, actor_filter, start, end)
         clauses.append("e.event_type <> 'message'")
         if event_type:
             clauses.append("e.event_type = %s")

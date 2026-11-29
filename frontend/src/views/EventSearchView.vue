@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { computed, watch, onMounted } from 'vue'
 import { Search, Bookmark } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
@@ -8,15 +8,20 @@ import SearchPagination from '../components/SearchPagination.vue'
 import DateFilterInput from '../components/DateFilterInput.vue'
 import EventBadge from '../components/EventBadge.vue'
 
-const { state, broadcasters, notify, usePageDraft } = useSession()
+const { state, broadcasters, activeBroadcaster, notify, usePageDraft } = useSession()
 
 const filters = usePageDraft('events', {
   query: '',
   broadcaster_id: '',
+  user_id: '',
   event_type: '',
   start_date: '',
   end_date: '',
 })
+
+const initiatorUsers = computed(() =>
+  state.users.filter((u) => u.user_id !== state.broadcasterId),
+)
 
 const {
   data, page, pageSize, loading, error, runSearch: search, changePage, retry,
@@ -33,12 +38,15 @@ const {
 }), notify)
 
 function runSearch() {
-  const effectiveBroadcaster =
-    state.role === 'broadcaster' ? filters.value.broadcaster_id || state.broadcasterId : filters.value.broadcaster_id
+  if (state.role === 'broadcaster' && filters.value.user_id === state.broadcasterId) {
+    filters.value.user_id = ''
+  }
+  const isBroadcaster = state.role === 'broadcaster'
   return search({
     role: state.role,
     viewer_user_id: state.viewerUserId,
-    broadcaster_id: effectiveBroadcaster,
+    broadcaster_id: isBroadcaster ? state.broadcasterId : (filters.value.broadcaster_id || undefined),
+    user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined,
     event_type: filters.value.event_type,
     query: filters.value.query,
     start_date: filters.value.start_date,
@@ -74,7 +82,7 @@ function formatTime(iso) {
         <p class="text-sm text-zinc-400 mt-1">
           {{
             state.role === 'broadcaster'
-              ? 'Search and analyze events occurring in your channel'
+              ? `Search and analyze events occurring in ${activeBroadcaster.user_name}'s channel`
               : `Viewing events initiated by ${state.viewerUserId.replace('u_', '')}`
           }}
         </p>
@@ -97,14 +105,26 @@ function formatTime(iso) {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
-        <div>
+        <div v-if="state.role === 'broadcaster'">
+          <label for="event-filter-initiator" class="block text-xs text-zinc-400 mb-1.5">Event Initiator</label>
+          <select
+            id="event-filter-initiator"
+            v-model="filters.user_id"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          >
+            <option value="">All Initiators</option>
+            <option v-for="u in initiatorUsers" :key="u.user_id" :value="u.user_id">{{ u.user_name }}</option>
+          </select>
+        </div>
+
+        <div v-else>
           <label for="event-filter-broadcaster" class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
           <select
             id="event-filter-broadcaster"
             v-model="filters.broadcaster_id"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
-            <option value="">{{ state.role === 'broadcaster' ? 'Current Channel' : 'All Broadcasters' }}</option>
+            <option value="">All Broadcasters</option>
             <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">{{ bc.user_name }}</option>
           </select>
         </div>

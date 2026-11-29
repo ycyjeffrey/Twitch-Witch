@@ -22,6 +22,46 @@ def test_broadcaster_events_include_anonymous_and_all_channel_types(client):
     assert all(item["broadcaster_id"] == "u_shroud" for item in data["items"])
 
 
+def test_broadcaster_event_search_filters_by_initiator_user_id(client):
+    filtered_res = client.get(
+        "/api/events",
+        params={"role": "broadcaster", "broadcaster_id": "u_shroud", "user_id": "u_viewer1", "limit": 500},
+    )
+    assert filtered_res.status_code == 200
+    filtered = filtered_res.json()
+    assert filtered["total"] > 0
+    assert all(
+        item["broadcaster_id"] == "u_shroud"
+        and item["user_id"] == "u_viewer1"
+        and not item["is_anonymous"]
+        and item["event_type"] != "message"
+        for item in filtered["items"]
+    )
+
+    # Symmetry invariant: broadcaster filtering channel X by initiator Y matches viewer Y filtering by channel X
+    viewer_scoped = client.get(
+        "/api/events",
+        params={"role": "viewer", "viewer_user_id": "u_viewer1", "broadcaster_id": "u_shroud", "limit": 500},
+    ).json()
+    assert filtered["total"] == viewer_scoped["total"]
+    assert [i["event_id"] for i in filtered["items"]] == [i["event_id"] for i in viewer_scoped["items"]]
+    assert filtered["statistics"] == viewer_scoped["statistics"]
+
+    # Empty user_id string behaves identically to omitted user_id (retains anonymous events)
+    unfiltered = client.get(
+        "/api/events",
+        params={"role": "broadcaster", "broadcaster_id": "u_shroud", "user_id": "", "limit": 500},
+    ).json()
+    assert any(item["is_anonymous"] for item in unfiltered["items"])
+
+    # Unknown initiator user_id yields 404
+    missing = client.get(
+        "/api/events",
+        params={"role": "broadcaster", "broadcaster_id": "u_shroud", "user_id": "u_missing_actor"},
+    )
+    assert missing.status_code == 404
+
+
 def test_event_search_filters_date_and_statistics_ignore_pagination(client, emit):
     event = emit("cheer")
     today = datetime.now(timezone.utc).date().isoformat()

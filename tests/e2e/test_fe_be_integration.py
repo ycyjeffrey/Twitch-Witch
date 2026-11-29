@@ -86,6 +86,26 @@ def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
         assert bad.status_code == 422
 
 
+def test_b10_broadcaster_event_search_uses_initiator_selector(client):
+    event_view_vue = (
+        Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "EventSearchView.vue"
+    ).read_text(encoding="utf-8")
+    assert "Event Initiator" in event_view_vue
+    assert 'v-model="filters.user_id"' in event_view_vue
+    assert "user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined" in event_view_vue
+    assert "broadcaster_id: isBroadcaster ? state.broadcasterId : (filters.value.broadcaster_id || undefined)" in event_view_vue
+
+    users = client.get("/api/users").json()["users"]
+    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
+    viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
+    res = client.get(
+        "/api/events",
+        params={"role": "broadcaster", "broadcaster_id": broadcaster_id, "user_id": viewer_id},
+    )
+    assert res.status_code == 200
+    assert all(item["user_id"] == viewer_id and item["broadcaster_id"] == broadcaster_id for item in res.json()["items"])
+
+
 def test_full_frontend_seven_views_workflow_against_backend(client):
     # 0. App.vue initial user bootstrap
     users_res = client.get("/api/users")
