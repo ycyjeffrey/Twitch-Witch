@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -454,14 +455,30 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     kw_del = client.delete(f"/api/keywords/{kw_id}", params={"user_id": viewer_id})
     assert kw_del.status_code == 200
 
-    # 5. StreamManagementView (create stream + create tag + attach + detach + end stream + delete tag)
+    # 5. StreamManagementView (EventSub stream.online + create tag + attach + detach + stream.offline + delete tag)
     _set_session_cookie(client, broadcaster_id)
-    st_create = client.post(
-        "/api/streams",
-        json={"broadcaster_id": broadcaster_id, "title": "E2E Scrim Session", "game_name": "Valorant"},
+    e2e_token = uuid4().hex
+    st_online = client.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Subscription-Type": "stream.online",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Message-Id": f"e2e_online_{e2e_token}",
+        },
+        json={
+            "event": {
+                "id": f"st_e2e_{e2e_token}",
+                "broadcaster_user_id": broadcaster_id,
+                "title": "E2E Scrim Session",
+                "game_name": "Valorant",
+            },
+        },
     )
-    assert st_create.status_code == 201
-    stream_id = st_create.json()["stream_id"]
+    assert st_online.status_code == 200
+    assert st_online.json()["status"] == "accepted"
+    assert st_online.json()["duplicate"] is False
+    stream_id = st_online.json()["stream_id"]
+    assert stream_id == f"st_e2e_{e2e_token}"
 
     tag_create = client.post(
         "/api/tags",
@@ -477,13 +494,15 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     assert attach.status_code == 200
     assert any(str(t["tag_id"]) == str(tag_id) for t in attach.json()["tags"])
 
-    # B11: Verify StreamManagementView wires tag_id filter and backend returns matching tagged stream
+    # B11: Verify StreamManagementView wires tag_id filter and removes manual stream CRUD controls
     stream_view_vue = (
         Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "StreamManagementView.vue"
     ).read_text(encoding="utf-8")
     assert 'id="stream-filter-tag"' in stream_view_vue
     assert 'v-model="filterTagId"' in stream_view_vue
     assert "tag_id: filterTagId.value || undefined" in stream_view_vue
+    for forbidden in ("Start Stream Session", "createStream", "updateStream", "End Stream"):
+        assert forbidden not in stream_view_vue
 
     tagged_streams = client.get(
         "/api/streams",
@@ -510,9 +529,27 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     assert after_detach.status_code == 200
     assert all(s["stream_id"] != stream_id for s in after_detach.json()["items"])
 
-    end_res = client.patch(f"/api/streams/{stream_id}", json={"ended_at": datetime.now(timezone.utc).isoformat()})
-    assert end_res.status_code == 200
-    assert end_res.json()["ended_at"] is not None
+    st_offline = client.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Subscription-Type": "stream.offline",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Message-Id": f"e2e_offline_{e2e_token}",
+        },
+        json={
+            "event": {
+                "broadcaster_user_id": broadcaster_id,
+                "ended_at": datetime.now(timezone.utc).isoformat(),
+            },
+        },
+    )
+    assert st_offline.status_code == 200
+    assert st_offline.json()["stream_id"] == stream_id
+    ended_stream = next(
+        s for s in client.get("/api/streams", params={"broadcaster_id": broadcaster_id}).json()["items"]
+        if s["stream_id"] == stream_id
+    )
+    assert ended_stream["ended_at"] is not None
 
     del_tag = client.delete(f"/api/tags/{tag_id}", params={"broadcaster_id": broadcaster_id})
     assert del_tag.status_code == 200

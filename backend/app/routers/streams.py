@@ -1,13 +1,10 @@
 from fastapi import APIRouter
 
 from ..deps import CurrentBroadcaster, Repo, ensure_self_broadcaster
-from ..repositories.base import RepositoryError
 from ..schemas import (
     Stream,
-    StreamCreate,
     StreamList,
     StreamTagCreate,
-    StreamUpdate,
     Tag,
     TagCreate,
     TagList,
@@ -26,26 +23,6 @@ def streams(
 ):
     effective_bc = ensure_self_broadcaster(current_broadcaster, broadcaster_id)
     return repo.streams(effective_bc, tag_id)
-
-
-@router.post("/streams", response_model=Stream, status_code=201)
-def create_stream(body: StreamCreate, repo: Repo, current_broadcaster: CurrentBroadcaster):
-    effective_bc = ensure_self_broadcaster(current_broadcaster, body.broadcaster_id)
-    category = body.stream_category or body.game_name or "Just Chatting"
-    return repo.create_stream(effective_bc, body.title, category)
-
-
-@router.patch("/streams/{stream_id}", response_model=Stream)
-def update_stream(
-    stream_id: str,
-    body: StreamUpdate,
-    repo: Repo,
-    current_broadcaster: CurrentBroadcaster,
-):
-    owner_id = repo.get_stream_broadcaster_id(stream_id)
-    if owner_id is not None and owner_id != current_broadcaster["user_id"]:
-        raise RepositoryError(403, "You can only access your own broadcaster channel")
-    return repo.update_stream(stream_id, **body.model_dump(exclude_unset=True))
 
 
 @router.get("/tags", response_model=TagList)

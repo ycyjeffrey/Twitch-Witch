@@ -44,7 +44,7 @@ frontend/src/
     ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道
     │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜
     │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜、MongoDB 熱搜詞與熱門對話樹排行
-    └── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道之直播場次建立／結束、頻道自訂 Tag 建立、場次與 Tag 多對多標記，以及依標籤直接篩選實況場次資訊
+    └── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／編輯／刪除）、場次與 Tag 多對多標記及依標籤篩選場次
 ```
 
 ### 2.1 三層權限控管、嚴格身分隔離與權限邊界（Guest / User / Broadcaster）
@@ -59,7 +59,7 @@ frontend/src/
   - 點擊 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）登入後，以唯讀身分卡顯示 `Signed in as @<user_login>`，嚴格綁定本人 `user_id`，立即解鎖 **`Event Search`**（僅本人發起事件）、**`Collections`**、**`Keyword Tracking`** 與搜尋／對話樹書籤收藏功能。
   - 實況主專屬頁面與 `Broadcaster`／`Viewer (User)` 角色切換器仍保持鎖定；側邊欄底部顯示個人資訊卡片、**Authorize Broadcaster**、**Revoke All & Disconnect**、**Logout** 按鈕與 **Manage on Twitch ↗** 連結。
 - **Tier 3 — 已授權實況主（Broadcaster，`authenticated = true` 且 `is_broadcaster = true`）**：
-  - 點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）完成授權後，將 `users.is_broadcaster` 設為 `TRUE`，於 HTTPS 環境自動註冊 6 類 EventSub Webhook，並立即解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（**`Dashboard`**、**`Analytics`**、**`Stream Management`**），且後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權。
+  - 點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）完成授權後，將 `users.is_broadcaster` 設為 `TRUE`，於 HTTPS 環境自動註冊 9 類 EventSub Webhook（含自動同步直播場次的 `stream.online`、`stream.offline`、`channel.update`），並立即解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（**`Dashboard`**、**`Analytics`**、**`Stream Management`**，其中 `StreamManagementView.vue` 僅檢視 EventSub 自動同步之直播場次並管理自訂 Tag，不提供手動 **Start Stream Session** 或 **End Stream** 控制項），且後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權。
   - **Broadcaster 視角（預設首頁：`Dashboard`）**：唯讀顯示 `Your Channel: <user_name>`（不可切換其他頻道），顯示 `Dashboard`、`Message Search`（鎖定本人頻道）、`Event Search`（本人頻道事件與發起者篩選）、`Analytics`（本人頻道與本人場次時間軸）、`Stream Management`，並提供 **Sync EventSub**（`POST /api/auth/eventsub/sync`）、**Revoke Broadcaster**、**Revoke All & Disconnect** 與 **Logout** 按鈕；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
   - **Viewer (User) 視角（預設首頁：`Message Search`）**：唯讀顯示 `Your Account: <user_name>`（不可冒用其他使用者），顯示 `Message Search`（跨頻道查詢）、`Event Search`（本人發起事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕。
 - **完整撤銷、登出與切換角色自動導向**：

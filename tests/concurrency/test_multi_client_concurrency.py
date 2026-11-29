@@ -97,11 +97,29 @@ def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(client
     _set_session_cookie(control, "u_shroud")
     for worker in workers:
         _set_session_cookie(worker, "u_shroud")
-    stream = control.post("/api/streams", json={"broadcaster_id": "u_shroud", "title": token}).json()
+    msg_id = f"msg_{token}"
+    stream_resp = control.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Subscription-Type": "stream.online",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Message-Id": msg_id,
+        },
+        json={
+            "event": {
+                "id": f"st_{token}",
+                "broadcaster_user_id": "u_shroud",
+                "title": token,
+                "game_name": "Just Chatting",
+            },
+        },
+    )
+    assert stream_resp.status_code == 200
+    stream_id = stream_resp.json()["stream_id"]
     tags = [control.post("/api/tags", json={
         "broadcaster_id": "u_shroud", "tag_name": f"{token}-{i}",
     }).json()["tag_id"] for i in range(2)]
-    base = f'/api/streams/{stream["stream_id"]}/tags'
+    base = f"/api/streams/{stream_id}/tags"
     try:
         for _ in range(3):
             responses = race(workers, 8, lambda client, i: (
@@ -117,17 +135,18 @@ def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(client
         ))
         assert all(response.status_code == 200 for response in responses)
         assert pg.execute("SELECT COUNT(*) FROM stream_tag WHERE stream_id = %s",
-                          (stream["stream_id"],)).fetchone()[0] == 2
+                          (stream_id,)).fetchone()[0] == 2
         responses = race(workers, 8, lambda client, i: client.delete(
             f"{base}/{tags[i % 2]}", params={"broadcaster_id": "u_shroud"},
         ))
         assert all(response.status_code == 200 for response in responses)
         assert pg.execute("SELECT COUNT(*) FROM stream_tag WHERE stream_id = %s",
-                          (stream["stream_id"],)).fetchone()[0] == 0
+                          (stream_id,)).fetchone()[0] == 0
     finally:
         for tag_id in tags:
             control.delete(f"/api/tags/{tag_id}").raise_for_status()
-        pg.execute("DELETE FROM stream WHERE stream_id = %s", (stream["stream_id"],))
+        pg.execute("DELETE FROM stream WHERE stream_id = %s", (stream_id,))
+        pg.execute("DELETE FROM webhook_message WHERE twitch_message_id = %s", (msg_id,))
 
 
 def test_eight_concurrent_collection_upserts_store_one_bookmark(clients):

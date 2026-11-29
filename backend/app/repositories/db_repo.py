@@ -19,6 +19,7 @@ KINDS = {
     "channel.subscribe": "sub", "channel.subscription.end": "sub_end",
     "channel.subscription.gift": "gifting_sub", "channel.cheer": "cheer",
 }
+STREAM_SUBSCRIPTIONS = frozenset({"stream.online", "stream.offline", "channel.update"})
 
 MESSAGE_FIELDS = """
     e.event_id, COALESCE(m.twitch_chat_message_id, e.event_id) AS message_id,
@@ -476,26 +477,6 @@ class DatabaseRepository:
         return {"total": len(items), "items": items}
 
     @transaction
-    def create_stream(self, conn, broadcaster_id, title, stream_category="Just Chatting"):
-        self._user(conn, broadcaster_id, True)
-        stream_id = f"st_{uuid4().hex}"
-        conn.execute("""
-            INSERT INTO stream (stream_id, broadcaster_id, title, game_name, started_at)
-            VALUES (%s, %s, %s, %s, %s)
-        """, (stream_id, broadcaster_id, title, stream_category or "Just Chatting", now()))
-        return self._stream_items(conn, "s.stream_id = %s", (stream_id,))[0]
-
-    @transaction
-    def update_stream(self, conn, stream_id, ended_at=None, title=None, game_name=None):
-        self._stream(conn, stream_id)
-        conn.execute("""
-            UPDATE stream SET ended_at = COALESCE(%s, ended_at),
-                title = COALESCE(%s, title), game_name = COALESCE(%s, game_name)
-            WHERE stream_id = %s
-        """, (ended_at, title or None, game_name or None, str(stream_id)))
-        return self._stream_items(conn, "s.stream_id = %s", (str(stream_id),))[0]
-
-    @transaction
     def get_stream_broadcaster_id(self, conn, stream_id: str) -> str | None:
         row = conn.execute(
             "SELECT broadcaster_id FROM stream WHERE stream_id = %s",
@@ -869,12 +850,91 @@ class DatabaseRepository:
             ON CONFLICT (twitch_message_id) DO NOTHING RETURNING twitch_message_id
         """, (notification_id, subscription_type)).fetchone()
         if not inserted:
+            if subscription_type in STREAM_SUBSCRIPTIONS:
+                return {"status": "accepted", "duplicate": True, "event_id": None, "stream_id": None}
             # At READ COMMITTED this statement sees the competing transaction after the insert waits.
             existing = conn.execute("SELECT event_id FROM event WHERE twitch_message_id = %s",
                                     (notification_id,)).fetchone()
             if not existing:
                 raise RepositoryError(409, "Notification has no associated event")
-            return {"status": "accepted", "duplicate": True, "event_id": existing["event_id"]}
+            return {"status": "accepted", "duplicate": True, "event_id": existing["event_id"], "stream_id": None}
+        if subscription_type in STREAM_SUBSCRIPTIONS:
+            broadcaster_id = event.get("broadcaster_user_id")
+            if not isinstance(broadcaster_id, str):
+                raise RepositoryError(404, "Broadcaster not found")
+            broadcaster = self._user(conn, broadcaster_id, True)
+            if subscription_type == "stream.online":
+                raw_started = event.get("started_at")
+                try:
+                    started_at = instant(raw_started) if raw_started else now()
+                except (ValueError, TypeError, AttributeError):
+                    raise RepositoryError(400, "Invalid event timestamp") from None
+                raw_id = event.get("id")
+                stream_id = (
+                    str(raw_id).strip()
+                    if isinstance(raw_id, (str, int)) and not isinstance(raw_id, bool) and str(raw_id).strip()
+                    else f"st_{uuid4().hex}"
+                )
+                raw_title = event.get("title")
+                title = (
+                    raw_title.strip()
+                    if isinstance(raw_title, str) and raw_title.strip()
+                    else f"{broadcaster['display_name']}'s Live Stream"
+                )
+                raw_game = event.get("game_name") or event.get("category_name")
+                game_name = raw_game.strip() if isinstance(raw_game, str) and raw_game.strip() else "Just Chatting"
+                conn.execute("""
+                    INSERT INTO stream (stream_id, broadcaster_id, title, game_name, started_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (stream_id) DO NOTHING
+                """, (stream_id, broadcaster_id, title, game_name, started_at))
+                return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
+            if subscription_type == "stream.offline":
+                raw_ended = event.get("ended_at") or event.get("occurred_at")
+                try:
+                    ended_at = instant(raw_ended) if raw_ended else now()
+                except (ValueError, TypeError, AttributeError):
+                    raise RepositoryError(400, "Invalid event timestamp") from None
+                open_stream = conn.execute("""
+                    SELECT stream_id FROM stream
+                    WHERE broadcaster_id = %s AND ended_at IS NULL
+                    ORDER BY started_at DESC, stream_id DESC
+                    LIMIT 1
+                """, (broadcaster_id,)).fetchone()
+                if not open_stream:
+                    return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": None}
+                conn.execute(
+                    "UPDATE stream SET ended_at = GREATEST(started_at, %s) WHERE stream_id = %s",
+                    (ended_at, open_stream["stream_id"]),
+                )
+                return {
+                    "status": "accepted",
+                    "duplicate": False,
+                    "event_id": None,
+                    "stream_id": open_stream["stream_id"],
+                }
+            raw_title = event.get("title")
+            title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
+            raw_game = event.get("category_name") or event.get("game_name")
+            game_name = raw_game.strip() if isinstance(raw_game, str) and raw_game.strip() else None
+            open_stream = conn.execute("""
+                SELECT stream_id FROM stream
+                WHERE broadcaster_id = %s AND ended_at IS NULL
+                ORDER BY started_at DESC, stream_id DESC
+                LIMIT 1
+            """, (broadcaster_id,)).fetchone()
+            if open_stream and (title is not None or game_name is not None):
+                conn.execute("""
+                    UPDATE stream
+                    SET title = COALESCE(%s, title), game_name = COALESCE(%s, game_name)
+                    WHERE stream_id = %s
+                """, (title, game_name, open_stream["stream_id"]))
+            return {
+                "status": "accepted",
+                "duplicate": False,
+                "event_id": None,
+                "stream_id": open_stream["stream_id"] if open_stream else None,
+            }
         kind = KINDS.get(subscription_type)
         if not kind:
             raise RepositoryError(400, "Unsupported EventSub subscription type")
@@ -977,7 +1037,7 @@ class DatabaseRepository:
                     INSERT INTO gifting_sub_event (event_id, tier, total, cumulative_total, is_anonymous)
                     VALUES (%s, %s, %s, %s, %s)
                 """, (event_id, event.get("tier", "1000"), amount, event.get("cumulative_total"), anonymous))
-        return {"status": "accepted", "duplicate": False, "event_id": event_id}
+        return {"status": "accepted", "duplicate": False, "event_id": event_id, "stream_id": None}
 
     @staticmethod
     def _tier(event):

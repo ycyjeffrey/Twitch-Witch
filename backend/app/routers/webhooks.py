@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from ..config import get_settings
 from ..deps import Repo
 from ..schemas import EventSubPayload, SimulatorRequest, SimulatorResponse, WebhookResult
+from ..services.eventsub import fetch_channel_info
 
 router = APIRouter(tags=["eventsub"])
 
@@ -56,7 +57,20 @@ async def eventsub(
     kind = subscription_type or body.subscription.get("type")
     if not isinstance(kind, str):
         raise HTTPException(400, "EventSub subscription type is required")
-    return repo.ingest(message_id or body.notification_id or uuid4().hex, kind, body.event)
+    event_payload = body.event
+    if kind == "stream.online" and isinstance(body.event, dict):
+        event_payload = dict(body.event)
+        if not event_payload.get("title") or not (
+            event_payload.get("game_name") or event_payload.get("category_name")
+        ):
+            broadcaster_id = event_payload.get("broadcaster_user_id")
+            if isinstance(broadcaster_id, str) and settings.twitch_configured:
+                title, game_name = fetch_channel_info(broadcaster_id, settings)
+                if not event_payload.get("title") and title:
+                    event_payload["title"] = title
+                if not (event_payload.get("game_name") or event_payload.get("category_name")) and game_name:
+                    event_payload["game_name"] = game_name
+    return repo.ingest(message_id or body.notification_id or uuid4().hex, kind, event_payload)
 
 
 @router.post("/simulator/emit", response_model=SimulatorResponse)

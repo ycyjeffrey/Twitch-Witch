@@ -245,19 +245,6 @@ class TagList(BaseModel):
     items: list[Tag]
 
 
-class StreamCreate(RequestModel):
-    broadcaster_id: str
-    title: NonEmpty
-    game_name: str = "Just Chatting"
-    stream_category: str | None = None
-
-
-class StreamUpdate(RequestModel):
-    ended_at: datetime | None = None
-    title: str | None = None
-    game_name: str | None = None
-
-
 class StreamTagCreate(RequestModel):
     broadcaster_id: str
     tag_id: EntityId
@@ -438,7 +425,8 @@ class EventSubPayload(BaseModel):
 class WebhookResult(BaseModel):
     status: Literal["accepted"]
     duplicate: bool
-    event_id: EntityId
+    event_id: EntityId | None = None
+    stream_id: EntityId | None = None
 
 
 class SimulatorRequest(RequestModel):

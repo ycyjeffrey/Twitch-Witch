@@ -143,7 +143,7 @@ class MockRepository:
         }
         self._search_logs: list[dict[str, Any]] = []
         self._thread_view_logs: list[dict[str, Any]] = []
-        self._notifications: dict[str, str] = {}
+        self._notifications: dict[str, dict[str, str | None]] = {}
 
     def _require_user(self, user_id: str, broadcaster: bool = False) -> dict[str, Any]:
         user = self._users.get(user_id) if isinstance(user_id, str) else None
@@ -470,36 +470,6 @@ class MockRepository:
         return {"total": len(items), "items": items}
 
     @locked
-    def create_stream(self, broadcaster_id, title, stream_category="Just Chatting"):
-        user = self._require_user(broadcaster_id, broadcaster=True)
-        stream_id = f"st_{uuid4().hex[:8]}"
-        stream = {
-            "stream_id": stream_id,
-            "broadcaster_id": broadcaster_id,
-            "broadcaster_name": user["user_name"],
-            "title": title,
-            "stream_category": stream_category or "Just Chatting",
-            "started_at": iso(utcnow()),
-            "ended_at": None,
-            "vod_status": "live",
-        }
-        self._streams[stream_id] = stream
-        self._stream_tags.setdefault(stream_id, set())
-        return self._stream_item(stream)
-
-    @locked
-    def update_stream(self, stream_id, ended_at=None, title=None, game_name=None):
-        stream = self._require_stream(stream_id)
-        if ended_at is not None:
-            stream["ended_at"] = iso(ended_at) if isinstance(ended_at, datetime) else str(ended_at)
-            stream["vod_status"] = "recorded"
-        if title:
-            stream["title"] = title
-        if game_name:
-            stream["stream_category"] = game_name
-        return self._stream_item(stream)
-
-    @locked
     def get_stream_broadcaster_id(self, stream_id: str) -> str | None:
         stream = self._streams.get(str(stream_id))
         return str(stream["broadcaster_id"]) if stream else None
@@ -793,7 +763,89 @@ class MockRepository:
     @locked
     def ingest(self, notification_id, subscription_type, event):
         if notification_id in self._notifications:
-            return {"status": "accepted", "duplicate": True, "event_id": self._notifications[notification_id]}
+            stored_notif = self._notifications[notification_id]
+            return {
+                "status": "accepted",
+                "duplicate": True,
+                "event_id": stored_notif.get("event_id"),
+                "stream_id": stored_notif.get("stream_id"),
+            }
+        if subscription_type in ("stream.online", "stream.offline", "channel.update"):
+            broadcaster_id = event.get("broadcaster_user_id")
+            broadcaster = self._require_user(broadcaster_id, broadcaster=True)
+            if subscription_type == "stream.online":
+                raw_started = event.get("started_at")
+                try:
+                    started_at = instant(raw_started) if raw_started else utcnow()
+                except (ValueError, TypeError, AttributeError):
+                    raise RepositoryError(400, "Invalid event timestamp") from None
+                raw_id = event.get("id")
+                stream_id = (
+                    str(raw_id).strip()
+                    if isinstance(raw_id, (str, int)) and not isinstance(raw_id, bool) and str(raw_id).strip()
+                    else f"st_{uuid4().hex}"
+                )
+                raw_title = event.get("title")
+                title = (
+                    raw_title.strip()
+                    if isinstance(raw_title, str) and raw_title.strip()
+                    else f"{broadcaster['user_name']}'s Live Stream"
+                )
+                raw_game = event.get("game_name") or event.get("category_name")
+                game_name = raw_game.strip() if isinstance(raw_game, str) and raw_game.strip() else "Just Chatting"
+                if stream_id not in self._streams:
+                    self._streams[stream_id] = {
+                        "stream_id": stream_id,
+                        "broadcaster_id": broadcaster_id,
+                        "broadcaster_name": broadcaster["user_name"],
+                        "title": title,
+                        "stream_category": game_name,
+                        "started_at": iso(started_at),
+                        "ended_at": None,
+                        "vod_status": "live",
+                    }
+                    self._stream_tags.setdefault(stream_id, set())
+                self._notifications[notification_id] = {"event_id": None, "stream_id": stream_id}
+                return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
+            if subscription_type == "stream.offline":
+                raw_ended = event.get("ended_at") or event.get("occurred_at")
+                try:
+                    ended_at = instant(raw_ended) if raw_ended else utcnow()
+                except (ValueError, TypeError, AttributeError):
+                    raise RepositoryError(400, "Invalid event timestamp") from None
+                open_streams = [
+                    stream for stream in self._streams.values()
+                    if stream["broadcaster_id"] == broadcaster_id and stream["ended_at"] is None
+                ]
+                open_streams.sort(key=lambda s: (instant(s["started_at"]), s["stream_id"]), reverse=True)
+                if not open_streams:
+                    self._notifications[notification_id] = {"event_id": None, "stream_id": None}
+                    return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": None}
+                open_stream = open_streams[0]
+                effective_end = max(instant(open_stream["started_at"]), ended_at)
+                open_stream["ended_at"] = iso(effective_end)
+                open_stream["vod_status"] = "recorded"
+                stream_id = open_stream["stream_id"]
+                self._notifications[notification_id] = {"event_id": None, "stream_id": stream_id}
+                return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
+            raw_title = event.get("title")
+            title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
+            raw_game = event.get("category_name") or event.get("game_name")
+            game_name = raw_game.strip() if isinstance(raw_game, str) and raw_game.strip() else None
+            open_streams = [
+                stream for stream in self._streams.values()
+                if stream["broadcaster_id"] == broadcaster_id and stream["ended_at"] is None
+            ]
+            open_streams.sort(key=lambda s: (instant(s["started_at"]), s["stream_id"]), reverse=True)
+            open_stream = open_streams[0] if open_streams else None
+            if open_stream is not None:
+                if title is not None:
+                    open_stream["title"] = title
+                if game_name is not None:
+                    open_stream["stream_category"] = game_name
+            stream_id = open_stream["stream_id"] if open_stream is not None else None
+            self._notifications[notification_id] = {"event_id": None, "stream_id": stream_id}
+            return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
         mapping = {
             "channel.chat.message": "message", "channel.follow": "follow", "channel.subscribe": "sub",
             "channel.subscription.gift": "gifting_sub", "channel.cheer": "cheer",
@@ -876,8 +928,8 @@ class MockRepository:
         event_id = f"ev_{uuid4().hex}"
         stored = self._new_event(event_id, kind, user_id, broadcaster_id, summary, occurred, self._stream_at(broadcaster_id, occurred))
         stored.update(details)
-        self._notifications[notification_id] = event_id
-        return {"status": "accepted", "duplicate": False, "event_id": event_id}
+        self._notifications[notification_id] = {"event_id": event_id, "stream_id": None}
+        return {"status": "accepted", "duplicate": False, "event_id": event_id, "stream_id": None}
 
     @locked
     def simulate(self, broadcaster_id, event_type):
