@@ -16,10 +16,12 @@
   - `"sub_end"`：訂閱權益到期
   - `"gifting_sub"`：批次贈送訂閱
   - `"message"`：聊天室訊息（含一般訊息與回覆 `reply_to_event_id`）
-- **角色視角與登入權限（Role Context & Auth）**：
-  - **未登入狀態**：前端僅顯示一般使用者（Viewer）頁面（`Message Search`、`Event Search`、`Collections`、`Keyword Tracking`）；實況主頁面（`Dashboard`、`Analytics`、`Stream Management`）與角色切換器均保持鎖定／隱藏，須透過側邊欄底部的 **Login with Twitch**（簽發 `tw_session` HttpOnly Cookie）登入後解鎖。
-  - `viewer`（一般使用者 User）：使用 `viewer_user_id` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、個人發起事件查詢與統計（`Event Search`）、個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
-  - `broadcaster`（實況主 Broadcaster）：使用 `broadcaster_id` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）以及場次與自訂 Tag 管理（`Stream Management`）。
+- **三層角色視角與登入權限（3-Tier Guest / User / Broadcaster Model，沿用 `users.is_broadcaster` 零資料庫 Schema 變動）**：
+  - **Tier 1 — 未登入訪客（Guest）**：僅可使用唯讀 **Message Search** 與 **Event Search**（不可書籤收藏、不可存取 `Collections` 與 `Keyword Tracking`、不可存取實況主頁面，且隱藏角色切換器）。
+  - **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：透過 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）簽發 `tw_session` HttpOnly Cookie 後，以 `viewer` 視角（`viewer_user_id`）解鎖 **Collections**、**Keyword Tracking** 以及搜尋／對話樹書籤收藏；側邊欄顯示 **Authorize Broadcaster** 按鈕。
+  - **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`）授權 EventSub 權限後，將 `users.is_broadcaster` 設為 `TRUE`，解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與實況主專屬頁面（`Dashboard`、`Analytics`、`Stream Management`），並於 HTTPS 環境自動訂閱該頻道之 6 類 EventSub Webhook。後續重新登入保留 `is_broadcaster = TRUE` 無須重複授權；撤銷實況主授權（`POST /api/auth/broadcaster/revoke`）退回 Tier 2 User，登出（`POST /api/auth/logout`）退回 Tier 1 Guest。
+  - `viewer` 視角（Guest 唯讀／User 完整）：使用 `viewer_user_id` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、個人發起事件查詢與統計（`Event Search`）；登入後另可使用個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
+  - `broadcaster` 視角（Tier 3 Broadcaster 專屬）：使用 `broadcaster_id` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）以及場次與自訂 Tag 管理（`Stream Management`）。
 - **依據助教回饋修正**：
   - 移除實況主手動硬刪除歷史事件之 API。
   - `tag` 與 `stream_tag` 拆分為獨立表與複合外鍵，確保同頻道標籤唯一且不跨頻道混用。
@@ -50,15 +52,23 @@
       "twitch_configured": true
     }
     ```
-- **`GET /api/auth/twitch/login`**
-  - 產生簽章防偽 `state` 並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`（預設請求 EventSub 所需權限 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`）。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
-  - **站台維運者 vs. 造訪實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的實況主皆無須設定環境變數即可直接登入授權。
+- **`GET /api/auth/twitch/login`**（Tier 2 基本登入）
+  - 產生簽章防偽 `state`（`intent = "login"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`。預設使用 `TWITCH_LOGIN_SCOPES`（預設為空字串 `""`，**不請求任何 EventSub 權限**）。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
+  - **站台維運者 vs. 造訪使用者／實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的使用者與實況主皆無須設定環境變數即可直接登入與授權。
+- **`GET /api/auth/twitch/authorize-broadcaster`**（Tier 3 實況主授權）
+  - 需先登入（有效 `tw_session` Cookie）；未登入時重導向至 `${FRONTEND_URL}/?auth_error=login_required`。
+  - 產生簽章防偽 `state`（`intent = "broadcaster_authorize"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`，請求 `TWITCH_BROADCASTER_SCOPES`（預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`，未設定時退回 `TWITCH_OAUTH_SCOPES`）。
 - **`GET /api/auth/twitch/callback`**
-  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料，upsert 至 `users`（`is_broadcaster = TRUE`），簽發 `tw_session` HttpOnly Cookie；若 `EVENTSUB_CALLBACK_URL` 為有效公開 `https://` 網址，會自動為該實況主頻道註冊 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=success`；失敗時重導向至 `${FRONTEND_URL}/?auth_error=...`。
+  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料並簽發 `tw_session` HttpOnly Cookie：
+    - 若 `intent == "login"`：upsert 至 `users` 時**保留既有 `is_broadcaster` 狀態**（新使用者預設為 `FALSE`，已授權實況主再次登入仍維持 `TRUE` 無須重複授權），並重導向至 `${FRONTEND_URL}/?auth=success`。
+    - 若 `intent == "broadcaster_authorize"`：upsert 至 `users` 並設定 `is_broadcaster = TRUE`；若 `EVENTSUB_CALLBACK_URL`（或公開網址推導）為有效公開 `https://` 網址，會自動為該實況主頻道註冊 6 類 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=broadcaster_authorized&eventsub=<status>`。
+  - 失敗時清除 `tw_oauth_state` 並重導向至 `${FRONTEND_URL}/?auth_error=...`。
+- **`POST /api/auth/broadcaster/revoke`**
+  - 需已登入（未登入回傳 `401`）。盡力（best-effort）取消該頻道之 Twitch EventSub Webhook 訂閱，並將 `users.is_broadcaster` 設為 `FALSE`，回傳更新後的 `AuthStatus`（`authenticated: true`、`user.is_broadcaster: false`），前端隨即鎖定實況主頁面退回 User 層級。
 - **`POST /api/auth/eventsub/sync`**
-  - 需已登入（有效 `tw_session` Cookie）。主動為目前登入之實況主頻道檢查並補建 Twitch EventSub Webhook 訂閱（`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.gift`、`channel.cheer`），回傳同步結果摘要；若未設定公開 HTTPS `EVENTSUB_CALLBACK_URL` 或未設定 Twitch 憑證則回傳對應錯誤狀態。
+  - 同時要求**已登入（未登入回傳 `401`）**與**已授權實況主（`is_broadcaster = TRUE`，否則回傳 `403`）**。主動為目前登入之實況主頻道檢查並補建 6 類 Twitch EventSub Webhook 訂閱（`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`），回傳同步結果摘要；若非公開 HTTPS `EVENTSUB_CALLBACK_URL` 或未設定 Twitch 憑證則回傳對應狀態。
 - **`POST /api/auth/logout`**
-  - 清除 `tw_session` Cookie，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
+  - 清除 `tw_session` Cookie，鎖定 Broadcaster 與 User 專屬功能並退回 Guest 層級，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
 - **`GET /api/users`**
   - 取得可切換體驗之平台使用者與實況主清單（登入後方便雙開視窗展示不同角色或併行操作）。
   - 回傳：

@@ -154,23 +154,41 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     repo_root = Path(__file__).resolve().parents[2]
     fe_src = repo_root / "frontend" / "src"
 
-    # Execute useSession.js directly in Node (using frontend/node_modules/vue) to verify role gating & redirects
+    # Execute useSession.js directly in Node (using frontend/node_modules/vue) to verify 3-tier gating & redirects
     node_script = """
-    import { ROLE_PAGES, DEFAULT_ROLE_PAGE, isPageAllowed, useSession } from './src/composables/useSession.js';
+    import {
+      GUEST_PAGES,
+      ROLE_PAGES,
+      DEFAULT_ROLE_PAGE,
+      isPageAllowed,
+      isRoleAllowed,
+      useSession,
+    } from './src/composables/useSession.js';
 
+    const guestExpected = ['messages', 'events'];
     const bcExpected = ['dashboard', 'messages', 'events', 'analytics', 'streams'];
     const vwExpected = ['messages', 'events', 'collections', 'keywords'];
+    if (JSON.stringify(GUEST_PAGES) !== JSON.stringify(guestExpected)) {
+      throw new Error('Unexpected guest pages: ' + JSON.stringify(GUEST_PAGES));
+    }
+    if (JSON.stringify(ROLE_PAGES.guest) !== JSON.stringify(guestExpected)) {
+      throw new Error('Unexpected ROLE_PAGES.guest: ' + JSON.stringify(ROLE_PAGES.guest));
+    }
     if (JSON.stringify(ROLE_PAGES.broadcaster) !== JSON.stringify(bcExpected)) {
       throw new Error('Unexpected broadcaster pages: ' + JSON.stringify(ROLE_PAGES.broadcaster));
     }
     if (JSON.stringify(ROLE_PAGES.viewer) !== JSON.stringify(vwExpected)) {
       throw new Error('Unexpected viewer pages: ' + JSON.stringify(ROLE_PAGES.viewer));
     }
-    if (DEFAULT_ROLE_PAGE.broadcaster !== 'dashboard' || DEFAULT_ROLE_PAGE.viewer !== 'messages') {
+    if (
+      DEFAULT_ROLE_PAGE.guest !== 'messages'
+      || DEFAULT_ROLE_PAGE.broadcaster !== 'dashboard'
+      || DEFAULT_ROLE_PAGE.viewer !== 'messages'
+    ) {
       throw new Error('Unexpected default role pages');
     }
 
-    const { state, setUsers, setAuth, setRole, navigate } = useSession();
+    const { state, isBroadcasterAuthorized, setUsers, setAuth, setRole, navigate } = useSession();
     setUsers([
       { user_id: 'u_bc_1', user_login: 'bc1', user_name: 'BC1', is_broadcaster: true },
       { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: false },
@@ -179,26 +197,75 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
       throw new Error('Expected first broadcaster and first non-broadcaster viewer defaults');
     }
 
-    // Unauthenticated users default to viewer/messages and cannot unlock broadcaster role or pages
-    if (state.role !== 'viewer' || state.currentPage !== 'messages') {
-      throw new Error('Unauthenticated session should default to viewer/messages');
+    // Tier 1 (Guest, authenticated=false): ONLY ['messages', 'events'] allowed
+    if (state.authenticated || state.role !== 'viewer' || state.currentPage !== 'messages') {
+      throw new Error('Guest session should default to viewer/messages');
+    }
+    for (const p of ['messages', 'events']) {
+      if (!isPageAllowed('viewer', p, false, false)) {
+        throw new Error('Guest should be allowed on ' + p);
+      }
+      navigate(p);
+      if (state.currentPage !== p) throw new Error('Guest navigation failed for ' + p);
+    }
+    for (const p of ['collections', 'keywords', 'dashboard', 'analytics', 'streams']) {
+      if (isPageAllowed('viewer', p, false, false) || isPageAllowed('broadcaster', p, false, false)) {
+        throw new Error('Guest should NOT be allowed on ' + p);
+      }
+      navigate(p);
+      if (state.currentPage !== 'messages') throw new Error('Guest should be blocked from ' + p);
+    }
+    if (isRoleAllowed('broadcaster', false, false)) {
+      throw new Error('Guest should not be allowed broadcaster role');
     }
     setRole('broadcaster');
-    if (state.role !== 'viewer') throw new Error('Unauthenticated user should not switch to broadcaster');
-    navigate('dashboard');
-    if (state.currentPage !== 'messages') throw new Error('Unauthenticated user should not enter dashboard');
+    if (state.role !== 'viewer') throw new Error('Guest should not switch to broadcaster');
 
-    // Logging in with Twitch unlocks broadcaster role and sets active identity
+    // Tier 2 (Logged-in User, authenticated=true, isBroadcaster=false)
+    setAuth({
+      authenticated: true,
+      user: { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: false },
+      twitch_configured: true,
+    });
+    if (!state.authenticated || isBroadcasterAuthorized.value || state.role !== 'viewer') {
+      throw new Error('Tier 2 user should be authenticated viewer without broadcaster access');
+    }
+    for (const p of ['messages', 'events', 'collections', 'keywords']) {
+      if (!isPageAllowed('viewer', p, true, false)) {
+        throw new Error('Tier 2 user should be allowed on ' + p);
+      }
+      navigate(p);
+      if (state.currentPage !== p) throw new Error('Tier 2 navigation failed for ' + p);
+    }
+    if (isRoleAllowed('broadcaster', true, false)) {
+      throw new Error('Tier 2 user should not be allowed broadcaster role');
+    }
+    setRole('broadcaster');
+    if (state.role !== 'viewer') throw new Error('Tier 2 user should not switch to broadcaster');
+    for (const p of ['dashboard', 'analytics', 'streams']) {
+      if (isPageAllowed('viewer', p, true, false) || isPageAllowed('broadcaster', p, true, false)) {
+        throw new Error('Tier 2 user should NOT be allowed on ' + p);
+      }
+      navigate(p);
+      if (state.currentPage !== 'messages') throw new Error('Tier 2 user should be blocked from ' + p);
+    }
+
+    // Tier 3 (Authorized Broadcaster, authenticated=true, isBroadcaster=true)
     setAuth(
       {
         authenticated: true,
-        user: { user_id: 'u_bc_1', user_login: 'bc1', user_name: 'BC1', is_broadcaster: true },
+        user: { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: true },
         twitch_configured: true,
       },
       { switchToBroadcaster: true },
     );
-    if (!state.authenticated || state.role !== 'broadcaster' || state.currentPage !== 'dashboard') {
-      throw new Error('Authenticated Twitch user should unlock broadcaster dashboard');
+    if (!state.authenticated || !isBroadcasterAuthorized.value || state.role !== 'broadcaster' || state.currentPage !== 'dashboard') {
+      throw new Error('Tier 3 broadcaster should unlock broadcaster dashboard');
+    }
+    for (const p of ['dashboard', 'messages', 'events', 'analytics', 'streams']) {
+      if (!isPageAllowed('broadcaster', p, true, true)) {
+        throw new Error('Tier 3 broadcaster should be allowed on ' + p);
+      }
     }
 
     // Disallowed navigation in broadcaster mode redirects to dashboard
@@ -227,11 +294,27 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     setRole('broadcaster');
     if (state.currentPage !== 'dashboard') throw new Error('Broadcaster should redirect from keywords to dashboard');
 
-    // Logging out re-locks broadcaster pages and returns to viewer/messages
-    setAuth({ authenticated: false, user: null, twitch_configured: true });
-    if (state.role !== 'viewer' || state.currentPage !== 'messages') {
-      throw new Error('Logout should revert to viewer/messages');
+    // Revoke broadcaster -> locks back to Tier 2 (viewer pages allowed, broadcaster blocked)
+    setAuth({
+      authenticated: true,
+      user: { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: false },
+      twitch_configured: true,
+    });
+    if (!state.authenticated || isBroadcasterAuthorized.value || state.role !== 'viewer' || state.currentPage !== 'messages') {
+      throw new Error('Revoking broadcaster should lock back to Tier 2 viewer/messages');
     }
+    navigate('collections');
+    if (state.currentPage !== 'collections') throw new Error('Tier 2 after revoke should allow collections');
+    setRole('broadcaster');
+    if (state.role !== 'viewer') throw new Error('Tier 2 after revoke should block broadcaster role');
+
+    // Logout -> locks back to Tier 1 (['messages', 'events'] only)
+    setAuth({ authenticated: false, user: null, twitch_configured: true });
+    if (state.authenticated || state.role !== 'viewer' || state.currentPage !== 'messages') {
+      throw new Error('Logout should revert to Tier 1 guest viewer/messages');
+    }
+    navigate('collections');
+    if (state.currentPage !== 'messages') throw new Error('Guest after logout should block collections');
     """
     node_res = subprocess.run(
         ["node", "--input-type=module", "-e", node_script],
@@ -243,22 +326,26 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     )
     assert node_res.returncode == 0, node_res.stderr
 
-    # Verify component templates enforce auth-gated role visibility, simulator removal, and broadcaster-scoped Message Search
+    # Verify component templates enforce 3-tier visibility, simulator removal, and broadcaster-scoped Message Search
     sidebar_vue = (fe_src / "components" / "SidebarNav.vue").read_text(encoding="utf-8")
     app_vue = (fe_src / "App.vue").read_text(encoding="utf-8")
     msg_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
     event_vue = (fe_src / "views" / "EventSearchView.vue").read_text(encoding="utf-8")
     thread_vue = (fe_src / "components" / "ThreadModal.vue").read_text(encoding="utf-8")
 
-    assert "v-for=\"item in visibleNavItems\"" in sidebar_vue
+    assert 'v-for="item in visibleNavItems"' in sidebar_vue
     assert "EventSub Simulator" not in sidebar_vue
     assert "Login with Twitch" in sidebar_vue
-    assert "v-if=\"state.authenticated\"" in sidebar_vue
-    assert "resolveRoleForAuth(state.role, state.authenticated)" in app_vue
+    assert "Authorize Broadcaster" in sidebar_vue
+    assert "Revoke Broadcaster" in sidebar_vue
+    assert "Sync EventSub" in sidebar_vue
+    assert 'v-if="isBroadcasterAuthorized"' in sidebar_vue
+    assert "resolveRoleForAuth(state.role, state.authenticated, isBc)" in app_vue
+    assert "resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc)" in app_vue
     assert "broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id" in msg_vue
-    assert 'v-if="state.role === \'viewer\'"' in msg_vue
-    assert ':show-bookmark="state.role === \'viewer\'"' in msg_vue
-    assert 'v-if="state.role === \'viewer\'"' in event_vue
+    assert 'v-if="state.authenticated && state.role === \'viewer\'"' in msg_vue
+    assert ':show-bookmark="state.authenticated && state.role === \'viewer\'"' in msg_vue
+    assert 'v-if="state.authenticated && state.role === \'viewer\'"' in event_vue
     assert 'v-if="showBookmark"' in thread_vue
 
     # Verify broadcaster-scoped message search returns only that broadcaster's messages

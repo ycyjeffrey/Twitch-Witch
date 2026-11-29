@@ -27,9 +27,19 @@ def _configure_twitch(monkeypatch, client_id="test_client_id", client_secret="te
     monkeypatch.setenv("TWITCH_CLIENT_ID", client_id)
     monkeypatch.setenv("TWITCH_CLIENT_SECRET", client_secret)
     monkeypatch.setenv("TWITCH_REDIRECT_URI", "http://localhost:8000/api/auth/twitch/callback")
-    monkeypatch.setenv("TWITCH_OAUTH_SCOPES", "user:read:email")
     monkeypatch.setenv("FRONTEND_URL", "http://localhost:5173")
+    monkeypatch.delenv("TWITCH_LOGIN_SCOPES", raising=False)
+    monkeypatch.delenv("TWITCH_BROADCASTER_SCOPES", raising=False)
+    monkeypatch.delenv("TWITCH_OAUTH_SCOPES", raising=False)
     get_settings.cache_clear()
+
+
+def _cleanup_user(user_id: str) -> None:
+    if os.getenv("DATA_BACKEND", "database").strip().lower() != "mock":
+        from app.db import get_pg_pool
+        with get_pg_pool().connection() as conn:
+            conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+            conn.commit()
 
 
 def test_auth_me_unauthenticated(client, monkeypatch):
@@ -80,7 +90,7 @@ def test_twitch_login_configured_redirects_to_twitch_and_sets_state_cookie(clien
     assert query["response_type"] == ["code"]
     assert query["client_id"] == ["test_client_id"]
     assert query["redirect_uri"] == ["http://localhost:8000/api/auth/twitch/callback"]
-    assert query["scope"] == ["user:read:email"]
+    assert "scope" not in query
     assert "state" in query and len(query["state"][0]) > 10
     assert "force_verify" not in query
 
@@ -91,6 +101,7 @@ def test_twitch_login_configured_redirects_to_twitch_and_sets_state_cookie(clien
     )
     assert cookie_payload is not None
     assert cookie_payload["state"] == query["state"][0]
+    assert cookie_payload["intent"] == "login"
 
 
 def test_twitch_callback_rejects_missing_or_mismatched_state(client, monkeypatch):
@@ -159,7 +170,8 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
             follow_redirects=False,
         )
         assert cb_resp.status_code == 302
-        assert cb_resp.headers["location"] == "http://localhost:5173/?auth=success&eventsub=skipped_non_https"
+        assert cb_resp.headers["location"] == "http://localhost:5173/?auth=success"
+        assert "eventsub=" not in cb_resp.headers["location"]
         assert auth_router.SESSION_COOKIE in cb_resp.cookies
 
         me_resp = client.get("/api/auth/me")
@@ -171,7 +183,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
                 "user_login": "witch_streamer",
                 "user_name": "WitchStreamer",
                 "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/witch.png",
-                "is_broadcaster": True,
+                "is_broadcaster": False,
                 "collection_status": "active",
             },
             "twitch_configured": True,
@@ -181,7 +193,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
         assert users_resp.status_code == 200
         users_by_id = {u["user_id"]: u for u in users_resp.json()["users"]}
         assert "tw_987654" in users_by_id
-        assert users_by_id["tw_987654"]["is_broadcaster"] is True
+        assert users_by_id["tw_987654"]["is_broadcaster"] is False
         assert users_by_id["tw_987654"]["profile_image_url"] == (
             "https://static-cdn.jtvnw.net/jtv_user_pictures/witch.png"
         )
@@ -202,18 +214,17 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
             "twitch_configured": True,
         }
     finally:
-        if os.getenv("DATA_BACKEND", "database").strip().lower() != "mock":
-            from app.db import get_pg_pool
-            with get_pg_pool().connection() as conn:
-                conn.execute("DELETE FROM users WHERE user_id = %s", ("tw_987654",))
-                conn.commit()
+        _cleanup_user("tw_987654")
 
 
 def test_default_oauth_scopes_include_eventsub_scopes(monkeypatch):
+    monkeypatch.delenv("TWITCH_LOGIN_SCOPES", raising=False)
+    monkeypatch.delenv("TWITCH_BROADCASTER_SCOPES", raising=False)
     monkeypatch.delenv("TWITCH_OAUTH_SCOPES", raising=False)
     get_settings.cache_clear()
 
-    scopes = set(get_settings().twitch_oauth_scopes.split())
+    assert get_settings().twitch_login_scopes == ""
+    scopes = set(get_settings().twitch_broadcaster_scopes.split())
     assert {
         "user:read:chat",
         "moderator:read:followers",
@@ -245,6 +256,66 @@ def test_dynamic_redirect_uri_from_forwarded_headers(client, monkeypatch):
     assert "Secure" in response.headers.get("set-cookie", "")
 
 
+def test_authorize_broadcaster_requires_login_and_requests_eventsub_scopes(client, monkeypatch):
+    _configure_twitch(monkeypatch)
+
+    unauth_resp = client.get("/api/auth/twitch/authorize-broadcaster", follow_redirects=False)
+    assert unauth_resp.status_code == 302
+    assert unauth_resp.headers["location"] == "http://localhost:5173/?auth_error=login_required"
+
+    monkeypatch.setattr(
+        auth_router,
+        "exchange_twitch_code",
+        lambda code, settings, redirect_uri=None: f"tok-{code}",
+    )
+    monkeypatch.setattr(
+        auth_router,
+        "fetch_twitch_user",
+        lambda access_token, settings: {
+            "id": "tw_auth_3001",
+            "login": "viewer_to_caster",
+            "display_name": "ViewerToCaster",
+            "broadcaster_type": "",
+        },
+    )
+
+    try:
+        login_resp = client.get("/api/auth/twitch/login", follow_redirects=False)
+        login_state = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
+        cb_resp = client.get(
+            "/api/auth/twitch/callback",
+            params={"code": "basic-code", "state": login_state},
+            follow_redirects=False,
+        )
+        assert cb_resp.status_code == 302
+
+        auth_bc_resp = client.get("/api/auth/twitch/authorize-broadcaster", follow_redirects=False)
+        assert auth_bc_resp.status_code == 302
+
+        parsed = urlparse(auth_bc_resp.headers["location"])
+        assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == auth_router.TWITCH_AUTHORIZE_URL
+        query = parse_qs(parsed.query)
+        scopes = set(query["scope"][0].split())
+        assert {
+            "user:read:chat",
+            "moderator:read:followers",
+            "channel:read:subscriptions",
+            "bits:read",
+        }.issubset(scopes)
+
+        cookie_payload = auth_router.verify_token(
+            auth_bc_resp.cookies[auth_router.STATE_COOKIE],
+            get_settings().auth_secret,
+        )
+        assert cookie_payload is not None
+        assert cookie_payload["intent"] == "broadcaster_authorize"
+        assert cookie_payload["user_id"] == "tw_auth_3001"
+        assert cookie_payload["state"] == query["state"][0]
+    finally:
+        client.post("/api/auth/logout")
+        _cleanup_user("tw_auth_3001")
+
+
 def test_callback_https_subscribes_eventsub_and_handles_409(client, monkeypatch):
     monkeypatch.setenv("TWITCH_CLIENT_ID", "railway_client")
     monkeypatch.setenv("TWITCH_CLIENT_SECRET", "railway_secret")
@@ -252,6 +323,9 @@ def test_callback_https_subscribes_eventsub_and_handles_409(client, monkeypatch)
     monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
     monkeypatch.delenv("FRONTEND_URL", raising=False)
     monkeypatch.delenv("EVENTSUB_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("TWITCH_LOGIN_SCOPES", raising=False)
+    monkeypatch.delenv("TWITCH_BROADCASTER_SCOPES", raising=False)
+    monkeypatch.delenv("TWITCH_OAUTH_SCOPES", raising=False)
     get_settings.cache_clear()
 
     monkeypatch.setattr(
@@ -293,22 +367,57 @@ def test_callback_https_subscribes_eventsub_and_handles_409(client, monkeypatch)
     }
 
     try:
+        # Step 1: basic login creates User-tier session without EventSub subscriptions
         login_resp = client.get("/api/auth/twitch/login", headers=forwarded, follow_redirects=False)
         assert login_resp.status_code == 302
-        state = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
-        state_cookie = login_resp.cookies[auth_router.STATE_COOKIE]
+        login_state = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
+        login_state_cookie = login_resp.cookies[auth_router.STATE_COOKIE]
+
+        basic_cb = client.get(
+            "/api/auth/twitch/callback",
+            params={"code": "code-basic", "state": login_state},
+            headers=forwarded,
+            cookies={auth_router.STATE_COOKIE: login_state_cookie},
+            follow_redirects=False,
+        )
+        assert basic_cb.status_code == 302
+        assert basic_cb.headers["location"] == "https://myapp.up.railway.app/?auth=success"
+        assert posted_types == []
+        session_cookie = basic_cb.cookies[auth_router.SESSION_COOKIE]
+
+        # Step 2: authorize broadcaster triggers EventSub subscriptions on HTTPS callback
+        auth_bc_resp = client.get(
+            "/api/auth/twitch/authorize-broadcaster",
+            headers=forwarded,
+            cookies={auth_router.SESSION_COOKIE: session_cookie},
+            follow_redirects=False,
+        )
+        assert auth_bc_resp.status_code == 302
+        bc_state = parse_qs(urlparse(auth_bc_resp.headers["location"]).query)["state"][0]
+        bc_state_cookie = auth_bc_resp.cookies[auth_router.STATE_COOKIE]
 
         cb_resp = client.get(
             "/api/auth/twitch/callback",
-            params={"code": "code-https", "state": state},
+            params={"code": "code-https", "state": bc_state},
             headers=forwarded,
-            cookies={auth_router.STATE_COOKIE: state_cookie},
+            cookies={auth_router.STATE_COOKIE: bc_state_cookie},
             follow_redirects=False,
         )
         assert cb_resp.status_code == 302
-        assert cb_resp.headers["location"] == "https://myapp.up.railway.app/?auth=success&eventsub=subscribed"
+        assert (
+            cb_resp.headers["location"]
+            == "https://myapp.up.railway.app/?auth=broadcaster_authorized&eventsub=subscribed"
+        )
         assert len(posted_types) == 6
         assert "channel.follow" in posted_types
+
+        me_resp = client.get(
+            "/api/auth/me",
+            cookies={auth_router.SESSION_COOKIE: cb_resp.cookies[auth_router.SESSION_COOKIE]},
+        )
+        assert me_resp.status_code == 200
+        assert me_resp.json()["authenticated"] is True
+        assert me_resp.json()["user"]["is_broadcaster"] is True
 
         # Direct call verifies 409 is classified under already_subscribed without errors
         direct = eventsub_service.subscribe_broadcaster_eventsub(
@@ -322,11 +431,60 @@ def test_callback_https_subscribes_eventsub_and_handles_409(client, monkeypatch)
         assert direct["errors"] == []
     finally:
         client.post("/api/auth/logout")
-        if os.getenv("DATA_BACKEND", "database").strip().lower() != "mock":
-            from app.db import get_pg_pool
-            with get_pg_pool().connection() as conn:
-                conn.execute("DELETE FROM users WHERE user_id = %s", ("tw_es_1001",))
-                conn.commit()
+        _cleanup_user("tw_es_1001")
+
+
+def test_returning_broadcaster_preserves_status_on_basic_login(client, monkeypatch):
+    _configure_twitch(monkeypatch)
+
+    monkeypatch.setattr(
+        auth_router,
+        "exchange_twitch_code",
+        lambda code, settings, redirect_uri=None: f"tok-{code}",
+    )
+    monkeypatch.setattr(
+        auth_router,
+        "fetch_twitch_user",
+        lambda access_token, settings: {
+            "id": "tw_ret_4001",
+            "login": "returning_caster",
+            "display_name": "ReturningCaster",
+            "broadcaster_type": "partner",
+        },
+    )
+
+    try:
+        # Basic login -> User tier
+        r1 = client.get("/api/auth/twitch/login", follow_redirects=False)
+        s1 = parse_qs(urlparse(r1.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "c1", "state": s1}, follow_redirects=False)
+        assert client.get("/api/auth/me").json()["user"]["is_broadcaster"] is False
+
+        # Authorize broadcaster -> Broadcaster tier
+        r2 = client.get("/api/auth/twitch/authorize-broadcaster", follow_redirects=False)
+        s2 = parse_qs(urlparse(r2.headers["location"]).query)["state"][0]
+        cb2 = client.get("/api/auth/twitch/callback", params={"code": "c2", "state": s2}, follow_redirects=False)
+        assert cb2.status_code == 302
+        assert cb2.headers["location"] == "http://localhost:5173/?auth=broadcaster_authorized&eventsub=skipped_non_https"
+        assert client.get("/api/auth/me").json()["user"]["is_broadcaster"] is True
+
+        # Logout
+        assert client.post("/api/auth/logout").status_code == 200
+        assert client.get("/api/auth/me").json()["authenticated"] is False
+
+        # Log back in via basic /api/auth/twitch/login -> preserves is_broadcaster = True
+        r3 = client.get("/api/auth/twitch/login", follow_redirects=False)
+        s3 = parse_qs(urlparse(r3.headers["location"]).query)["state"][0]
+        cb3 = client.get("/api/auth/twitch/callback", params={"code": "c3", "state": s3}, follow_redirects=False)
+        assert cb3.status_code == 302
+        assert cb3.headers["location"] == "http://localhost:5173/?auth=success"
+
+        me_after = client.get("/api/auth/me").json()
+        assert me_after["authenticated"] is True
+        assert me_after["user"]["is_broadcaster"] is True
+    finally:
+        client.post("/api/auth/logout")
+        _cleanup_user("tw_ret_4001")
 
 
 def test_eventsub_sync_endpoint_requires_auth_and_returns_summary(client, monkeypatch):
@@ -365,6 +523,7 @@ def test_eventsub_sync_endpoint_requires_auth_and_returns_summary(client, monkey
     )
 
     try:
+        # Basic login -> User tier (is_broadcaster=False) -> 403 on EventSub sync
         login_resp = client.get("/api/auth/twitch/login", follow_redirects=False)
         state = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
         state_cookie = login_resp.cookies[auth_router.STATE_COOKIE]
@@ -375,11 +534,34 @@ def test_eventsub_sync_endpoint_requires_auth_and_returns_summary(client, monkey
             follow_redirects=False,
         )
         assert cb_resp.status_code == 302
-        session_cookie = cb_resp.cookies[auth_router.SESSION_COOKIE]
+        user_session_cookie = cb_resp.cookies[auth_router.SESSION_COOKIE]
+
+        forbidden_resp = client.post(
+            "/api/auth/eventsub/sync",
+            cookies={auth_router.SESSION_COOKIE: user_session_cookie},
+        )
+        assert forbidden_resp.status_code == 403
+
+        # Upgrade to Broadcaster tier -> 200 on EventSub sync
+        bc_resp = client.get(
+            "/api/auth/twitch/authorize-broadcaster",
+            cookies={auth_router.SESSION_COOKIE: user_session_cookie},
+            follow_redirects=False,
+        )
+        bc_state = parse_qs(urlparse(bc_resp.headers["location"]).query)["state"][0]
+        bc_state_cookie = bc_resp.cookies[auth_router.STATE_COOKIE]
+        bc_cb = client.get(
+            "/api/auth/twitch/callback",
+            params={"code": "sync-bc-code", "state": bc_state},
+            cookies={auth_router.STATE_COOKIE: bc_state_cookie},
+            follow_redirects=False,
+        )
+        assert bc_cb.status_code == 302
+        bc_session_cookie = bc_cb.cookies[auth_router.SESSION_COOKIE]
 
         sync_resp = client.post(
             "/api/auth/eventsub/sync",
-            cookies={auth_router.SESSION_COOKIE: session_cookie},
+            cookies={auth_router.SESSION_COOKIE: bc_session_cookie},
         )
         assert sync_resp.status_code == 200
         assert sync_resp.json() == {
@@ -391,11 +573,74 @@ def test_eventsub_sync_endpoint_requires_auth_and_returns_summary(client, monkey
         }
     finally:
         client.post("/api/auth/logout")
-        if os.getenv("DATA_BACKEND", "database").strip().lower() != "mock":
-            from app.db import get_pg_pool
-            with get_pg_pool().connection() as conn:
-                conn.execute("DELETE FROM users WHERE user_id = %s", ("tw_sync_2002",))
-                conn.commit()
+        _cleanup_user("tw_sync_2002")
+
+
+def test_broadcaster_revoke_endpoint(client, monkeypatch):
+    _configure_twitch(monkeypatch)
+
+    assert client.post("/api/auth/broadcaster/revoke").status_code == 401
+
+    monkeypatch.setattr(
+        auth_router,
+        "exchange_twitch_code",
+        lambda code, settings, redirect_uri=None: "tok",
+    )
+    monkeypatch.setattr(
+        auth_router,
+        "fetch_twitch_user",
+        lambda access_token, settings: {
+            "id": "tw_rev_5001",
+            "login": "revoke_caster",
+            "display_name": "RevokeCaster",
+            "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/rev.png",
+            "broadcaster_type": "affiliate",
+        },
+    )
+
+    unsubscribed_ids: list[str] = []
+
+    def fake_unsubscribe(broadcaster_id, settings):
+        unsubscribed_ids.append(broadcaster_id)
+        return {"status": "revoked", "removed": ["sub-1"], "errors": []}
+
+    monkeypatch.setattr(auth_router, "unsubscribe_broadcaster_eventsub", fake_unsubscribe)
+
+    try:
+        # Login and authorize broadcaster
+        r1 = client.get("/api/auth/twitch/login", follow_redirects=False)
+        s1 = parse_qs(urlparse(r1.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "c1", "state": s1}, follow_redirects=False)
+
+        r2 = client.get("/api/auth/twitch/authorize-broadcaster", follow_redirects=False)
+        s2 = parse_qs(urlparse(r2.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "c2", "state": s2}, follow_redirects=False)
+        assert client.get("/api/auth/me").json()["user"]["is_broadcaster"] is True
+
+        # Revoke broadcaster authorization
+        revoke_resp = client.post("/api/auth/broadcaster/revoke")
+        assert revoke_resp.status_code == 200
+        assert unsubscribed_ids == ["tw_rev_5001"]
+        assert revoke_resp.json() == {
+            "authenticated": True,
+            "user": {
+                "user_id": "tw_rev_5001",
+                "user_login": "revoke_caster",
+                "user_name": "RevokeCaster",
+                "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/rev.png",
+                "is_broadcaster": False,
+                "collection_status": "active",
+            },
+            "twitch_configured": True,
+        }
+
+        me_after = client.get("/api/auth/me").json()
+        assert me_after["authenticated"] is True
+        assert me_after["user"]["is_broadcaster"] is False
+        assert client.post("/api/auth/eventsub/sync").status_code == 403
+    finally:
+        client.post("/api/auth/logout")
+        _cleanup_user("tw_rev_5001")
 
 
 def test_webhook_hmac_verification_and_revocation(client, monkeypatch):

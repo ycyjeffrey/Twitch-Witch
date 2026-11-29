@@ -17,7 +17,7 @@ from ..config import DEFAULT_FRONTEND_URL, DEFAULT_TWITCH_REDIRECT_URI, Settings
 from ..deps import Repo
 from ..repositories.base import RepositoryError
 from ..schemas import AuthStatus, EventSubSyncResult
-from ..services.eventsub import subscribe_broadcaster_eventsub
+from ..services.eventsub import subscribe_broadcaster_eventsub, unsubscribe_broadcaster_eventsub
 
 TWITCH_AUTHORIZE_URL = "https://id.twitch.tv/oauth2/authorize"
 TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token"
@@ -199,7 +199,7 @@ def twitch_login(request: Request):
     c_opts = cookie_options(request, settings, frontend_url)
     state_nonce = secrets.token_urlsafe(24)
     state_cookie_val = sign_token(
-        {"state": state_nonce, "exp": int(time.time()) + STATE_TTL_SECONDS},
+        {"state": state_nonce, "intent": "login", "exp": int(time.time()) + STATE_TTL_SECONDS},
         settings.auth_secret,
     )
     params = {
@@ -208,8 +208,54 @@ def twitch_login(request: Request):
         "redirect_uri": redirect_uri,
         "state": state_nonce,
     }
-    if settings.twitch_oauth_scopes.strip():
-        params["scope"] = settings.twitch_oauth_scopes.strip()
+    if settings.twitch_login_scopes.strip():
+        params["scope"] = settings.twitch_login_scopes.strip()
+
+    response = RedirectResponse(f"{TWITCH_AUTHORIZE_URL}?{urlencode(params)}", status_code=302)
+    response.set_cookie(
+        STATE_COOKIE,
+        state_cookie_val,
+        httponly=True,
+        max_age=STATE_TTL_SECONDS,
+        path="/",
+        **c_opts,
+    )
+    return response
+
+
+@router.get("/twitch/authorize-broadcaster")
+def twitch_authorize_broadcaster(request: Request, repo: Repo):
+    settings = get_settings()
+    frontend_url = resolve_frontend_url(request, settings)
+
+    token_data = verify_token(request.cookies.get(SESSION_COOKIE), settings.auth_secret)
+    user = repo.get_user(str(token_data["user_id"])) if (token_data and token_data.get("user_id")) else None
+    if not user:
+        return RedirectResponse(f"{frontend_url}/?auth_error=login_required", status_code=302)
+
+    if not settings.twitch_configured:
+        return RedirectResponse(f"{frontend_url}/?auth_error=twitch_not_configured", status_code=302)
+
+    redirect_uri = resolve_redirect_uri(request, settings)
+    c_opts = cookie_options(request, settings, frontend_url)
+    state_nonce = secrets.token_urlsafe(24)
+    state_cookie_val = sign_token(
+        {
+            "state": state_nonce,
+            "intent": "broadcaster_authorize",
+            "user_id": user["user_id"],
+            "exp": int(time.time()) + STATE_TTL_SECONDS,
+        },
+        settings.auth_secret,
+    )
+    params = {
+        "response_type": "code",
+        "client_id": settings.twitch_client_id,
+        "redirect_uri": redirect_uri,
+        "state": state_nonce,
+    }
+    if settings.twitch_broadcaster_scopes.strip():
+        params["scope"] = settings.twitch_broadcaster_scopes.strip()
 
     response = RedirectResponse(f"{TWITCH_AUTHORIZE_URL}?{urlencode(params)}", status_code=302)
     response.set_cookie(
@@ -251,6 +297,8 @@ def twitch_callback(
     if not code or not state or not isinstance(expected_state, str) or not hmac.compare_digest(expected_state, state):
         return _error_redirect("invalid_state")
 
+    intent = cookie_data.get("intent") or "login"
+
     redirect_uri = resolve_redirect_uri(request, settings)
     try:
         access_token = exchange_twitch_code(code, settings, redirect_uri)
@@ -258,37 +306,50 @@ def twitch_callback(
     except (RepositoryError, httpx.HTTPError):
         return _error_redirect("twitch_oauth_failed")
 
-    user = repo.upsert_twitch_user(
-        user_id=str(tw["id"]),
-        login=tw["login"],
-        display_name=tw.get("display_name") or tw["login"],
-        profile_image_url=tw.get("profile_image_url") or None,
-        broadcaster_type=tw.get("broadcaster_type") or "",
-    )
+    if intent == "broadcaster_authorize":
+        user = repo.upsert_twitch_user(
+            user_id=str(tw["id"]),
+            login=tw["login"],
+            display_name=tw.get("display_name") or tw["login"],
+            profile_image_url=tw.get("profile_image_url") or None,
+            broadcaster_type=tw.get("broadcaster_type") or "",
+            is_broadcaster=True,
+        )
 
-    eventsub_callback_url = (
-        settings.eventsub_callback_url
-        or f"{resolve_public_base_url(request, settings)}/api/webhooks/eventsub"
-    )
-    try:
-        es_result = subscribe_broadcaster_eventsub(user["user_id"], eventsub_callback_url, settings)
-    except Exception:
-        es_result = {
-            "status": "failed",
-            "callback_url": eventsub_callback_url,
-            "subscribed": [],
-            "already_subscribed": [],
-            "errors": ["unexpected_error"],
-        }
+        eventsub_callback_url = (
+            settings.eventsub_callback_url
+            or f"{resolve_public_base_url(request, settings)}/api/webhooks/eventsub"
+        )
+        try:
+            es_result = subscribe_broadcaster_eventsub(user["user_id"], eventsub_callback_url, settings)
+        except Exception:
+            es_result = {
+                "status": "failed",
+                "callback_url": eventsub_callback_url,
+                "subscribed": [],
+                "already_subscribed": [],
+                "errors": ["unexpected_error"],
+            }
+
+        redirect_target = (
+            f"{frontend_url}/?auth=broadcaster_authorized&eventsub={quote(es_result['status'], safe='')}"
+        )
+    else:
+        user = repo.upsert_twitch_user(
+            user_id=str(tw["id"]),
+            login=tw["login"],
+            display_name=tw.get("display_name") or tw["login"],
+            profile_image_url=tw.get("profile_image_url") or None,
+            broadcaster_type=tw.get("broadcaster_type") or "",
+            is_broadcaster=None,
+        )
+        redirect_target = f"{frontend_url}/?auth=success"
 
     session_val = sign_token(
         {"user_id": user["user_id"], "exp": int(time.time()) + SESSION_TTL_SECONDS},
         settings.auth_secret,
     )
-    response = RedirectResponse(
-        f"{frontend_url}/?auth=success&eventsub={quote(es_result['status'], safe='')}",
-        status_code=302,
-    )
+    response = RedirectResponse(redirect_target, status_code=302)
     response.set_cookie(
         SESSION_COOKIE,
         session_val,
@@ -301,6 +362,27 @@ def twitch_callback(
     return response
 
 
+@router.post("/broadcaster/revoke", response_model=AuthStatus)
+def broadcaster_revoke(request: Request, repo: Repo):
+    settings = get_settings()
+    token_data = verify_token(request.cookies.get(SESSION_COOKIE), settings.auth_secret)
+    user = repo.get_user(str(token_data["user_id"])) if (token_data and token_data.get("user_id")) else None
+    if not user:
+        raise RepositoryError(401, "Authentication required")
+
+    try:
+        unsubscribe_broadcaster_eventsub(user["user_id"], settings)
+    except Exception:
+        pass
+
+    updated = repo.set_broadcaster_status(user["user_id"], False)
+    return {
+        "authenticated": True,
+        "user": updated,
+        "twitch_configured": settings.twitch_configured,
+    }
+
+
 @router.post("/eventsub/sync", response_model=EventSubSyncResult)
 def eventsub_sync(request: Request, repo: Repo):
     settings = get_settings()
@@ -308,6 +390,8 @@ def eventsub_sync(request: Request, repo: Repo):
     user = repo.get_user(str(token_data["user_id"])) if (token_data and token_data.get("user_id")) else None
     if not user:
         raise RepositoryError(401, "Authentication required")
+    if not user.get("is_broadcaster"):
+        raise RepositoryError(403, "Broadcaster authorization required")
 
     callback_url = (
         settings.eventsub_callback_url

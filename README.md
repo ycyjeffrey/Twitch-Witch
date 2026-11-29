@@ -88,18 +88,23 @@ npm install
 npm run dev
 ```
 
-打開瀏覽器前往 **`http://localhost:5173`** 即可開始使用：
-- **未登入狀態**：預設顯示一般使用者（Viewer）的 4 大功能頁面（`Message Search`、`Event Search`、`Collections`、`Keyword Tracking`）；實況主頁面（`Dashboard`、`Analytics`、`Stream Management`）與角色切換器會保持鎖定／隱藏。
-- **登入後狀態**：點擊側邊欄底部的 **Login with Twitch** 完成 OAuth 登入，即可解鎖全部 7 大功能頁面與角色視角切換。
+打開瀏覽器前往 **`http://localhost:5173`** 即可開始使用（採用三層權限模型，沿用既有 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
+- **Tier 1 — 未登入訪客（Guest）**：僅開放唯讀 **Message Search** 與 **Event Search**（不提供收藏／關鍵字追蹤／實況主頁面）。
+- **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：點擊側邊欄底部的 **Login with Twitch** 完成基本 OAuth 登入（**不請求任何 EventSub 權限**），立即解鎖 **Collections**、**Keyword Tracking** 與搜尋頁書籤收藏，並在側邊欄顯示 **Authorize Broadcaster** 按鈕。
+- **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster** 授權 EventSub 權限，即設定 `users.is_broadcaster = TRUE`、解鎖全部 7 大功能頁面（含 `Dashboard`、`Analytics`、`Stream Management`）與角色視角切換，並於 HTTPS 環境自動訂閱 6 類 EventSub Webhook。後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權；可隨時撤銷實況主授權（退回 User）或登出（退回 Guest）。
 
 ---
 
-## 3. Twitch OAuth 2.0 登入、EventSub 自動訂閱與 Railway 公開 HTTPS 部署
+## 3. 三層權限模型、Twitch OAuth 2.0 與 Railway 公開 HTTPS 部署
 
-Twitch Witch 採用與 **VGen / StreamElements** 相同的 **「站台維運者（Site Operator） vs. 造訪實況主（Visiting Streamer）」** 權限模型：
+Twitch Witch 採用 **三層權限模型（Guest / User / Broadcaster）**，並搭配與 **VGen / StreamElements** 相同的 **「站台維運者（Site Operator） vs. 造訪使用者／實況主（Visiting Users & Streamers）」** 設計（完全沿用既有 `users.is_broadcaster` 欄位，無須修改資料庫 Schema）：
 
-- **造訪實況主（Visiting Streamers / End Users）**：**零設定、免填任何環境變數或金鑰**。只要打開站台公開 HTTPS 網址，點擊側邊欄底部的 **Login with Twitch** 並授權頻道 EventSub 權限，系統即自動建立帳號、解鎖實況主（Broadcaster）模式，並立即為該頻道註冊即時 EventSub Webhook 訂閱。
-- **站台維運者（Site Operator）**：僅需於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 註冊 **一個** Twitch OAuth App，即可服務所有前來登入的 Twitch 實況主。
+- **造訪使用者與實況主（End Users & Visiting Streamers）**：**零設定、免填任何環境變數或金鑰**。
+  - **Tier 1 — Guest（未登入）**：免登入即可唯讀查詢 **Message Search** 與 **Event Search**（無書籤收藏、無關鍵字追蹤、無實況主管理頁面）。
+  - **Tier 2 — User（一般登入，`is_broadcaster = FALSE`）**：點擊側邊欄 **Login with Twitch**（`GET /api/auth/twitch/login`），預設不請求任何 EventSub 權限（`TWITCH_LOGIN_SCOPES` 預設為空字串 `""`），登入後解鎖 **Collections**、**Keyword Tracking** 與搜尋結果書籤收藏，並於側邊欄顯示 **Authorize Broadcaster** 按鈕。
+  - **Tier 3 — Broadcaster（實況主授權，`is_broadcaster = TRUE`）**：登入後點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`），請求 EventSub 權限（`TWITCH_BROADCASTER_SCOPES`，預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`），寫入 `users.is_broadcaster = TRUE` 並於公開 HTTPS 環境自動為該頻道註冊 6 類即時 EventSub Webhook 訂閱。後續再次登入會保留 `is_broadcaster = TRUE`，無須重複授權。
+  - **撤銷與登出**：呼叫 `POST /api/auth/broadcaster/revoke` 會盡力（best-effort）取消 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，立即鎖定實況主頁面退回 User 層級；呼叫 `POST /api/auth/logout` 會清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Guest 層級。
+- **站台維運者（Site Operator）**：僅需於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 註冊 **一個** Twitch OAuth App，即可服務所有前來登入的使用者與實況主。
 
 ### 3.1 Railway 單服務公開 HTTPS 部署（推薦）
 
@@ -119,12 +124,12 @@ Twitch Witch 採用與 **VGen / StreamElements** 相同的 **「站台維運者�
    MONGO_URL=${{MongoDB.MONGO_URL}}
    AUTH_SECRET=<高強度隨機字串>
    ```
-   > 💡 `TWITCH_REDIRECT_URI`、`FRONTEND_URL`、`EVENTSUB_CALLBACK_URL`（`https://<your-railway-domain>/api/webhooks/eventsub`）與 `TWITCH_WEBHOOK_SECRET` 均會於 Railway 環境自動推導，無須手動設定（需要自訂網域時才選用覆寫）。
-5. 部署完成後，任何實況主造訪 `https://<your-railway-domain>` 點擊 **Login with Twitch**，預設授權範圍為 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`；在 HTTPS 環境登入完成後會自動向 Twitch 註冊 EventSub Webhook 訂閱（亦可隨時呼叫 `POST /api/auth/eventsub/sync` 重新同步），且 `POST /api/webhooks/eventsub` 會強制驗證 **HMAC-SHA256 簽章**並處理 `revocation` 撤銷通知。
+   > 💡 `TWITCH_REDIRECT_URI`、`FRONTEND_URL`、`EVENTSUB_CALLBACK_URL`（`https://<your-railway-domain>/api/webhooks/eventsub`）與 `TWITCH_WEBHOOK_SECRET` 均會於 Railway 環境自動推導，無須手動設定（需要自訂網域時才選用覆寫）；`TWITCH_LOGIN_SCOPES` 預設為空、`TWITCH_BROADCASTER_SCOPES` 預設為 4 項 EventSub 權限（亦相容舊版 `TWITCH_OAUTH_SCOPES` 退回）。
+5. 部署完成後，使用者造訪 `https://<your-railway-domain>` 點擊 **Login with Twitch** 即進入 User 層級；點擊 **Authorize Broadcaster** 授權 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read` 後，系統會在 HTTPS 環境自動向 Twitch 註冊 6 類 EventSub Webhook 訂閱（亦可由已授權實況主隨時呼叫 `POST /api/auth/eventsub/sync` 重新同步；未登入回傳 `401`、未授權實況主回傳 `403`），且 `POST /api/webhooks/eventsub` 會強制驗證 **HMAC-SHA256 簽章**並處理 `revocation` 撤銷通知。
 
 ### 3.2 本機開發啟用 Twitch OAuth 2.0 登入
 
-若僅於本機測試登入流程（未設定時仍可瀏覽 Viewer 頁面）：
+若僅於本機測試登入流程（未設定時仍可透過 Guest 層級唯讀瀏覽 Message Search 與 Event Search）：
 
 1. 於 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 將 **OAuth Redirect URLs** 加入 `http://localhost:8000/api/auth/twitch/callback`。
 2. 於專案根目錄複製 `.env.example` 為 `.env`（`backend/app/config.py` 會以 `load_dotenv(override=False)` 自動載入，程序環境變數仍保有最高優先權），並填入：
@@ -134,13 +139,13 @@ Twitch Witch 採用與 **VGen / StreamElements** 相同的 **「站台維運者�
    TWITCH_REDIRECT_URI=http://localhost:8000/api/auth/twitch/callback
    FRONTEND_URL=http://localhost:5173
    ```
-3. 重新啟動 FastAPI 後端，回到 `http://localhost:5173` 點擊側邊欄底部的 **Login with Twitch**，授權後系統會將你的 Twitch 帳號寫入 `users`（`is_broadcaster = TRUE`）、簽發 `tw_session` HttpOnly Cookie，並導回主畫面解鎖實況主功能（本機 `http://localhost` 無法接收 Twitch 外部 HTTPS EventSub 推播，正式即時訂閱請部署至 Railway HTTPS）。
+3. 重新啟動 FastAPI 後端，回到 `http://localhost:5173` 點擊側邊欄底部的 **Login with Twitch** 進入 User 層級（新使用者 `is_broadcaster = FALSE`，簽發 `tw_session` HttpOnly Cookie）；若要測試實況主功能，再點擊側邊欄的 **Authorize Broadcaster** 即可將 `users.is_broadcaster` 設為 `TRUE` 並解鎖實況主介面（本機 `http://localhost` 無法接收 Twitch 外部 HTTPS EventSub 推播，正式即時訂閱請部署至 Railway HTTPS）。
 
 ---
 
 ## 4. 如何展示「雙前端視窗同步與併行控制」
 
-1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`，並透過側邊欄底部的 **Login with Twitch** 登入以解鎖實況主管理介面。
+1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`，先透過側邊欄底部的 **Login with Twitch** 登入並點擊 **Authorize Broadcaster**（或於 Mock 模式操作）以解鎖實況主管理介面。
 2. **即時事件寫入與跨視窗同步展示**：透過後端 Webhook（`POST /api/webhooks/eventsub`）或後端測試輔助端點（`POST /api/simulator/emit`）以 `curl`／Python 腳本寫入新聊天訊息或 Bits 事件：
    ```bash
    curl -X POST http://localhost:8000/api/simulator/emit \
@@ -154,7 +159,7 @@ Twitch Witch 採用與 **VGen / StreamElements** 相同的 **「站台維運者�
 
 ---
 
-## 5. 一鍵執行全套自動化測試（179 項測試）
+## 5. 一鍵執行全套自動化測試（193 項測試）
 
 專案根目錄 `pytest.ini` 已預先設定 `pythonpath = . backend` 與 `testpaths = tests`，**任何作業系統皆無須設定 `PYTHONPATH`**。在 `docker compose up -d` 並執行過 `db/seed.py` 後，於專案根目錄執行：
 
@@ -173,8 +178,8 @@ Twitch Witch 採用與 **VGen / StreamElements** 相同的 **「站台維運者�
   - **Windows PowerShell**：`$env:DATA_BACKEND="mock"; .venv\Scripts\python -m pytest tests/functional tests/e2e -v; Remove-Item Env:DATA_BACKEND`
   - **Windows CMD**：`set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional tests/e2e -v & set "DATA_BACKEND="`
 
-全套共 **179 項測試**，包含：
-- `tests/functional/`：75 項 REST API 業務邏輯測試
+全套共 **193 項測試**，包含：
+- `tests/functional/`：89 項 REST API 業務邏輯測試
 - `tests/db/`：88 項資料表約束、Trigger 與 Q1–Q10 核心查詢測試
 - `tests/concurrency/`：8 項多客戶端併發交易隔離與鎖定測試
 - `tests/e2e/`：8 項前後端連通、角色導覽邊界、全頁面工作流與跨平台 Windows / Unix 支援測試

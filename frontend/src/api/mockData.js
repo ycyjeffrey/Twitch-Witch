@@ -289,20 +289,59 @@ export const mockApi = {
   async getAuthMe() {
     return {
       authenticated: Boolean(mockAuthUser),
-      user: mockAuthUser,
+      user: mockAuthUser ? { ...mockAuthUser } : null,
       twitch_configured: true,
     }
   },
 
   async loginMockTwitch() {
-    const bc = mockUsers.find((u) => u.is_broadcaster) || mockUsers[0]
+    const baseUser = mockUsers.find((u) => !u.is_broadcaster) || mockUsers[0]
+    const alreadyBroadcaster = Boolean(mockAuthUser?.is_broadcaster)
     mockAuthUser = {
-      ...bc,
-      profile_image_url: bc.profile_image_url ?? null,
+      ...baseUser,
+      ...(mockAuthUser || {}),
+      is_broadcaster: alreadyBroadcaster,
+      collection_status: alreadyBroadcaster ? 'active' : null,
+      profile_image_url: (mockAuthUser || baseUser).profile_image_url ?? null,
     }
     return {
       authenticated: true,
-      user: mockAuthUser,
+      user: { ...mockAuthUser },
+      twitch_configured: true,
+    }
+  },
+
+  async authorizeMockBroadcaster() {
+    if (!mockAuthUser) {
+      const baseUser = mockUsers.find((u) => !u.is_broadcaster) || mockUsers[0]
+      mockAuthUser = {
+        ...baseUser,
+        profile_image_url: baseUser.profile_image_url ?? null,
+      }
+    }
+    mockAuthUser = {
+      ...mockAuthUser,
+      is_broadcaster: true,
+      collection_status: 'active',
+    }
+    return {
+      authenticated: true,
+      user: { ...mockAuthUser },
+      twitch_configured: true,
+    }
+  },
+
+  async revokeBroadcaster() {
+    if (mockAuthUser) {
+      mockAuthUser = {
+        ...mockAuthUser,
+        is_broadcaster: false,
+        collection_status: null,
+      }
+    }
+    return {
+      authenticated: Boolean(mockAuthUser),
+      user: mockAuthUser ? { ...mockAuthUser } : null,
       twitch_configured: true,
     }
   },
