@@ -277,7 +277,9 @@ hot_threads(database, start_date, end_date, broadcaster_id=None, limit=10)
 
 ## 7. 本機驗證與清理
 
-以下帳密僅用於可刪除的本機測試容器，不可沿用到正式部署。需先啟動 Docker，確認埠 55432／57017 及容器名稱未被其他工作使用。若名稱已存在，先確認擁有者，不可直接移除別人的容器。
+以下帳密僅用於可刪除的本機測試容器，不可沿用到正式部署。需先啟動 Docker，確認埠 55432／57017 及容器名稱未被其他工作使用。若名稱已存在，先確認擁有者，不可直接移除別人的容器。根目錄 `pytest.ini` 已設定 `pythonpath = . backend`，因此各平台執行 `pytest` 皆無須設定 `PYTHONPATH`。
+
+### 🍎 macOS / 🐧 Linux（`zsh` / `bash`）
 
 ```bash
 docker run -d --name tw_verify_pg \
@@ -301,7 +303,8 @@ docker exec -i tw_verify_mongo mongosh --quiet twitch_witch < db/mongo_init.js
   --scale medium --init-schema --apply-indexes
 
 TW_TEST_PG_URL='postgresql://twitch:twitch_pw@localhost:55432/twitch_witch' \
-  .venv/bin/pytest tests/db -v
+TW_TEST_MONGO_URL='mongodb://localhost:57017' \
+  .venv/bin/python -m pytest tests/db -v
 
 # 重跑驗證：不要再次傳 --init-schema。
 .venv/bin/python db/seed.py \
@@ -311,7 +314,35 @@ TW_TEST_PG_URL='postgresql://twitch:twitch_pw@localhost:55432/twitch_witch' \
 
 # 完成後必須清理；測試失敗且不再調查時亦需清理。
 docker rm -f tw_verify_pg tw_verify_mongo
-rm -rf .venv .pytest_cache db/__pycache__ tests/db/__pycache__
+```
+
+### 🪟 Windows（`PowerShell` — 免執行 `Activate.ps1`）
+
+> 💡 注意：Windows PowerShell 不支援 `< db/mongo_init.js` 輸入重導向語法，請改用下方 `Get-Content -Raw ... | docker exec -i ...` 管線傳入，或直接交由 `db/seed.py` 內建的 `init_mongo()` 自動初始化 MongoDB collections 與索引。
+
+```powershell
+docker run -d --name tw_verify_pg -e POSTGRES_USER=twitch -e POSTGRES_PASSWORD=twitch_pw -e POSTGRES_DB=twitch_witch -p 55432:5432 postgres:16-alpine
+docker run -d --name tw_verify_mongo -p 57017:27017 mongo:7
+
+# 等到下列 readiness 檢查成功再繼續。
+docker exec tw_verify_pg pg_isready -U twitch -d twitch_witch
+docker exec tw_verify_mongo mongosh --quiet --eval "db.adminCommand({ping: 1})"
+
+python -m venv .venv
+.venv\Scripts\python -m pip install --no-cache-dir -r db/requirements.txt
+
+# 驗證 JS 初始化（或省略此行，直接由下方 seed.py 自動呼叫 init_mongo() 初始化）
+Get-Content -Raw -Encoding UTF8 db/mongo_init.js | docker exec -i tw_verify_mongo mongosh --quiet twitch_witch
+
+.venv\Scripts\python db/seed.py --pg-url "postgresql://twitch:twitch_pw@localhost:55432/twitch_witch" --mongo-url "mongodb://localhost:57017" --mongo-db twitch_witch --scale medium --init-schema --apply-indexes
+
+$env:TW_TEST_PG_URL="postgresql://twitch:twitch_pw@localhost:55432/twitch_witch"
+$env:TW_TEST_MONGO_URL="mongodb://localhost:57017"
+.venv\Scripts\python -m pytest tests/db -v
+Remove-Item Env:TW_TEST_PG_URL, Env:TW_TEST_MONGO_URL
+
+# 完成後清理測試容器
+docker rm -f tw_verify_pg tw_verify_mongo
 ```
 
 可用 pytest 的 `--pg-url`、`--mongo-url`、`--mongo-db` 或 `TW_TEST_PG_URL`／`TW_TEST_MONGO_URL`／`TW_TEST_MONGO_DB` 改連線；不會讀取 `.env`。

@@ -61,11 +61,17 @@ frontend/src/
 `src/api/index.js` 透過環境變數 `VITE_API_MODE` 控制資料來源：
 - **獨立前端展示模式（`feat/frontend` 預設）**：`VITE_API_MODE=mock`（使用記憶體狀態，點擊收藏、新增 Tag 或右側 EventSub Simulator 皆可即時互動）。
 - **串接真實 FastAPI 後端（整合分支預設）**：`VITE_API_MODE=http` 且 `VITE_API_BASE_URL=http://localhost:8000/api`。
+- **臨時以指令列切換為 Mock 模式**：
+  - **macOS / Linux（`zsh` / `bash`）**：`VITE_API_MODE=mock npm run dev`
+  - **Windows（`PowerShell`）**：`try { $env:VITE_API_MODE="mock"; npm run dev } finally { Remove-Item Env:VITE_API_MODE -ErrorAction SilentlyContinue }`
+  - **Windows（`CMD`）**：`set "VITE_API_MODE=mock" && npm run dev & set "VITE_API_MODE="`
 - **雙開前端併行展示技巧**：開啟兩個瀏覽器分頁連向 `http://localhost:5173`，在分頁 A 點擊側邊欄下方 `+ Chat Msg` / `+ 300 Bits` 或標記場次 Tag，於分頁 B 點擊 `Sync` 即可驗證伺服器端狀態同步與併行控制。
 
 ---
 
-## 4. 啟動與建置指令
+## 4. 啟動與建置指令（Windows / macOS / Linux 通用）
+
+以下逐行指令在 **Windows（PowerShell / CMD）**、**macOS** 與 **Linux** 完全一致（注意：Windows 內建 PowerShell 5.1 不支援 `&&` 串接，請逐行執行或以 `;` 分隔）：
 
 ```bash
 cd frontend
