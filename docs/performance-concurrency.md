@@ -186,9 +186,9 @@ lifespan 關閉與重開、PostgreSQL 故障時仍檢查 MongoDB、搜尋字面 
 
 驗證結果：
 
-- `DATA_BACKEND=database`：functional + concurrency + e2e **85 passed**。
-- `DATA_BACKEND=mock`：functional + e2e **77 passed**。
-- `DATA_BACKEND=db` 相容別名：functional + e2e **77 passed**；未設定 `DATA_BACKEND` 時亦確認採 database 且雙庫健康檢查成功。
+- `DATA_BACKEND=database`：functional + concurrency + e2e **91 passed**。
+- `DATA_BACKEND=mock`：functional + e2e **83 passed**。
+- `DATA_BACKEND=db` 相容別名：functional + e2e **83 passed**；未設定 `DATA_BACKEND` 時亦確認採 database 且雙庫健康檢查成功。
 - `tests/db`：schema／Q1–Q10／Mongo／重複 Seed **88 passed**。
 
 HTTP 測試有既有 Starlette/httpx 相容層的 deprecation warning，不影響通過。
@@ -343,7 +343,9 @@ Execution Time: 0.295 ms
 ## 5. 重現與清理
 
 在專案根目錄執行；下列帳密僅用於本機拋棄式測試容器。
-請先確定同名容器與連接埠未被其他工作使用；不要刪除或覆寫他人的資料庫。
+請先確定同名容器與連接埠未被其他工作使用；不要刪除或覆寫他人的資料庫。根目錄 `pytest.ini` 已設定 `pythonpath = . backend`，因此無須手動設定 `PYTHONPATH`。
+
+### 🍎 macOS / 🐧 Linux（`zsh` / `bash`）
 
 ```bash
 docker run -d --name tw_be_db_pg \
@@ -358,7 +360,6 @@ docker exec tw_be_db_mongo mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok
 export DATABASE_URL=postgresql://twitch:twitch_pw@localhost:55432/twitch_witch
 export MONGO_URL=mongodb://localhost:57017
 export MONGO_DB=twitch_witch
-export PYTHONPATH=backend
 
 .venv/bin/python db/seed.py --pg-url "$DATABASE_URL" --mongo-url "$MONGO_URL" \
   --scale large --init-schema
@@ -369,7 +370,7 @@ export PYTHONPATH=backend
 `benchmark.py` 會確認至少 120,000 筆且尚未套用待比較索引，再自動完成前測、套索引、後測。
 輸出檔為刻意保存的量測證據，不含連線字串／密碼。執行時會覆寫該次結果，故報告數值須同步更新。
 
-接著僅在上述**本次建立的拋棄式容器**清除 benchmark 資料，重新建立小型 Seed：
+接著僅在上述**本次建立的拋棄式容器**清除 benchmark 資料，重新建立小型 Seed 並執行測試：
 
 ```bash
 docker exec tw_be_db_pg psql -U twitch -d twitch_witch -v ON_ERROR_STOP=1 \
@@ -378,11 +379,47 @@ docker exec tw_be_db_mongo mongosh --quiet twitch_witch --eval 'db.dropDatabase(
 .venv/bin/python db/seed.py --pg-url "$DATABASE_URL" --mongo-url "$MONGO_URL" \
   --scale small --init-schema --apply-indexes
 
-DATA_BACKEND=database .venv/bin/pytest tests/functional tests/concurrency tests/e2e -v
+DATA_BACKEND=database PG_CONTAINER=tw_be_db_pg MONGO_CONTAINER=tw_be_db_mongo \
+  .venv/bin/python -m pytest tests/functional tests/concurrency tests/e2e -v
 TW_TEST_PG_URL="$DATABASE_URL" TW_TEST_MONGO_URL="$MONGO_URL" TW_TEST_MONGO_DB="$MONGO_DB" \
-  .venv/bin/pytest tests/db -v
-DATA_BACKEND=mock .venv/bin/pytest tests/functional tests/e2e -q
+  .venv/bin/python -m pytest tests/db -v
+DATA_BACKEND=mock .venv/bin/python -m pytest tests/functional tests/e2e -q
 
+docker rm -f tw_be_db_pg tw_be_db_mongo
+```
+
+### 🪟 Windows（`PowerShell` — 免執行 `Activate.ps1`）
+
+```powershell
+docker run -d --name tw_be_db_pg -e POSTGRES_USER=twitch -e POSTGRES_PASSWORD=twitch_pw -e POSTGRES_DB=twitch_witch -p 55432:5432 postgres:16-alpine
+docker run -d --name tw_be_db_mongo -p 57017:27017 mongo:7
+
+docker exec tw_be_db_pg pg_isready -U twitch -d twitch_witch
+docker exec tw_be_db_mongo mongosh --quiet --eval "db.adminCommand({ping: 1}).ok"
+
+$env:DATABASE_URL="postgresql://twitch:twitch_pw@localhost:55432/twitch_witch"
+$env:MONGO_URL="mongodb://localhost:57017"
+$env:MONGO_DB="twitch_witch"
+
+# (若需透過 mongo_init.js 手動初始化，PowerShell 請改用管線取代 `<` 重導向：
+#  Get-Content -Raw -Encoding UTF8 db/mongo_init.js | docker exec -i tw_be_db_mongo mongosh --quiet twitch_witch
+#  或直接由下方 seed.py 自動初始化 MongoDB)
+.venv\Scripts\python db/seed.py --pg-url $env:DATABASE_URL --mongo-url $env:MONGO_URL --scale large --init-schema
+.venv\Scripts\python db/benchmark.py --pg-url $env:DATABASE_URL --output docs/performance-plans.json
+
+# 重建小型 Seed 並執行完整測試後清理容器
+docker exec tw_be_db_pg psql -U twitch -d twitch_witch -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+docker exec tw_be_db_mongo mongosh --quiet twitch_witch --eval "db.dropDatabase().ok"
+.venv\Scripts\python db/seed.py --pg-url $env:DATABASE_URL --mongo-url $env:MONGO_URL --scale small --init-schema --apply-indexes
+
+$env:DATA_BACKEND="database"; $env:PG_CONTAINER="tw_be_db_pg"; $env:MONGO_CONTAINER="tw_be_db_mongo"
+.venv\Scripts\python -m pytest tests/functional tests/concurrency tests/e2e -v
+$env:TW_TEST_PG_URL=$env:DATABASE_URL; $env:TW_TEST_MONGO_URL=$env:MONGO_URL; $env:TW_TEST_MONGO_DB=$env:MONGO_DB
+.venv\Scripts\python -m pytest tests/db -v
+$env:DATA_BACKEND="mock"
+.venv\Scripts\python -m pytest tests/functional tests/e2e -q
+
+Remove-Item Env:DATABASE_URL, Env:MONGO_URL, Env:MONGO_DB, Env:DATA_BACKEND, Env:PG_CONTAINER, Env:MONGO_CONTAINER, Env:TW_TEST_PG_URL, Env:TW_TEST_MONGO_URL, Env:TW_TEST_MONGO_DB
 docker rm -f tw_be_db_pg tw_be_db_mongo
 ```
 

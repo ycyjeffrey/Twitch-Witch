@@ -1,8 +1,11 @@
 """Phase 4 Frontend <-> Backend contract & CORS integration tests."""
 
+import configparser
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -107,8 +110,6 @@ def test_b10_broadcaster_event_search_uses_initiator_selector(client):
 
 
 def test_b11_stream_management_tag_filter_and_mock_parity(client):
-    import subprocess
-
     repo_root = Path(__file__).resolve().parents[2]
     stream_view_vue = (repo_root / "frontend" / "src" / "views" / "StreamManagementView.vue").read_text(encoding="utf-8")
     assert 'id="stream-filter-tag"' in stream_view_vue
@@ -134,6 +135,7 @@ def test_b11_stream_management_tag_filter_and_mock_parity(client):
         cwd=repo_root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert node_check.returncode == 0, node_check.stderr
@@ -149,8 +151,6 @@ def test_b11_stream_management_tag_filter_and_mock_parity(client):
 
 
 def test_b12_role_based_navigation_and_broadcaster_message_search(client):
-    import subprocess
-
     repo_root = Path(__file__).resolve().parents[2]
     fe_src = repo_root / "frontend" / "src"
 
@@ -210,6 +210,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
         cwd=repo_root / "frontend",
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert node_res.returncode == 0, node_res.stderr
@@ -371,3 +372,106 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     sim = client.post("/api/simulator/emit", json={"broadcaster_id": broadcaster_id, "event_type": "cheer"})
     assert sim.status_code == 200
     assert sim.json()["status"] == "emitted"
+
+
+def test_cross_platform_windows_and_unix_support(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+
+    # 1. pytest.ini exists at repo root and configures pythonpath containing backend
+    pytest_ini = repo_root / "pytest.ini"
+    assert pytest_ini.is_file()
+    cfg = configparser.ConfigParser()
+    cfg.read(pytest_ini, encoding="utf-8")
+    assert "pytest" in cfg
+    assert "backend" in cfg["pytest"].get("pythonpath", "").split()
+
+    # 2. .gitattributes exists at repo root and enforces eol=lf
+    gitattributes = repo_root / ".gitattributes"
+    assert gitattributes.is_file()
+    gitattributes_text = gitattributes.read_text(encoding="utf-8")
+    assert "* text=auto eol=lf" in gitattributes_text
+    assert "eol=lf" in gitattributes_text
+
+    # 3. scripts/backup_db.py --help succeeds with exit code 0
+    backup_script = repo_root / "scripts" / "backup_db.py"
+    assert backup_script.is_file()
+    help_res = subprocess.run(
+        [sys.executable, str(backup_script), "--help"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert help_res.returncode == 0, help_res.stderr
+    assert "export" in help_res.stdout and "restore" in help_res.stdout
+
+    # 4. scripts/backup_db.py restore fails cleanly when backup files are absent or corrupt,
+    #    even on Traditional Chinese Windows (PYTHONIOENCODING=cp950) with non-ASCII paths.
+    cp950_env = {**os.environ, "PYTHONIOENCODING": "cp950"}
+    missing_dir = tmp_path / "備份測試_missing"
+    missing_res = subprocess.run(
+        [
+            sys.executable,
+            str(backup_script),
+            "restore",
+            "--backup-dir",
+            str(missing_dir),
+        ],
+        cwd=repo_root,
+        env=cp950_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert missing_res.returncode != 0
+    assert "備份測試_missing" in missing_res.stderr
+
+    corrupt_dir = tmp_path / "corrupt_utf16"
+    corrupt_dir.mkdir(parents=True, exist_ok=True)
+    (corrupt_dir / "postgres_backup.sql").write_bytes(b"-- valid non-empty sql\n")
+    (corrupt_dir / "mongo_backup.archive.gz").write_bytes(b"\xff\xfenot-a-gzip-stream")
+    corrupt_res = subprocess.run(
+        [
+            sys.executable,
+            str(backup_script),
+            "restore",
+            "--backup-dir",
+            str(corrupt_dir),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert corrupt_res.returncode != 0
+    assert "gzip" in corrupt_res.stderr.lower()
+
+    # 5. In DB mode (not mock), export produces valid UTF-8 SQL and gzip MongoDB archive
+    if os.getenv("DATA_BACKEND", "database").strip().lower() != "mock":
+        bk_dir = tmp_path / "bk"
+        export_res = subprocess.run(
+            [
+                sys.executable,
+                str(backup_script),
+                "export",
+                "--backup-dir",
+                str(bk_dir),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert export_res.returncode == 0, export_res.stderr
+        pg_sql = bk_dir / "postgres_backup.sql"
+        mongo_gz = bk_dir / "mongo_backup.archive.gz"
+        assert pg_sql.is_file() and pg_sql.stat().st_size > 0
+        sql_text = pg_sql.read_text(encoding="utf-8")
+        assert "PostgreSQL" in sql_text or "SET " in sql_text
+        assert mongo_gz.is_file() and mongo_gz.stat().st_size > 2
+        assert mongo_gz.read_bytes()[:2] == b"\x1f\x8b"
+

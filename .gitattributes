@@ -1,0 +1,31 @@
+# Enforce LF line endings across all text files so Windows git clone
+# never converts Docker entrypoint scripts (db/*.sql, db/*.js) or shell scripts (scripts/*.sh) to CRLF.
+* text=auto eol=lf
+
+# Explicit text LF declarations
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.js   text eol=lf
+*.py   text eol=lf
+*.vue  text eol=lf
+*.css  text eol=lf
+*.html text eol=lf
+*.md   text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.ini  text eol=lf
+*.tex  text eol=lf
+
+# Binary assets and compressed archives
+*.gz      binary
+*.archive binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.ico     binary
+*.webp    binary
+*.pdf     binary
+*.woff    binary
+*.woff2   binary

@@ -31,39 +31,67 @@ tests/functional/              # 僅透過 HTTP 驗證功能
 tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗證
 ```
 
-在此工作樹根目錄執行（Python 3.10 以上）：
+在此工作樹根目錄執行（Python 3.10 以上；透過 `--app-dir backend` 載入模組，Windows／macOS／Linux 皆無須設定 `PYTHONPATH`，Windows 亦免執行 `Activate.ps1`）：
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt
-PYTHONPATH=backend DATA_BACKEND=mock .venv/bin/uvicorn app.main:app --reload --port 8000
-```
+- **🍎 macOS / 🐧 Linux（Mock 離線展示模式）**：
+  ```bash
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -r backend/requirements.txt
+  DATA_BACKEND=mock .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+  ```
+
+- **🪟 Windows（`PowerShell` — Mock 離線展示模式）**：
+  ```powershell
+  python -m venv .venv
+  .venv\Scripts\python -m pip install -r backend/requirements.txt
+  try { $env:DATA_BACKEND="mock"; .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000 } finally { Remove-Item Env:DATA_BACKEND -ErrorAction SilentlyContinue }
+  ```
+  > 💡 Windows `CMD` 可改用：`set "DATA_BACKEND=mock" && .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000 & set "DATA_BACKEND="`。
 
 開啟 **http://localhost:8000/docs**，即可用 Swagger UI 的 **Try it out** 操作所有端點。OpenAPI JSON 位於 `/openapi.json`；API 路徑統一以 `/api` 開頭。
 
 ### 設定
 
-設定直接讀取程序環境變數，**不讀取任何 `.env` 檔案**：
+`backend/app/config.py` 直接讀取程序環境變數，**不讀取任何 `.env` 檔案**：
 
 | 變數 | 預設值／用途 |
 |---|---|
 | `DATA_BACKEND` | `database`；`db` 為同義值，`mock` 為離線展示 |
-| `DATABASE_URL` | 空字串；DB 模式必須提供 PostgreSQL URI |
-| `MONGO_URL` | 空字串；DB 模式必須提供 MongoDB URI |
+| `DATABASE_URL` | `postgresql://twitch:twitch_pw@localhost:5433/twitch_witch`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
+| `MONGO_URL` | `mongodb://localhost:27017`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_DB` | `twitch_witch` |
 | `CORS_ORIGINS` | `*`；可用逗號分隔允許的來源 |
 
 預設 CORS 允許所有來源、方法與標頭，不開啟跨來源憑證。Mock 模式的健康檢查回傳 `{"status":"ok","mode":"mock","postgres":true,"mongodb":true}`；兩個布林欄位代表模擬儲存層可用，**不是實體資料庫連線驗證**。DB 模式分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`，任一失效時 `status:"degraded"`，不會偷偷退回 mock。資料端點連線失敗回傳 `503`。
 
-真實資料庫的建置、測試與實測計畫見 [`performance-concurrency.md`](performance-concurrency.md)。
-先對空庫載入 `schema.sql`、Seed 與 `indexes.sql`，再啟動：
+若使用專案根目錄 `docker compose up -d` 啟動預設容器，直接執行下列指令即可連接真實雙資料庫（免額外指定環境變數）：
 
-```bash
-DATA_BACKEND=database \
-DATABASE_URL=postgresql://twitch:twitch_pw@localhost:55432/twitch_witch \
-MONGO_URL=mongodb://localhost:57017 MONGO_DB=twitch_witch \
-PYTHONPATH=backend .venv/bin/uvicorn app.main:app --port 8000
-```
+- **🍎 macOS / 🐧 Linux**：
+  ```bash
+  .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+  ```
+- **🪟 Windows（`PowerShell` / `CMD`）**：
+  ```powershell
+  .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+  ```
+
+真實資料庫的獨立容器建置、測試與實測計畫見 [`performance-concurrency.md`](performance-concurrency.md)。若連向自訂連接埠（例如獨立測試容器 `55432`／`57017`），先對空庫載入 `schema.sql`、Seed 與 `indexes.sql`，再覆寫環境變數啟動：
+
+- **🍎 macOS / 🐧 Linux**：
+  ```bash
+  DATA_BACKEND=database \
+  DATABASE_URL=postgresql://twitch:twitch_pw@localhost:55432/twitch_witch \
+  MONGO_URL=mongodb://localhost:57017 MONGO_DB=twitch_witch \
+  .venv/bin/python -m uvicorn app.main:app --app-dir backend --port 8000
+  ```
+- **🪟 Windows（`PowerShell`）**：
+  ```powershell
+  $env:DATA_BACKEND="database"
+  $env:DATABASE_URL="postgresql://twitch:twitch_pw@localhost:55432/twitch_witch"
+  $env:MONGO_URL="mongodb://localhost:57017"
+  $env:MONGO_DB="twitch_witch"
+  .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --port 8000
+  ```
 
 如果沿用 Phase 3 既有資料庫，請先備份，再執行以下相容性 DDL；不要重新跑整份 schema：
 
@@ -181,11 +209,24 @@ curl -X POST http://localhost:8000/api/simulator/emit \
 
 ## 功能測試與資料庫整合
 
-從工作樹根目錄執行：
+專案根目錄 `pytest.ini` 已設定 `pythonpath = . backend`，從工作樹根目錄執行（免設 `PYTHONPATH`）：
 
-```bash
-PYTHONPATH=backend DATA_BACKEND=mock .venv/bin/pytest tests/functional -v
-```
+- **🍎 macOS / 🐧 Linux**：
+  ```bash
+  DATA_BACKEND=mock .venv/bin/python -m pytest tests/functional -v
+  ```
+
+- **🪟 Windows（`PowerShell`）**：
+  ```powershell
+  $env:DATA_BACKEND="mock"
+  .venv\Scripts\python -m pytest tests/functional -v
+  Remove-Item Env:DATA_BACKEND
+  ```
+
+- **🪟 Windows（`CMD`）**：
+  ```cmd
+  set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional -v & set "DATA_BACKEND="
+  ```
 
 五個測試檔涵蓋健康檢查／儀表板、訊息與遞迴對話、事件與收藏、關鍵字與場次、分析與 Webhook；亦測試日期邊界、匿名化、重送、資料隔離、錯誤狀態碼及併行衝突。
 
