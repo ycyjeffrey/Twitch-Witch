@@ -167,11 +167,44 @@ class DatabaseRepository:
     @transaction
     def users(self, conn):
         rows = conn.execute("""
-            SELECT user_id, login AS user_login, display_name AS user_name, is_broadcaster,
+            SELECT user_id, login AS user_login, display_name AS user_name,
+                   profile_image_url, is_broadcaster,
                    'active' AS collection_status
             FROM users ORDER BY is_broadcaster DESC, user_id
         """).fetchall()
         return {"users": rows}
+
+    @transaction
+    def get_user(self, conn, user_id: str):
+        return conn.execute("""
+            SELECT user_id, login AS user_login, display_name AS user_name,
+                   profile_image_url, is_broadcaster,
+                   'active' AS collection_status
+            FROM users WHERE user_id = %s
+        """, (user_id,)).fetchone()
+
+    @transaction
+    def upsert_twitch_user(
+        self,
+        conn,
+        user_id: str,
+        login: str,
+        display_name: str,
+        profile_image_url: str | None = None,
+        broadcaster_type: str = "",
+    ):
+        return conn.execute("""
+            INSERT INTO users (user_id, login, display_name, profile_image_url, broadcaster_type, is_broadcaster)
+            VALUES (%s, %s, %s, %s, %s, TRUE)
+            ON CONFLICT (user_id) DO UPDATE SET
+                login = EXCLUDED.login,
+                display_name = EXCLUDED.display_name,
+                profile_image_url = EXCLUDED.profile_image_url,
+                broadcaster_type = EXCLUDED.broadcaster_type,
+                is_broadcaster = TRUE
+            RETURNING user_id, login AS user_login, display_name AS user_name,
+                      profile_image_url, is_broadcaster, 'active' AS collection_status
+        """, (user_id, login, display_name, profile_image_url, broadcaster_type)).fetchone()
 
     @transaction
     def messages(self, conn, keyword=None, broadcaster_id=None, chatter_id=None,

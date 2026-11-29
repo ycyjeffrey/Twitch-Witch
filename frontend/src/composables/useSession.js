@@ -16,12 +16,25 @@ export function isPageAllowed(role, page) {
 
 export function resolvePageForRole(role, page) {
   if (isPageAllowed(role, page)) return page
-  return DEFAULT_ROLE_PAGE[role] || DEFAULT_ROLE_PAGE.broadcaster
+  return DEFAULT_ROLE_PAGE[role] || DEFAULT_ROLE_PAGE.viewer
+}
+
+export function isRoleAllowed(role, authenticated) {
+  if (role === 'viewer') return true
+  if (role === 'broadcaster') return Boolean(authenticated)
+  return false
+}
+
+export function resolveRoleForAuth(role, authenticated) {
+  return role === 'broadcaster' && Boolean(authenticated) ? 'broadcaster' : 'viewer'
 }
 
 const state = reactive({
-  currentPage: 'dashboard',
-  role: 'broadcaster', // 'broadcaster' | 'viewer'
+  currentPage: 'messages',
+  role: 'viewer', // 'broadcaster' | 'viewer'
+  authenticated: false,
+  authUser: null,
+  twitchConfigured: false,
   viewerUserId: '',
   broadcasterId: '',
   selectedStreamIdForTimeline: 'st_101',
@@ -42,9 +55,29 @@ watch(() => state.currentPage, () => retainedPageDrafts.clear(), { flush: 'sync'
 watch(
   () => state.role,
   (role) => {
-    const nextPage = resolvePageForRole(role, state.currentPage)
+    const effectiveRole = resolveRoleForAuth(role, state.authenticated)
+    if (state.role !== effectiveRole) {
+      state.role = effectiveRole
+      return
+    }
+    const nextPage = resolvePageForRole(effectiveRole, state.currentPage)
     if (state.currentPage !== nextPage) {
       state.currentPage = nextPage
+    }
+  },
+  { flush: 'sync' },
+)
+watch(
+  () => state.authenticated,
+  (authenticated) => {
+    if (!authenticated) {
+      if (state.role !== 'viewer') {
+        state.role = 'viewer'
+      }
+      const nextPage = resolvePageForRole('viewer', state.currentPage)
+      if (state.currentPage !== nextPage) {
+        state.currentPage = nextPage
+      }
     }
   },
   { flush: 'sync' },
@@ -99,6 +132,62 @@ export function useSession() {
     state.identityStatus = 'ready'
   }
 
+  function setAuth(authData, { switchToBroadcaster = false } = {}) {
+    state.authenticated = Boolean(authData?.authenticated)
+    state.authUser = authData?.user || null
+    state.twitchConfigured = Boolean(authData?.twitch_configured)
+
+    if (state.authenticated && state.authUser) {
+      const uid = state.authUser.user_id
+      if (typeof uid === 'string' && uid.trim()) {
+        const idx = state.users.findIndex((u) => u.user_id === uid)
+        if (idx >= 0) {
+          const existing = state.users[idx]
+          state.users[idx] = {
+            ...existing,
+            ...state.authUser,
+            is_broadcaster: true,
+          }
+        } else {
+          state.users = [
+            {
+              user_login: state.authUser.user_login || state.authUser.user_name || uid,
+              user_name: state.authUser.user_name || state.authUser.user_login || uid,
+              collection_status: state.authUser.collection_status ?? 'active',
+              ...state.authUser,
+              is_broadcaster: true,
+            },
+            ...state.users,
+          ]
+        }
+        state.broadcasterId = uid
+        state.viewerUserId = uid
+      }
+      if (switchToBroadcaster) {
+        state.role = 'broadcaster'
+        state.currentPage = 'dashboard'
+      }
+    }
+
+    if (!state.authenticated) {
+      state.role = 'viewer'
+      state.currentPage = resolvePageForRole('viewer', state.currentPage)
+    }
+  }
+
+  function formatAuthError(code) {
+    if (code === 'twitch_not_configured') {
+      return 'Twitch OAuth is not configured. Please set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET in .env.'
+    }
+    if (code === 'access_denied') {
+      return 'Twitch login was cancelled or denied.'
+    }
+    if (code === 'invalid_state') {
+      return 'Twitch login session expired or state mismatch. Please try again.'
+    }
+    return `Twitch login failed (${code}).`
+  }
+
   async function initializeUsers(getUsers) {
     const request = ++identityRequest
     state.identityStatus = 'loading'
@@ -107,6 +196,13 @@ export function useSession() {
       const res = await getUsers()
       if (request !== identityRequest) return
       setUsers(Array.isArray(res) ? res : res?.users ?? res?.items)
+      if (state.authenticated && state.authUser) {
+        setAuth({
+          authenticated: state.authenticated,
+          user: state.authUser,
+          twitch_configured: state.twitchConfigured,
+        })
+      }
     } catch (err) {
       if (request !== identityRequest) return
       state.users = []
@@ -118,17 +214,71 @@ export function useSession() {
     }
   }
 
+  async function initializeSession(getUsers, getAuthMe) {
+    const request = ++identityRequest
+    state.identityStatus = 'loading'
+    state.identityError = ''
+
+    let authParam = null
+    let authErrorParam = null
+    if (typeof window !== 'undefined' && window.location) {
+      const params = new URLSearchParams(window.location.search)
+      authParam = params.get('auth')
+      authErrorParam = params.get('auth_error')
+      if (authParam !== null || authErrorParam !== null) {
+        params.delete('auth')
+        params.delete('auth_error')
+        const cleanSearch = params.toString()
+        const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash || ''}`
+        window.history?.replaceState?.({}, '', cleanUrl)
+      }
+    }
+
+    const authPromise = typeof getAuthMe === 'function'
+      ? Promise.resolve()
+        .then(() => getAuthMe())
+        .catch(() => ({ authenticated: false, user: null, twitch_configured: false }))
+      : Promise.resolve({ authenticated: false, user: null, twitch_configured: false })
+
+    try {
+      const [usersRes, authData] = await Promise.all([getUsers(), authPromise])
+      if (request !== identityRequest) return
+      setUsers(Array.isArray(usersRes) ? usersRes : usersRes?.users ?? usersRes?.items)
+      const switchToBroadcaster = Boolean(authParam === 'success' && authData?.authenticated)
+      setAuth(authData, { switchToBroadcaster })
+
+      if (authErrorParam) {
+        notify(formatAuthError(authErrorParam), 'error')
+      } else if (authParam === 'success' && state.authenticated && state.authUser) {
+        notify(`Welcome, ${state.authUser.user_name}! Broadcaster tools unlocked.`, 'success')
+      }
+    } catch (err) {
+      if (request !== identityRequest) return
+      state.users = []
+      state.broadcasterId = ''
+      state.viewerUserId = ''
+      state.identityStatus = 'error'
+      state.identityError = err.message || 'Unable to load identities.'
+      notify(authErrorParam ? formatAuthError(authErrorParam) : state.identityError, 'error')
+    }
+  }
+
   function setRole(nextRole) {
     if (nextRole !== 'broadcaster' && nextRole !== 'viewer') return
-    state.role = nextRole
-    const allowedPage = resolvePageForRole(nextRole, state.currentPage)
+    const effectiveRole = isRoleAllowed(nextRole, state.authenticated) ? nextRole : 'viewer'
+    state.role = effectiveRole
+    const allowedPage = resolvePageForRole(effectiveRole, state.currentPage)
     if (state.currentPage !== allowedPage) {
       state.currentPage = allowedPage
     }
   }
 
   function navigate(page, opts = {}) {
-    const targetPage = resolvePageForRole(state.role, page)
+    const effectiveRole = resolveRoleForAuth(state.role, state.authenticated)
+    if (state.role !== effectiveRole) {
+      state.role = effectiveRole
+    }
+    const targetPage = resolvePageForRole(effectiveRole, page)
     state.currentPage = targetPage
     if (targetPage !== page) return
     if (opts.streamId) {
@@ -166,9 +316,13 @@ export function useSession() {
     sessionReady,
     isPageAllowed,
     resolvePageForRole,
+    isRoleAllowed,
+    resolveRoleForAuth,
     usePageDraft,
     setUsers,
+    setAuth,
     initializeUsers,
+    initializeSession,
     setRole,
     navigate,
     notify,
