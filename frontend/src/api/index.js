@@ -6,6 +6,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api
 
 async function http(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
   })
@@ -42,6 +43,10 @@ export const api = {
 
   getHealth: () => (API_MODE === 'mock' ? mockApi.getHealth() : http('/health')),
   getUsers: () => (API_MODE === 'mock' ? mockApi.getUsers() : http('/users')),
+  getAuthMe: () => (API_MODE === 'mock' ? mockApi.getAuthMe() : http('/auth/me')),
+  getTwitchLoginUrl: () => `${API_BASE}/auth/twitch/login`,
+  logout: () => (API_MODE === 'mock' ? mockApi.logout() : http('/auth/logout', { method: 'POST' })),
+  loginMockTwitch: () => mockApi.loginMockTwitch(),
 
   getDashboard: (params) =>
     API_MODE === 'mock' ? mockApi.getDashboard(params) : http(`/dashboard${qs(params)}`),
@@ -242,9 +247,4 @@ export const api = {
       })),
     }
   },
-
-  simulateEvent: (body) =>
-    API_MODE === 'mock'
-      ? mockApi.simulateEvent(body)
-      : http('/simulator/emit', { method: 'POST', body: JSON.stringify(body) }),
 }

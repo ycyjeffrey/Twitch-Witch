@@ -9,7 +9,7 @@ const mockUsers = [
   { user_id: 'u_viewer_04', user_login: 'viewer_04', user_name: 'viewer_04', is_broadcaster: false, collection_status: null },
 ]
 
-let nextEventId = 900
+let mockAuthUser = null
 let nextKeywordId = 10
 let nextTagId = 10
 let nextStreamSeq = 300
@@ -284,6 +284,37 @@ export const mockApi = {
 
   async getUsers() {
     return { users: mockUsers }
+  },
+
+  async getAuthMe() {
+    return {
+      authenticated: Boolean(mockAuthUser),
+      user: mockAuthUser,
+      twitch_configured: true,
+    }
+  },
+
+  async loginMockTwitch() {
+    const bc = mockUsers.find((u) => u.is_broadcaster) || mockUsers[0]
+    mockAuthUser = {
+      ...bc,
+      profile_image_url: bc.profile_image_url ?? null,
+    }
+    return {
+      authenticated: true,
+      user: mockAuthUser,
+      twitch_configured: true,
+    }
+  },
+
+  async logout() {
+    mockAuthUser = null
+    return {
+      ok: true,
+      authenticated: false,
+      user: null,
+      twitch_configured: true,
+    }
   },
 
   async getDashboard({ broadcaster_id = 'u_streamer_abc', period = '7d' } = {}) {
@@ -864,42 +895,5 @@ export const mockApi = {
       trending_searches: behavior.trending_searches,
       hot_threads: behavior.hot_threads,
     }
-  },
-
-  async simulateEvent({ broadcaster_id = 'u_streamer_abc', event_type = 'cheer' } = {}) {
-    const id = ++nextEventId
-    const now = new Date().toISOString()
-    if (event_type === 'message') {
-      const msg = {
-        event_id: id,
-        message_id: `sim-${id}`,
-        user_id: 'u_viewer_01',
-        user_name: 'viewer_01',
-        color: '#34D399',
-        broadcaster_id,
-        broadcaster_name: broadcaster_id === 'u_streamer_xyz' ? 'streamer_xyz' : 'streamer_abc',
-        message: `PogChamp Live simulated clutch chat #${id}! GG`,
-        reply_to_event_id: 501,
-        occurred_at: now,
-      }
-      mockMessages.unshift(msg)
-      return { ok: true, event: msg }
-    }
-    const ev = {
-      event_id: id,
-      event_type,
-      user_id: 'u_viewer_03',
-      user_name: 'viewer_03',
-      is_anonymous: false,
-      broadcaster_id,
-      broadcaster_name: broadcaster_id === 'u_streamer_xyz' ? 'streamer_xyz' : 'streamer_abc',
-      summary: event_type === 'cheer' ? 'Cheered 300 Bits — Simulated hype!' : 'Started following the channel',
-      bits: event_type === 'cheer' ? 300 : null,
-      tier: null,
-      gift_total: null,
-      occurred_at: now,
-    }
-    mockEvents.unshift(ev)
-    return { ok: true, event: ev }
   },
 }

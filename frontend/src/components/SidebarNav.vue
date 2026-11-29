@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useSession } from '../composables/useSession'
 import { api } from '../api'
 import {
@@ -10,8 +10,8 @@ import {
   Hash,
   BarChart3,
   Radio,
-  Zap,
   RefreshCw,
+  LogOut,
 } from 'lucide-vue-next'
 
 const {
@@ -19,11 +19,23 @@ const {
   broadcasters,
   viewers,
   isPageAllowed,
+  resolveRoleForAuth,
+  setAuth,
   setRole,
   navigate,
   notify,
   triggerRefresh,
 } = useSession()
+
+const authBusy = ref(false)
+const avatarLoadError = ref(false)
+
+watch(
+  () => state.authUser?.profile_image_url,
+  () => {
+    avatarLoadError.value = false
+  },
+)
 
 const navItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -35,21 +47,50 @@ const navItems = [
   { id: 'streams', label: 'Stream Management', icon: Radio },
 ]
 
+const effectiveRole = computed(() => resolveRoleForAuth(state.role, state.authenticated))
+
 const visibleNavItems = computed(() =>
-  navItems.filter((item) => isPageAllowed(state.role, item.id)),
+  navItems.filter((item) => isPageAllowed(effectiveRole.value, item.id)),
 )
 
-async function handleSimulate(eventType) {
-  if (state.role !== 'broadcaster') return
+const userInitial = computed(() => {
+  const label = state.authUser?.user_name || state.authUser?.user_login || 'T'
+  return label.trim().charAt(0).toUpperCase() || 'T'
+})
+
+async function handleTwitchLogin() {
+  if (authBusy.value) return
+  if (api.mode === 'mock') {
+    authBusy.value = true
+    try {
+      const authData = await api.loginMockTwitch()
+      setAuth(authData, { switchToBroadcaster: true })
+      notify(`Welcome, ${authData.user?.user_name || 'Broadcaster'}! Broadcaster tools unlocked.`, 'success')
+    } catch (err) {
+      notify(err.message || 'Twitch login failed', 'error')
+    } finally {
+      authBusy.value = false
+    }
+    return
+  }
+  window.location.href = api.getTwitchLoginUrl()
+}
+
+async function handleLogout() {
+  if (authBusy.value) return
+  authBusy.value = true
   try {
-    await api.simulateEvent({
-      broadcaster_id: state.broadcasterId,
-      event_type: eventType,
+    await api.logout()
+  } catch {
+    // Clear client auth state even if server session cookie already expired
+  } finally {
+    setAuth({
+      authenticated: false,
+      user: null,
+      twitch_configured: state.twitchConfigured,
     })
-    triggerRefresh()
-    notify(`Simulated live ${eventType} event in ${state.broadcasterId.replace('u_', '')}!`, 'success')
-  } catch (err) {
-    notify(err.message || 'Simulation failed', 'error')
+    authBusy.value = false
+    notify('Logged out of Twitch. Broadcaster tools locked.', 'info')
   }
 }
 </script>
@@ -69,11 +110,11 @@ async function handleSimulate(eventType) {
 
       <!-- Role & Active Identity Switcher -->
       <div class="mx-4 mb-5 p-3 rounded-xl bg-[#1B1B24] border border-zinc-800/80 space-y-2.5">
-        <div class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
+        <div v-if="state.authenticated" class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
           <button
             type="button"
             class="flex-1 py-1.5 rounded-md transition"
-            :class="state.role === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+            :class="effectiveRole === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
             @click="setRole('broadcaster')"
           >
             Broadcaster
@@ -81,14 +122,14 @@ async function handleSimulate(eventType) {
           <button
             type="button"
             class="flex-1 py-1.5 rounded-md transition"
-            :class="state.role === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+            :class="effectiveRole === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
             @click="setRole('viewer')"
           >
             Viewer (User)
           </button>
         </div>
 
-        <div v-if="state.role === 'broadcaster'" class="space-y-1">
+        <div v-if="effectiveRole === 'broadcaster'" class="space-y-1">
           <label class="text-[11px] uppercase tracking-wider text-zinc-400">Active Channel</label>
           <select
             v-model="state.broadcasterId"
@@ -100,8 +141,10 @@ async function handleSimulate(eventType) {
           </select>
         </div>
 
-        <div v-else class="space-y-1">
-          <label class="text-[11px] uppercase tracking-wider text-zinc-400">Logged-in User</label>
+        <div v-else class="space-y-1.5">
+          <label class="block text-[11px] uppercase tracking-wider text-zinc-400">
+            {{ state.authenticated ? 'Viewer Identity' : 'Viewing As (User)' }}
+          </label>
           <select
             v-model="state.viewerUserId"
             class="w-full bg-[#111116] border border-zinc-700/70 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#9146FF]"
@@ -110,10 +153,13 @@ async function handleSimulate(eventType) {
               {{ u.user_name }}
             </option>
           </select>
+          <p v-if="!state.authenticated" class="text-[11px] leading-snug text-zinc-500 pt-0.5">
+            Login with Twitch below to unlock Broadcaster dashboard, analytics &amp; stream tools.
+          </p>
         </div>
       </div>
 
-      <!-- Primary Navigation (role-scoped per B12) -->
+      <!-- Primary Navigation (auth & role-scoped) -->
       <nav class="px-3 space-y-1">
         <button
           v-for="item in visibleNavItems"
@@ -133,14 +179,10 @@ async function handleSimulate(eventType) {
       </nav>
     </div>
 
-    <!-- Live Simulator (Broadcaster-only) & Multi-Tab Sync -->
-    <div class="p-4 border-t border-zinc-800/80 space-y-2">
-      <div class="flex items-center justify-between text-[11px] text-zinc-400">
-        <span v-if="state.role === 'broadcaster'" class="flex items-center gap-1.5">
-          <Zap class="w-3.5 h-3.5 text-amber-400" />
-          EventSub Simulator
-        </span>
-        <span v-else class="text-zinc-500">Multi-Tab Data Sync</span>
+    <!-- Twitch Auth & Multi-Tab Sync Footer -->
+    <div class="p-4 border-t border-zinc-800/80 space-y-2.5">
+      <div class="flex items-center justify-between text-[11px] text-zinc-500">
+        <span>Data Sync</span>
         <button
           type="button"
           title="Sync data from server"
@@ -150,20 +192,63 @@ async function handleSimulate(eventType) {
           <RefreshCw class="w-3 h-3" /> Sync
         </button>
       </div>
-      <div v-if="state.role === 'broadcaster'" class="grid grid-cols-2 gap-1.5">
+
+      <!-- Unauthenticated: Login with Twitch -->
+      <button
+        v-if="!state.authenticated"
+        type="button"
+        :disabled="authBusy"
+        class="w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition cursor-pointer"
+        @click="handleTwitchLogin"
+      >
+        <svg class="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 28" aria-hidden="true">
+          <path d="M2.149 0L0 4.656v19.442h6.749V28l4.656-3.902h3.724L24 15.226V0H2.149zm19.609 14.3l-3.725 3.724h-4.656l-3.902 3.902v-3.902H4.39V2.241h17.368V14.3zM17.28 6.55h-2.24v6.72h2.24V6.55zm-6.16 0H8.88v6.72h2.24V6.55z" />
+        </svg>
+        <span>Login with Twitch</span>
+      </button>
+
+      <!-- Authenticated: Connected Twitch Profile & Logout -->
+      <div
+        v-else
+        class="p-2.5 rounded-xl bg-[#1B1B24] border border-zinc-800/90 space-y-2.5"
+      >
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img
+            v-if="state.authUser?.profile_image_url && !avatarLoadError"
+            :src="state.authUser.profile_image_url"
+            :alt="state.authUser.user_name || 'Twitch Avatar'"
+            class="w-9 h-9 rounded-full object-cover border border-purple-500/40 shrink-0"
+            @error="avatarLoadError = true"
+          />
+          <div
+            v-else
+            class="w-9 h-9 rounded-full bg-[#9146FF] flex items-center justify-center text-sm font-bold text-white shrink-0"
+          >
+            {{ userInitial }}
+          </div>
+
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-semibold text-white truncate">
+              {{ state.authUser?.user_name || 'Twitch User' }}
+            </div>
+            <div class="text-[11px] text-zinc-400 truncate">
+              @{{ state.authUser?.user_login || state.authUser?.user_id }}
+            </div>
+            <div class="mt-0.5 flex items-center gap-1.5 text-[10px] text-emerald-400 font-medium">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
+              <span>Twitch Connected</span>
+            </div>
+          </div>
+        </div>
+
         <button
           type="button"
-          class="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 transition"
-          @click="handleSimulate('message')"
+          :disabled="authBusy"
+          class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+          @click="handleLogout"
         >
-          + Chat Msg
-        </button>
-        <button
-          type="button"
-          class="px-2.5 py-1.5 rounded-md bg-[#9146FF]/20 hover:bg-[#9146FF]/35 border border-[#9146FF]/40 text-xs text-purple-200 transition"
-          @click="handleSimulate('cheer')"
-        >
-          + 300 Bits
+          <LogOut class="w-3.5 h-3.5" />
+          <span>Logout</span>
         </button>
       </div>
     </div>

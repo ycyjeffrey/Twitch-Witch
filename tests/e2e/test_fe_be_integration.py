@@ -170,13 +170,35 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
       throw new Error('Unexpected default role pages');
     }
 
-    const { state, setUsers, setRole, navigate } = useSession();
+    const { state, setUsers, setAuth, setRole, navigate } = useSession();
     setUsers([
       { user_id: 'u_bc_1', user_login: 'bc1', user_name: 'BC1', is_broadcaster: true },
       { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: false },
     ]);
     if (state.broadcasterId !== 'u_bc_1' || state.viewerUserId !== 'u_vw_1') {
       throw new Error('Expected first broadcaster and first non-broadcaster viewer defaults');
+    }
+
+    // Unauthenticated users default to viewer/messages and cannot unlock broadcaster role or pages
+    if (state.role !== 'viewer' || state.currentPage !== 'messages') {
+      throw new Error('Unauthenticated session should default to viewer/messages');
+    }
+    setRole('broadcaster');
+    if (state.role !== 'viewer') throw new Error('Unauthenticated user should not switch to broadcaster');
+    navigate('dashboard');
+    if (state.currentPage !== 'messages') throw new Error('Unauthenticated user should not enter dashboard');
+
+    // Logging in with Twitch unlocks broadcaster role and sets active identity
+    setAuth(
+      {
+        authenticated: true,
+        user: { user_id: 'u_bc_1', user_login: 'bc1', user_name: 'BC1', is_broadcaster: true },
+        twitch_configured: true,
+      },
+      { switchToBroadcaster: true },
+    );
+    if (!state.authenticated || state.role !== 'broadcaster' || state.currentPage !== 'dashboard') {
+      throw new Error('Authenticated Twitch user should unlock broadcaster dashboard');
     }
 
     // Disallowed navigation in broadcaster mode redirects to dashboard
@@ -204,6 +226,12 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     navigate('keywords');
     setRole('broadcaster');
     if (state.currentPage !== 'dashboard') throw new Error('Broadcaster should redirect from keywords to dashboard');
+
+    // Logging out re-locks broadcaster pages and returns to viewer/messages
+    setAuth({ authenticated: false, user: null, twitch_configured: true });
+    if (state.role !== 'viewer' || state.currentPage !== 'messages') {
+      throw new Error('Logout should revert to viewer/messages');
+    }
     """
     node_res = subprocess.run(
         ["node", "--input-type=module", "-e", node_script],
@@ -214,7 +242,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     )
     assert node_res.returncode == 0, node_res.stderr
 
-    # Verify component templates enforce role visibility, simulator gating, and broadcaster-scoped Message Search
+    # Verify component templates enforce auth-gated role visibility, simulator removal, and broadcaster-scoped Message Search
     sidebar_vue = (fe_src / "components" / "SidebarNav.vue").read_text(encoding="utf-8")
     app_vue = (fe_src / "App.vue").read_text(encoding="utf-8")
     msg_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
@@ -222,8 +250,10 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     thread_vue = (fe_src / "components" / "ThreadModal.vue").read_text(encoding="utf-8")
 
     assert "v-for=\"item in visibleNavItems\"" in sidebar_vue
-    assert "v-if=\"state.role === 'broadcaster'\" class=\"grid grid-cols-2" in sidebar_vue
-    assert "resolvePageForRole(state.role, state.currentPage)" in app_vue
+    assert "EventSub Simulator" not in sidebar_vue
+    assert "Login with Twitch" in sidebar_vue
+    assert "v-if=\"state.authenticated\"" in sidebar_vue
+    assert "resolveRoleForAuth(state.role, state.authenticated)" in app_vue
     assert "broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id" in msg_vue
     assert 'v-if="state.role === \'viewer\'"' in msg_vue
     assert ':show-bookmark="state.role === \'viewer\'"' in msg_vue
