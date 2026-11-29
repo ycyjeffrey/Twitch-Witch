@@ -53,7 +53,7 @@ frontend/src/
 
 `useSession.js` 定義 `ROLE_PAGES` 與 `resolvePageForRole()`，同時在側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行登入與角色邊界：
 - **未登入（預設狀態）**：角色鎖定為 `Viewer (User)`，預設首頁為 `Message Search`，側邊欄僅顯示且僅可存取 4 個 Viewer 頁面（`Message Search`、`Event Search`、`Collections`、`Keyword Tracking`），並隱藏 `Broadcaster`／`Viewer (User)` 角色切換器。
-- **透過 Twitch OAuth 登入後**：解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（`Dashboard`、`Analytics`、`Stream Management`），並預設綁定已登入 Twitch 使用者本人的帳號（同時設定 `broadcasterId` 與 `viewerUserId`）。
+- **透過 Twitch OAuth 登入後（造訪實況主零設定）**：僅需站台維運者於伺服器完成一次 Twitch OAuth App 設定，任何造訪的實況主點擊側邊欄底部的 **Login with Twitch** 授權 EventSub 權限（`user:read:chat moderator:read:followers channel:read:subscriptions bits:read`）後，即可解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（`Dashboard`、`Analytics`、`Stream Management`），並預設綁定已登入 Twitch 使用者本人的帳號（同時設定 `broadcasterId` 與 `viewerUserId`）；於公開 HTTPS 部署環境（如 Railway）會同時自動為該頻道註冊即時 EventSub Webhook 訂閱（亦支援呼叫 `POST /api/auth/eventsub/sync` 手動重新同步）。
 - **Broadcaster（預設首頁：`Dashboard`，登入後可用）**：顯示 `Dashboard`、`Message Search`（鎖定當前管理頻道）、`Event Search`（依事件發起者篩選）、`Analytics`、`Stream Management`，並提供 `Active Channel` 切換；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
 - **Viewer (User)（預設首頁：`Message Search`）**：顯示 `Message Search`（可跨頻道查詢）、`Event Search`（依頻道篩選個人事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕，並提供 `Logged-in User` 切換與 `Sync` 按鈕；隱藏主播專屬頁面。
 - **切換角色與登出自動導向**：當使用者位於當前角色不支援的頁面時，切換角色（或登出退回未登入 Viewer 狀態）會立即自動導向目標角色的預設首頁（`Broadcaster -> Dashboard`、`Viewer -> Message Search`）；若位於雙角色共用頁面（`Message Search` 或 `Event Search`），則留在原頁並自動切換查詢範圍。
@@ -64,7 +64,7 @@ frontend/src/
 
 `src/api/index.js` 透過環境變數 `VITE_API_MODE` 控制資料來源：
 - **獨立前端展示模式**：`VITE_API_MODE=mock`（使用記憶體狀態，點擊收藏或新增 Tag 皆可即時互動；點擊側邊欄底部的 **Login with Twitch** 會透過 `mockApi.loginMockTwitch()` 模擬 Twitch 登入，方便離線預覽角色切換與主播介面）。
-- **串接真實 FastAPI 後端（預設）**：`VITE_API_MODE=http` 且 `VITE_API_BASE_URL=http://localhost:8000/api`。
+- **串接真實 FastAPI 後端（預設）**：本機開發使用 `VITE_API_MODE=http` 且 `VITE_API_BASE_URL=http://localhost:8000/api`；透過根目錄 `Dockerfile` 建置並部署至 Railway 單服務容器時，建置階段會設定 `VITE_API_BASE_URL=/api`，由 FastAPI 同源託管 `frontend/dist` 與 `/api/*`，免除跨來源設定。
 - **臨時以指令列切換為 Mock 模式**：
   - **macOS / Linux（`zsh` / `bash`）**：`VITE_API_MODE=mock npm run dev`
   - **Windows（`PowerShell`）**：`try { $env:VITE_API_MODE="mock"; npm run dev } finally { Remove-Item Env:VITE_API_MODE -ErrorAction SilentlyContinue }`

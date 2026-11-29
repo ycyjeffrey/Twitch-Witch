@@ -2,7 +2,7 @@ import { mockApi } from './mockData'
 
 // Default to 'http' pointing at FastAPI; set VITE_API_MODE=mock for standalone preview.
 const API_MODE = import.meta.env.VITE_API_MODE || 'http'
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api'
+const API_BASE = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:8000/api' : '/api')
 
 async function http(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -46,6 +46,7 @@ export const api = {
   getAuthMe: () => (API_MODE === 'mock' ? mockApi.getAuthMe() : http('/auth/me')),
   getTwitchLoginUrl: () => `${API_BASE}/auth/twitch/login`,
   logout: () => (API_MODE === 'mock' ? mockApi.logout() : http('/auth/logout', { method: 'POST' })),
+  syncEventSub: () => (API_MODE === 'mock' ? mockApi.syncEventSub() : http('/auth/eventsub/sync', { method: 'POST' })),
   loginMockTwitch: () => mockApi.loginMockTwitch(),
 
   getDashboard: (params) =>
