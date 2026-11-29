@@ -148,6 +148,99 @@ def test_b11_stream_management_tag_filter_and_mock_parity(client):
         assert cross.status_code == 400
 
 
+def test_b12_role_based_navigation_and_broadcaster_message_search(client):
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[2]
+    fe_src = repo_root / "frontend" / "src"
+
+    # Execute useSession.js directly in Node (using frontend/node_modules/vue) to verify role gating & redirects
+    node_script = """
+    import { ROLE_PAGES, DEFAULT_ROLE_PAGE, isPageAllowed, useSession } from './src/composables/useSession.js';
+
+    const bcExpected = ['dashboard', 'messages', 'events', 'analytics', 'streams'];
+    const vwExpected = ['messages', 'events', 'collections', 'keywords'];
+    if (JSON.stringify(ROLE_PAGES.broadcaster) !== JSON.stringify(bcExpected)) {
+      throw new Error('Unexpected broadcaster pages: ' + JSON.stringify(ROLE_PAGES.broadcaster));
+    }
+    if (JSON.stringify(ROLE_PAGES.viewer) !== JSON.stringify(vwExpected)) {
+      throw new Error('Unexpected viewer pages: ' + JSON.stringify(ROLE_PAGES.viewer));
+    }
+    if (DEFAULT_ROLE_PAGE.broadcaster !== 'dashboard' || DEFAULT_ROLE_PAGE.viewer !== 'messages') {
+      throw new Error('Unexpected default role pages');
+    }
+
+    const { state, setUsers, setRole, navigate } = useSession();
+    setUsers([
+      { user_id: 'u_bc_1', user_login: 'bc1', user_name: 'BC1', is_broadcaster: true },
+      { user_id: 'u_vw_1', user_login: 'vw1', user_name: 'VW1', is_broadcaster: false },
+    ]);
+    if (state.broadcasterId !== 'u_bc_1' || state.viewerUserId !== 'u_vw_1') {
+      throw new Error('Expected first broadcaster and first non-broadcaster viewer defaults');
+    }
+
+    // Disallowed navigation in broadcaster mode redirects to dashboard
+    navigate('collections');
+    if (state.currentPage !== 'dashboard') throw new Error('Broadcaster should not enter collections');
+
+    // Switching broadcaster -> viewer while on broadcaster-only page ('streams') redirects to 'messages'
+    navigate('streams');
+    setRole('viewer');
+    if (state.currentPage !== 'messages') throw new Error('Viewer should redirect from streams to messages');
+
+    // Disallowed navigation in viewer mode redirects to messages
+    navigate('analytics');
+    if (state.currentPage !== 'messages') throw new Error('Viewer should not enter analytics');
+
+    // Shared page ('events' or 'messages') stays in place across role switches
+    navigate('events');
+    setRole('broadcaster');
+    if (state.currentPage !== 'events') throw new Error('Shared events page should stay active');
+    navigate('messages');
+    setRole('viewer');
+    if (state.currentPage !== 'messages') throw new Error('Shared messages page should stay active');
+
+    // Switching viewer -> broadcaster while on viewer-only page ('keywords') redirects to 'dashboard'
+    navigate('keywords');
+    setRole('broadcaster');
+    if (state.currentPage !== 'dashboard') throw new Error('Broadcaster should redirect from keywords to dashboard');
+    """
+    node_res = subprocess.run(
+        ["node", "--input-type=module", "-e", node_script],
+        cwd=repo_root / "frontend",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert node_res.returncode == 0, node_res.stderr
+
+    # Verify component templates enforce role visibility, simulator gating, and broadcaster-scoped Message Search
+    sidebar_vue = (fe_src / "components" / "SidebarNav.vue").read_text(encoding="utf-8")
+    app_vue = (fe_src / "App.vue").read_text(encoding="utf-8")
+    msg_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
+    event_vue = (fe_src / "views" / "EventSearchView.vue").read_text(encoding="utf-8")
+    thread_vue = (fe_src / "components" / "ThreadModal.vue").read_text(encoding="utf-8")
+
+    assert "v-for=\"item in visibleNavItems\"" in sidebar_vue
+    assert "v-if=\"state.role === 'broadcaster'\" class=\"grid grid-cols-2" in sidebar_vue
+    assert "resolvePageForRole(state.role, state.currentPage)" in app_vue
+    assert "broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id" in msg_vue
+    assert 'v-if="state.role === \'viewer\'"' in msg_vue
+    assert ':show-bookmark="state.role === \'viewer\'"' in msg_vue
+    assert 'v-if="state.role === \'viewer\'"' in event_vue
+    assert 'v-if="showBookmark"' in thread_vue
+
+    # Verify broadcaster-scoped message search returns only that broadcaster's messages
+    users = client.get("/api/users").json()["users"]
+    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
+    res = client.get(
+        "/api/messages",
+        params={"broadcaster_id": broadcaster_id, "viewer_user_id": broadcaster_id},
+    )
+    assert res.status_code == 200
+    assert all(m["broadcaster_id"] == broadcaster_id for m in res.json()["items"])
+
+
 def test_full_frontend_seven_views_workflow_against_backend(client):
     # 0. App.vue initial user bootstrap
     users_res = client.get("/api/users")

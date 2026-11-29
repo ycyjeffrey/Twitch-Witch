@@ -16,8 +16,8 @@
   - `"gifting_sub"`：批次贈送訂閱
   - `"message"`：聊天室訊息（含一般訊息與回覆 `reply_to_event_id`）
 - **角色視角（Role Context）**：
-  - `viewer`（一般使用者 User）：使用 `viewer_user_id` 進行個人事件統計、收藏管理、關鍵字追蹤與全站訊息查詢。
-  - `broadcaster`（實況主 Broadcaster）：使用 `broadcaster_id` 查看頻道儀表板、頻道事件查詢、場次與自訂 Tag 管理、頻道互動深度分析。
+  - `viewer`（一般使用者 User）：使用 `viewer_user_id` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、個人發起事件查詢與統計（`Event Search`）、個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
+  - `broadcaster`（實況主 Broadcaster）：使用 `broadcaster_id` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）、場次與自訂 Tag 管理（`Stream Management`），以及使用側邊欄 `EventSub Simulator`。
 - **依據助教回饋修正**：
   - 移除實況主手動硬刪除歷史事件之 API。
   - `tag` 與 `stream_tag` 拆分為獨立表與複合外鍵，確保同頻道標籤唯一且不跨頻道混用。

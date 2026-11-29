@@ -1,5 +1,24 @@
 import { reactive, computed, ref, watch, onBeforeUnmount } from 'vue'
 
+export const ROLE_PAGES = Object.freeze({
+  broadcaster: Object.freeze(['dashboard', 'messages', 'events', 'analytics', 'streams']),
+  viewer: Object.freeze(['messages', 'events', 'collections', 'keywords']),
+})
+
+export const DEFAULT_ROLE_PAGE = Object.freeze({
+  broadcaster: 'dashboard',
+  viewer: 'messages',
+})
+
+export function isPageAllowed(role, page) {
+  return Boolean(ROLE_PAGES[role]?.includes(page))
+}
+
+export function resolvePageForRole(role, page) {
+  if (isPageAllowed(role, page)) return page
+  return DEFAULT_ROLE_PAGE[role] || DEFAULT_ROLE_PAGE.broadcaster
+}
+
 const state = reactive({
   currentPage: 'dashboard',
   role: 'broadcaster', // 'broadcaster' | 'viewer'
@@ -20,6 +39,16 @@ let toastTimer = null
 let identityRequest = 0
 const retainedPageDrafts = new Map()
 watch(() => state.currentPage, () => retainedPageDrafts.clear(), { flush: 'sync' })
+watch(
+  () => state.role,
+  (role) => {
+    const nextPage = resolvePageForRole(role, state.currentPage)
+    if (state.currentPage !== nextPage) {
+      state.currentPage = nextPage
+    }
+  },
+  { flush: 'sync' },
+)
 
 export function useSession() {
   const broadcasters = computed(() => state.users.filter((u) => u.is_broadcaster))
@@ -63,7 +92,8 @@ export function useSession() {
       state.broadcasterId = firstBc.user_id
     }
     if (!users.some((u) => u.user_id === state.viewerUserId)) {
-      state.viewerUserId = users[0].user_id
+      const firstViewer = users.find((u) => !u.is_broadcaster) || users[0]
+      state.viewerUserId = firstViewer.user_id
     }
     state.identityError = ''
     state.identityStatus = 'ready'
@@ -88,8 +118,19 @@ export function useSession() {
     }
   }
 
+  function setRole(nextRole) {
+    if (nextRole !== 'broadcaster' && nextRole !== 'viewer') return
+    state.role = nextRole
+    const allowedPage = resolvePageForRole(nextRole, state.currentPage)
+    if (state.currentPage !== allowedPage) {
+      state.currentPage = allowedPage
+    }
+  }
+
   function navigate(page, opts = {}) {
-    state.currentPage = page
+    const targetPage = resolvePageForRole(state.role, page)
+    state.currentPage = targetPage
+    if (targetPage !== page) return
     if (opts.streamId) {
       state.selectedStreamIdForTimeline = opts.streamId
     }
@@ -123,9 +164,12 @@ export function useSession() {
     activeBroadcaster,
     activeViewer,
     sessionReady,
+    isPageAllowed,
+    resolvePageForRole,
     usePageDraft,
     setUsers,
     initializeUsers,
+    setRole,
     navigate,
     notify,
     triggerRefresh,

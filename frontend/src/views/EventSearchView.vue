@@ -8,7 +8,7 @@ import SearchPagination from '../components/SearchPagination.vue'
 import DateFilterInput from '../components/DateFilterInput.vue'
 import EventBadge from '../components/EventBadge.vue'
 
-const { state, broadcasters, activeBroadcaster, notify, usePageDraft } = useSession()
+const { state, broadcasters, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
 
 const filters = usePageDraft('events', {
   query: '',
@@ -44,7 +44,7 @@ function runSearch() {
   const isBroadcaster = state.role === 'broadcaster'
   return search({
     role: state.role,
-    viewer_user_id: state.viewerUserId,
+    viewer_user_id: isBroadcaster ? undefined : state.viewerUserId,
     broadcaster_id: isBroadcaster ? state.broadcasterId : (filters.value.broadcaster_id || undefined),
     user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined,
     event_type: filters.value.event_type,
@@ -66,7 +66,7 @@ async function toggleCollect(ev) {
   }
 }
 
-watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch, { flush: 'sync' })
+watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
 onMounted(runSearch)
 
 function formatTime(iso) {
@@ -83,7 +83,7 @@ function formatTime(iso) {
           {{
             state.role === 'broadcaster'
               ? `Search and analyze events occurring in ${activeBroadcaster.user_name}'s channel`
-              : `Viewing events initiated by ${state.viewerUserId.replace('u_', '')}`
+              : `Viewing events initiated by ${activeViewer?.user_name || state.viewerUserId.replace('u_', '')}`
           }}
         </p>
       </div>
@@ -204,6 +204,7 @@ function formatTime(iso) {
             <div class="flex flex-col items-end justify-between gap-2 shrink-0">
               <span class="text-xs text-zinc-400">{{ formatTime(ev.occurred_at) }}</span>
               <button
+                v-if="state.role === 'viewer'"
                 type="button"
                 class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
                 :class="ev.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"

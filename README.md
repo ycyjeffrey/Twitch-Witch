@@ -71,17 +71,17 @@ npm run dev
 
 ---
 
-## 4. 一鍵執行全套自動化測試（173 項測試）
+## 4. 一鍵執行全套自動化測試（178 項測試）
 
 在 `docker compose up -d` 並執行過 `python db/seed.py` 後，於專案根目錄執行：
 ```bash
 PYTHONPATH=backend .venv/bin/pytest tests/ -v
 ```
 包含：
-- `tests/functional/`：74 項 REST API 業務邏輯測試
+- `tests/functional/`：75 項 REST API 業務邏輯測試
 - `tests/db/`：88 項資料表約束、Trigger 與 Q1–Q10 核心查詢測試
 - `tests/concurrency/`：8 項多客戶端併發交易隔離與鎖定測試
-- `tests/e2e/`：3 項前後端連通與全頁面工作流測試
+- `tests/e2e/`：7 項前後端連通、角色導覽邊界與全頁面工作流測試
 
 ---
 
