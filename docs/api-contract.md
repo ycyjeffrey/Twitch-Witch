@@ -7,6 +7,7 @@
 ## 1. 核心命名與列舉值規範
 
 - **時間格式**：一律使用 ISO 8601 UTC 字串（例如 `"2026-11-05T06:30:00Z"`），前端依本地時區格式化顯示。
+- **識別碼格式**：PostgreSQL Schema（`db/schema.sql`）中的 `event_id`、`stream_id`、`tag_id`、`keyword_id` 皆為字串型別（`VARCHAR(64)`），API 契約與範例一律以字串 ID 表示（如 `"ev_1001"`、`"tag_1"`、`"kw_1"`）。
 - **事件類型（`event_type`）**：
   - `"cheer"`：Bits 小奇點打賞
   - `"follow"`：追隨頻道
@@ -15,9 +16,10 @@
   - `"sub_end"`：訂閱權益到期
   - `"gifting_sub"`：批次贈送訂閱
   - `"message"`：聊天室訊息（含一般訊息與回覆 `reply_to_event_id`）
-- **角色視角（Role Context）**：
+- **角色視角與登入權限（Role Context & Auth）**：
+  - **未登入狀態**：前端僅顯示一般使用者（Viewer）頁面（`Message Search`、`Event Search`、`Collections`、`Keyword Tracking`）；實況主頁面（`Dashboard`、`Analytics`、`Stream Management`）與角色切換器均保持鎖定／隱藏，須透過側邊欄底部的 **Login with Twitch**（簽發 `tw_session` HttpOnly Cookie）登入後解鎖。
   - `viewer`（一般使用者 User）：使用 `viewer_user_id` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、個人發起事件查詢與統計（`Event Search`）、個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
-  - `broadcaster`（實況主 Broadcaster）：使用 `broadcaster_id` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）、場次與自訂 Tag 管理（`Stream Management`），以及使用側邊欄 `EventSub Simulator`。
+  - `broadcaster`（實況主 Broadcaster）：使用 `broadcaster_id` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）以及場次與自訂 Tag 管理（`Stream Management`）。
 - **依據助教回饋修正**：
   - 移除實況主手動硬刪除歷史事件之 API。
   - `tag` 與 `stream_tag` 拆分為獨立表與複合外鍵，確保同頻道標籤唯一且不跨頻道混用。
@@ -28,12 +30,34 @@
 
 ## 2. REST API 端點規格（Base URL: `http://localhost:8000/api`）
 
-### 2.1 健康檢查與身份切換
+### 2.1 健康檢查、Twitch OAuth 2.0 認證與身份清單
 - **`GET /api/health`**
   - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
   - DB 模式分別 ping 真實資料庫；任一不可用時 `status: "degraded"`，對應旗標為 `false`。`DATA_BACKEND` 預設 `database`，亦接受 `db`；離線展示須明確設為 `mock`。
+- **`GET /api/auth/me`**
+  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證：
+    ```json
+    {
+      "authenticated": true,
+      "user": {
+        "user_id": "12345678",
+        "user_login": "streamer_abc",
+        "user_name": "Streamer_ABC",
+        "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/...",
+        "is_broadcaster": true,
+        "collection_status": "active"
+      },
+      "twitch_configured": true
+    }
+    ```
+- **`GET /api/auth/twitch/login`**
+  - 產生簽章防偽 `state` 並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
+- **`GET /api/auth/twitch/callback`**
+  - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料，upsert 至 `users`（`is_broadcaster = TRUE`），簽發 `tw_session` HttpOnly Cookie 並重導向至 `${FRONTEND_URL}/?auth=success`；失敗時重導向至 `${FRONTEND_URL}/?auth_error=...`。
+- **`POST /api/auth/logout`**
+  - 清除 `tw_session` Cookie，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
 - **`GET /api/users`**
-  - 取得可切換體驗之平台使用者與實況主清單（方便雙開視窗展示不同角色或併行操作）。
+  - 取得可切換體驗之平台使用者與實況主清單（登入後方便雙開視窗展示不同角色或併行操作）。
   - 回傳：
     ```json
     {
@@ -42,6 +66,7 @@
           "user_id": "u_streamer_abc",
           "user_login": "streamer_abc",
           "user_name": "Streamer_ABC",
+          "profile_image_url": null,
           "is_broadcaster": true,
           "collection_status": "active"
         }
@@ -67,7 +92,7 @@
       ],
       "recent_events": [
         {
-          "event_id": 1001,
+          "event_id": "ev_1001",
           "event_type": "follow",
           "user_id": "u_viewer_01",
           "user_name": "viewer_01",
@@ -91,7 +116,7 @@
       "total": 128,
       "items": [
         {
-          "event_id": 502,
+          "event_id": "ev_msg_502",
           "message_id": "550e8400-e29b-41d4-a716-446655440001",
           "user_id": "u_viewer_01",
           "user_name": "viewer_01",
@@ -99,7 +124,7 @@
           "broadcaster_id": "u_streamer_abc",
           "broadcaster_name": "streamer_abc",
           "message": "That was an amazing play!",
-          "reply_to_event_id": 501,
+          "reply_to_event_id": "ev_msg_501",
           "has_thread": true,
           "is_collected": false,
           "occurred_at": "2026-11-05T14:32:00Z"
@@ -113,11 +138,11 @@
   - 回傳：
     ```json
     {
-      "root_event_id": 501,
-      "focal_event_id": 502,
+      "root_event_id": "ev_msg_501",
+      "focal_event_id": "ev_msg_502",
       "nodes": [
         {
-          "event_id": 501,
+          "event_id": "ev_msg_501",
           "reply_to_event_id": null,
           "depth": 0,
           "user_id": "u_streamer_abc",
@@ -141,7 +166,7 @@
       "total": 84,
       "items": [
         {
-          "event_id": 601,
+          "event_id": "ev_cheer_601",
           "event_type": "cheer",
           "user_id": "u_viewer_03",
           "user_name": "viewer_03",
@@ -170,7 +195,7 @@
 - **`GET /api/collections?user_id={uid}&event_type={all|message|follow|sub|cheer|gifting_sub}&sort={collected_at|occurred_at|broadcaster}`**
   - 回傳：`{ "total": 3, "items": [ ...含 event 摘要、collected_at、has_thread... ] }`
 - **`POST /api/collections`**
-  - Body：`{ "user_id": "u_viewer_01", "event_id": 501 }`
+  - Body：`{ "user_id": "u_viewer_01", "event_id": "ev_msg_501" }`
   - 具備交易與 Row Lock 保護（重複收藏或取消後重收藏會安全更新 `status = 'in_collection'` 與 `collected_at`）。
 - **`DELETE /api/collections/{event_id}?user_id={uid}`**
   - 將 `collects.status` 更新為 `'removed'`（軟移除，保留歷史狀態）。
@@ -188,16 +213,17 @@
       },
       "items": [
         {
-          "keyword_id": 1,
+          "keyword_id": "kw_1",
           "user_id": "u_viewer_01",
           "keyword": "GG",
           "broadcaster_id": "u_streamer_abc",
           "broadcaster_name": "streamer_abc",
           "status": "active",
+          "created_at": "2026-11-01T10:00:00Z",
           "total_matches": 856,
           "today_matches": 64,
           "latest_matches": [
-            { "event_id": 510, "user_name": "viewer_03", "message": "GG everyone!", "occurred_at": "2026-11-05T14:35:00Z" }
+            { "event_id": "ev_msg_510", "user_name": "viewer_03", "message": "GG everyone!", "occurred_at": "2026-11-05T14:35:00Z" }
           ]
         }
       ]
@@ -205,15 +231,18 @@
     ```
 - **`POST /api/keywords`** — Body：`{ "user_id": "...", "keyword": "...", "broadcaster_id": "..." | null }`
 - **`PATCH /api/keywords/{keyword_id}`** — Body：`{ "user_id": "...", "status": "active" | "paused" }`
-- **`DELETE /api/keywords/{keyword_id}?user_id={uid}`** — 將狀態設為 `'deleted'` 或移除追蹤。
+- **`DELETE /api/keywords/{keyword_id}?user_id={uid}`** — 於 PostgreSQL 執行真實 `DELETE` 移除該筆追蹤紀錄（因 `tracked_keyword.status` 約束僅允許 `'active'` | `'paused'`，非軟刪除；回應物件會回傳 `status: "deleted"` 作為刪除確認）。
 
 ### 2.7 Stream Management（直播場次與自訂 Tag 管理）
 - **`GET /api/streams?broadcaster_id={id}&tag_id={optional}`**
   - 回傳場次列表（含標題、分類、起迄時間、`vod_status`、已套用的 `tags` 陣列，以及該場次的即時互動摘要 `message_count`, `cheer_bits`, `new_follows`, `new_subs`）。
+- **`POST /api/streams`** — Body：`{ "broadcaster_id": "...", "title": "...", "game_name": "Just Chatting", "stream_category": "..." }`（回傳 `201` 與建立後的場次物件）。
+- **`PATCH /api/streams/{stream_id}`** — Body：`{ "title": "...", "game_name": "...", "ended_at": "..." }`（更新場次標題、分類或結束時間）。
 - **`GET /api/tags?broadcaster_id={id}`** — 取得該頻道所有自訂標籤。
 - **`POST /api/tags`** — Body：`{ "broadcaster_id": "...", "tag_name": "聯動", "description": "與其他實況主合作直播" }`
 - **`PUT /api/tags/{tag_id}`** — Body：`{ "broadcaster_id": "...", "tag_name": "...", "description": "...", "expected_updated_at": "..." }`（支援樂觀鎖／Row Lock 併行控制驗證）。
-- **`POST /api/streams/{stream_id}/tags`** — Body：`{ "broadcaster_id": "...", "tag_id": 1 }`
+- **`DELETE /api/tags/{tag_id}?broadcaster_id={optional}`** — 刪除指定自訂標籤及其場次關聯。
+- **`POST /api/streams/{stream_id}/tags`** — Body：`{ "broadcaster_id": "...", "tag_id": "tag_1" }`
 - **`DELETE /api/streams/{stream_id}/tags/{tag_id}?broadcaster_id={id}`**
 
 ### 2.8 Analytics & Channel Interaction Extensions（頻道互動分析）
@@ -221,6 +250,8 @@
   - 回傳 Figma `Analytics` 頁面所需的 4 大指標、每日訊息折線圖、5 類事件分佈長條圖、今昨日摘要，以及 `follower_changes`（新增／流失／淨增追隨者名單）。
   - 指標僅代表選定 UTC 期間內已收錄事件，不是目前追隨／訂閱會員總數或金額。新增 `metrics.total_bits`、`metrics.avg_messages_per_day`、`daily_follows`、`daily_bits`、`subscription_distribution` 與 `gift_stats`。
   - `gift_stats.total_gifted` 按贈訂份數加總，`avg_gift_batch` 為每筆贈訂事件平均份數；層級依真實紀錄統計。缺少數量或無可辨識贈送者時對應欄位為 `null`，不補示範值。
+- **`GET /api/analytics/followers/changes?broadcaster_id={id}&period=7d|15d|30d`**
+  - 單獨查詢選定期間之追隨者變化明細，回傳 `{ broadcaster_id, period, new_followers, lost_followers, net_change }`。
 - **`GET /api/analytics/stream-timeline/{stream_id}?bucket_minutes=5`**（延伸互動分析 1：單場直播高光時間軸）
   - 回傳每 N 分鐘的聊天訊息數、回覆訊息數、Bits 數與訂閱／追隨峰值，自動標註互動高光時刻（Highlight Buckets）。
 - **`GET /api/analytics/tag-performance?broadcaster_id={id}`**（延伸互動分析 2：自訂 Tag 與遊戲分類成效比較）
@@ -230,6 +261,6 @@
 - **`GET /api/analytics/behavior-insights?broadcaster_id={id}`**（延伸互動分析 4：MongoDB 觀眾行為分析）
   - 透過 MongoDB Aggregation 統計熱搜關鍵字排行與最常被點閱回顧的對話串（Hot Threads）。
 
-### 2.9 EventSub Webhook 與即時事件模擬器
+### 2.9 EventSub Webhook 與後端測試事件端點
 - **`POST /api/webhooks/eventsub`** — 接收標準格式 EventSub 通知（透過 `notification_id` 去重寫入）。
-- **`POST /api/simulator/emit`** — 供展示與雙視窗測試一鍵發送模擬事件（`message`、`cheer`、`follow`、`sub`、`gifting_sub`）。
+- **`POST /api/simulator/emit`** — 後端測試輔助端點，供自動化測試、壓測或 `curl`／Python 腳本寫入模擬事件（`message`、`cheer`、`follow`、`sub`、`gifting_sub`）；前端側邊欄已移除 Simulator UI。

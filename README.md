@@ -88,19 +88,50 @@ npm install
 npm run dev
 ```
 
-打開瀏覽器前往 **`http://localhost:5173`** 即可體驗完整 7 大功能頁面！
+打開瀏覽器前往 **`http://localhost:5173`** 即可開始使用：
+- **未登入狀態**：預設顯示一般使用者（Viewer）的 4 大功能頁面（`Message Search`、`Event Search`、`Collections`、`Keyword Tracking`）；實況主頁面（`Dashboard`、`Analytics`、`Stream Management`）與角色切換器會保持鎖定／隱藏。
+- **登入後狀態**：點擊側邊欄底部的 **Login with Twitch** 完成 OAuth 登入，即可解鎖全部 7 大功能頁面與角色視角切換。
 
 ---
 
-## 3. 如何展示「雙前端視窗同步與併行控制」
+## 3. Twitch OAuth 2.0 登入設定步驟
 
-1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`。
-2. **即時事件同步展示**：在 Tab A 左下角 **EventSub Simulator** 點擊 `+ Chat Msg` 或 `+ 300 Bits`，切至 Tab B 點擊 `Sync`，即可看到最新聊天訊息、儀表板統計與事件列表同步更新。
-3. **併行交易保護展示**：在 `Stream Management` 頁面同時對場次標記自訂 Tag，或執行 `.venv/bin/python -m pytest tests/concurrency -v`（Windows：`.venv\Scripts\python -m pytest tests/concurrency -v`）直接驗證多執行緒併發修改同一 Tag 時由樂觀鎖與 `SELECT ... FOR UPDATE` 攔截衝突（回傳 `409 Conflict`，絕不發生覆寫遺失）。
+若要啟用側邊欄底部的 **Login with Twitch** 登入流程（解鎖 Broadcaster 實況主頁面），請依下列步驟設定（未設定時仍可瀏覽 Viewer 頁面）：
+
+1. 前往 [Twitch Developer Console](https://dev.twitch.tv/console/apps) 登入 Twitch 帳號並點擊 **Register Your Application**。
+2. 填寫應用程式名稱、選擇分類（如 `Website Integration`），並將 **OAuth Redirect URLs** 設為：
+   ```text
+   http://localhost:8000/api/auth/twitch/callback
+   ```
+3. 建立完成後進入應用程式管理頁，複製 **Client ID** 並產生 **Client Secret**。
+4. 於專案根目錄複製 `.env.example` 為 `.env`（`backend/app/config.py` 會以 `load_dotenv(override=False)` 自動載入，程序環境變數仍保有最高優先權），並填入：
+   ```dotenv
+   TWITCH_CLIENT_ID=你的_Client_ID
+   TWITCH_CLIENT_SECRET=你的_Client_Secret
+   TWITCH_REDIRECT_URI=http://localhost:8000/api/auth/twitch/callback
+   FRONTEND_URL=http://localhost:5173
+   ```
+5. 重新啟動 FastAPI 後端，回到 `http://localhost:5173` 點擊側邊欄底部的 **Login with Twitch**，授權後系統會將你的 Twitch 帳號寫入 `users`（`is_broadcaster = TRUE`）、簽發 `tw_session` HttpOnly Cookie，並導回主畫面解鎖實況主功能。
 
 ---
 
-## 4. 一鍵執行全套自動化測試（179 項測試）
+## 4. 如何展示「雙前端視窗同步與併行控制」
+
+1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`，並透過側邊欄底部的 **Login with Twitch** 登入以解鎖實況主管理介面。
+2. **即時事件寫入與跨視窗同步展示**：透過後端 Webhook（`POST /api/webhooks/eventsub`）或後端測試輔助端點（`POST /api/simulator/emit`）以 `curl`／Python 腳本寫入新聊天訊息或 Bits 事件：
+   ```bash
+   curl -X POST http://localhost:8000/api/simulator/emit \
+     -H "Content-Type: application/json" \
+     -d '{"broadcaster_id":"u_shroud","event_type":"cheer"}'
+   ```
+   隨後於 Tab A／Tab B 點擊 `Sync` 或重新整理，即可看到最新聊天訊息、儀表板統計與事件列表同步更新。
+3. **併行交易保護展示**：在 Tab A 與 Tab B 的 `Stream Management` 頁面同時編輯同一自訂 Tag，或執行多客戶端併發測試腳本直接驗證多執行緒併發修改同一 Tag 與重複寫入事件時，由樂觀鎖（`expected_updated_at`）與 PostgreSQL `SELECT ... FOR UPDATE` 攔截衝突（回傳 `409 Conflict`），絕不發生覆寫遺失：
+   - **🍎 macOS / 🐧 Linux**：`.venv/bin/python -m pytest tests/concurrency/test_multi_client_concurrency.py -v`
+   - **🪟 Windows（`PowerShell` / `CMD`）**：`.venv\Scripts\python -m pytest tests/concurrency/test_multi_client_concurrency.py -v`
+
+---
+
+## 5. 一鍵執行全套自動化測試（179 項測試）
 
 專案根目錄 `pytest.ini` 已預先設定 `pythonpath = . backend` 與 `testpaths = tests`，**任何作業系統皆無須設定 `PYTHONPATH`**。在 `docker compose up -d` 並執行過 `db/seed.py` 後，於專案根目錄執行：
 
@@ -127,7 +158,7 @@ npm run dev
 
 ---
 
-## 5. 資料庫備份匯出與還原（跨平台工具）
+## 6. 資料庫備份匯出與還原（跨平台工具）
 
 專案提供跨平台 Python 腳本 `scripts/backup_db.py`（支援 Windows PowerShell / CMD、macOS 與 Linux，直接以二進位串流匯出與還原 PostgreSQL SQL Dump 及 MongoDB Archive 至 `backups/`，完全避免 Windows Shell 編碼損毀；`backups/` 已由 `.gitignore` 排除），同時保留 `scripts/backup_db.sh` 供 Unix 環境選用：
 
@@ -146,7 +177,7 @@ npm run dev
 
 ---
 
-## 6. 跨平台常見問題排解（Windows / macOS / Linux Troubleshooting）
+## 7. 跨平台常見問題排解（Windows / macOS / Linux Troubleshooting）
 
 1. **Windows PowerShell 出現 `Activate.ps1 cannot be loaded because running scripts is disabled`**：直接使用本文件提供的 `.venv\Scripts\python -m ...` 指令即可完全繞過，無須修改系統 `ExecutionPolicy`。
 2. **Windows 出現 `PYTHONPATH=backend is not recognized`**：本專案已改用 `--app-dir backend` 與 `pytest.ini`，請勿在 PowerShell / CMD 前綴 Bash 環境變數語法。
@@ -155,11 +186,11 @@ npm run dev
 
 ---
 
-## 7. 專案目錄與技術文件索引（期末報告直接取用）
+## 8. 專案目錄與技術文件索引（期末報告直接取用）
 
 - [`docs/api-contract.md`](docs/api-contract.md)：前後端與資料庫共用 REST API 與 JSON 契約規格
 - [`docs/frontend.md`](docs/frontend.md)：Vue 3 元件架構與 Figma 7 大畫面對應說明
-- [`docs/backend.md`](docs/backend.md)：FastAPI 路由模組、Webhook 冪等去重與 Simulator 設計
+- [`docs/backend.md`](docs/backend.md)：FastAPI 路由模組、Twitch OAuth 2.0 認證、Webhook 冪等去重與測試輔助端點設計
 - [`docs/database-sql.md`](docs/database-sql.md)：PostgreSQL 15 張表 Schema、助教回饋修正對照與 **10 組核心 SQL／MongoDB 查詢詳解**
 - [`docs/performance-concurrency.md`](docs/performance-concurrency.md)：MVCC／Row Lock 併行控制設計與 **12 萬筆資料 `EXPLAIN ANALYZE` 建索引前後實測比較**
 - [`docs/testing.md`](docs/testing.md)：四層自動化測試說明與壓測指令
