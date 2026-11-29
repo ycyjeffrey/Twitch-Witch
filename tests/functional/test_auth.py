@@ -409,8 +409,8 @@ def test_callback_https_subscribes_eventsub_and_handles_409(client, monkeypatch)
             cb_resp.headers["location"]
             == "https://myapp.up.railway.app/?auth=broadcaster_authorized&eventsub=subscribed"
         )
-        assert len(posted_types) == 6
-        assert "channel.follow" in posted_types
+        assert len(posted_types) == 9
+        assert {"channel.follow", "stream.online", "stream.offline", "channel.update"}.issubset(posted_types)
 
         me_resp = client.get(
             "/api/auth/me",
@@ -428,7 +428,7 @@ def test_callback_https_subscribes_eventsub_and_handles_409(client, monkeypatch)
         )
         assert direct["status"] == "subscribed"
         assert direct["already_subscribed"] == ["channel.follow"]
-        assert len(direct["subscribed"]) == 5
+        assert len(direct["subscribed"]) == 8
         assert direct["errors"] == []
     finally:
         client.post("/api/auth/logout")

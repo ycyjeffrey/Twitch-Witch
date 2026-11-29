@@ -19,7 +19,7 @@
 - **嚴格每使用者／每實況主隔離之三層權限模型（3-Tier Guest / User / Broadcaster Model，沿用 `users.is_broadcaster` 零資料庫 Schema 變動）**：
   - **Tier 1 — 未登入訪客（Guest）**：**僅可唯讀存取 Message Search**（`GET /api/messages`、`GET /api/messages/{id}/thread`，不可書籤收藏）。`GET /api/events`、`Collections`、`Keyword Tracking` 與所有實況主端點皆須登入，未登入呼叫回傳 `401`。
   - **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：透過 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）簽發簽章 `HttpOnly` `tw_session` Cookie（內含伺服器可驗證之 `login_token`，前端 JS 無法讀取），以 `viewer` 視角解鎖 **Message Search**、**Event Search**（嚴格限定本人發起事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）及書籤收藏；側邊欄顯示 **Authorize Broadcaster** 按鈕。傳入他人 `user_id` 或 `viewer_user_id` 一律回傳 `403`。
-  - **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）授權 EventSub 權限後，於 `tw_session` Cookie 保存 `broadcaster_token`、將 `users.is_broadcaster` 設為 `TRUE`，解鎖 **Dashboard**、**Broadcaster Event Search**（僅本人頻道）、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權驗證）與 **Stream Management / Tags**，所有實況主端點皆嚴格綁定本人 `broadcaster_id == me`（跨頻道存取回傳 `403`），並於 HTTPS 環境自動訂閱該頻道之 6 類 EventSub Webhook。後續重新登入保留 `is_broadcaster = TRUE` 無須重複授權。
+  - **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）授權 EventSub 權限後，於 `tw_session` Cookie 保存 `broadcaster_token`、將 `users.is_broadcaster` 設為 `TRUE`，解鎖 **Dashboard**、**Broadcaster Event Search**（僅本人頻道）、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權驗證）與 **Stream Management / Tags**，所有實況主端點皆嚴格綁定本人 `broadcaster_id == me`（跨頻道存取回傳 `403`），並於 HTTPS 環境自動訂閱該頻道之 9 類 EventSub Webhook。後續重新登入保留 `is_broadcaster = TRUE` 無須重複授權。
   - **撤銷與登出**：呼叫 `POST /api/auth/broadcaster/revoke` 會透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`、刪除 EventSub Webhook 訂閱並將 `is_broadcaster` 設回 `FALSE`（保留基本登入退回 Tier 2 User，並回傳 `twitch_connections_url`）；呼叫 `POST /api/auth/revoke` 會撤銷所有持有的 Twitch OAuth Token（`broadcaster_token` 與 `login_token`）、取消 EventSub 訂閱、將 `is_broadcaster` 設為 `FALSE` 並清除 `tw_session` Cookie（退回 Tier 1 Guest，並回傳 `twitch_connections_url`）；呼叫 `POST /api/auth/logout` 則清除 `tw_session` Cookie 退回 Tier 1 Guest。
   - `viewer` 視角（User／Broadcaster 切換至個人視角）：使用本人 `viewer_user_id == me` 進行跨頻道／指定頻道訊息查詢（`Message Search`）、本人發起事件查詢與統計（`Event Search`）、個人收藏管理（`Collections`）與關鍵字追蹤（`Keyword Tracking`）。
   - `broadcaster` 視角（Tier 3 Broadcaster 專屬）：嚴格限定本人 `broadcaster_id == me` 查看頻道儀表板（`Dashboard`）、本頻道訊息與對話樹查詢（`Message Search`）、本頻道事件與發起者查詢（`Event Search`）、頻道互動深度分析（`Analytics`）以及場次與自訂 Tag 管理（`Stream Management`）。前端不提供任何「Active Channel」或「Viewing As」身分冒用下拉選單。
@@ -62,14 +62,14 @@
 - **`GET /api/auth/twitch/callback`**
   - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料並簽發簽章 `HttpOnly` `tw_session` Cookie（於伺服器可驗證之 payload 中保存 `login_token`／`broadcaster_token`，不暴露給前端 JS）：
     - 若 `intent == "login"`：upsert 至 `users` 時**保留既有 `is_broadcaster` 狀態**（新使用者預設為 `FALSE`，已授權實況主再次登入仍維持 `TRUE` 無須重複授權），保存 `login_token`，並重導向至 `${FRONTEND_URL}/?auth=success`。
-    - 若 `intent == "broadcaster_authorize"`：upsert 至 `users` 並設定 `is_broadcaster = TRUE`，保存 `broadcaster_token`（同時保留既有 `login_token`）；若 `EVENTSUB_CALLBACK_URL`（或公開網址推導）為有效公開 `https://` 網址，會自動為該實況主頻道註冊 6 類 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=broadcaster_authorized&eventsub=<status>`。
+    - 若 `intent == "broadcaster_authorize"`：upsert 至 `users` 並設定 `is_broadcaster = TRUE`，保存 `broadcaster_token`（同時保留既有 `login_token`）；若 `EVENTSUB_CALLBACK_URL`（或公開網址推導）為有效公開 `https://` 網址，會自動為該實況主頻道註冊 9 類 EventSub Webhook 訂閱，並重導向至 `${FRONTEND_URL}/?auth=broadcaster_authorized&eventsub=<status>`。
   - 失敗時清除 `tw_oauth_state` 並重導向至 `${FRONTEND_URL}/?auth_error=...`。
 - **`POST /api/auth/broadcaster/revoke`**
   - 需已登入（未登入回傳 `401`）。透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `tw_session` 中的 `broadcaster_token`、盡力（best-effort）刪除該頻道之 EventSub Webhook 訂閱，並將 `users.is_broadcaster` 設為 `FALSE`；保留基本登入狀態（`login_token` 與有效 `tw_session` Cookie），回傳更新後的 `AuthStatus`（`authenticated: true`、`user.is_broadcaster: false`、`twitch_connections_url: "https://www.twitch.tv/settings/connections"`），前端隨即鎖定實況主頁面退回 Tier 2 User 層級。
 - **`POST /api/auth/revoke`**
   - 需已登入（未登入回傳 `401`）。透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷目前持有的**所有** Twitch OAuth Token（`broadcaster_token` 與 `login_token`）；若使用者具實況主身分則一併取消 EventSub Webhook 訂閱並將 `users.is_broadcaster` 設為 `FALSE`；清除 `tw_session` Cookie（登出退回 Tier 1 Guest），並回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false, "twitch_connections_url": "https://www.twitch.tv/settings/connections" }`。
 - **`POST /api/auth/eventsub/sync`**
-  - 同時要求**已登入（未登入回傳 `401`）**與**已授權實況主（`is_broadcaster = TRUE`，否則回傳 `403`）**。主動為目前登入之實況主頻道檢查並補建 6 類 Twitch EventSub Webhook 訂閱（`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`），回傳同步結果摘要；若非公開 HTTPS `EVENTSUB_CALLBACK_URL` 或未設定 Twitch 憑證則回傳對應狀態。
+  - 同時要求**已登入（未登入回傳 `401`）**與**已授權實況主（`is_broadcaster = TRUE`，否則回傳 `403`）**。主動為目前登入之實況主頻道檢查並補建 9 類 Twitch EventSub Webhook 訂閱（`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online` v1、`stream.offline` v1、`channel.update` v2），回傳同步結果摘要；若非公開 HTTPS `EVENTSUB_CALLBACK_URL` 或未設定 Twitch 憑證則回傳對應狀態。
 - **`POST /api/auth/logout`**
   - 清除 `tw_session` Cookie，鎖定 Broadcaster 與 User 專屬功能並退回 Guest 層級，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
 - **`GET /api/users`**
@@ -259,10 +259,9 @@
 
 ### 2.7 Stream Management（直播場次與自訂 Tag 管理 — Tier 3 Broadcaster 專屬）
 - **權限**：所有場次與 Tag 端點皆需登入（`401`）且 `is_broadcaster = TRUE`，並嚴格驗證 `broadcaster_id == me` 與資源所有權（非實況主或操作他頻道資源皆回傳 `403`）。
+- **場次生命週期說明**：直播場次（`stream`）完全由 Twitch EventSub Webhook（`stream.online`、`channel.update`、`stream.offline`）自動建立、更新與結束，不提供手動建立或修改場次的 REST 端點（已移除 `POST /api/streams` 與 `PATCH /api/streams/{stream_id}`）；REST 端點保留場次查詢與自訂標籤管理。
 - **`GET /api/streams?broadcaster_id={id}&tag_id={optional}`**
   - 回傳場次列表（含標題、分類、起迄時間、`vod_status`、已套用的 `tags` 陣列，以及該場次的即時互動摘要 `message_count`, `cheer_bits`, `new_follows`, `new_subs`）。
-- **`POST /api/streams`** — Body：`{ "broadcaster_id": "...", "title": "...", "game_name": "Just Chatting", "stream_category": "..." }`（回傳 `201` 與建立後的場次物件）。
-- **`PATCH /api/streams/{stream_id}`** — Body：`{ "title": "...", "game_name": "...", "ended_at": "..." }`（更新場次標題、分類或結束時間）。
 - **`GET /api/tags?broadcaster_id={id}`** — 取得該頻道所有自訂標籤。
 - **`POST /api/tags`** — Body：`{ "broadcaster_id": "...", "tag_name": "聯動", "description": "與其他實況主合作直播" }`
 - **`PUT /api/tags/{tag_id}`** — Body：`{ "broadcaster_id": "...", "tag_name": "...", "description": "...", "expected_updated_at": "..." }`（支援樂觀鎖／Row Lock 併行控制驗證）。
@@ -288,7 +287,9 @@
   - 透過 MongoDB Aggregation 統計熱搜關鍵字排行與最常被點閱回顧的對話串（Hot Threads）。
 
 ### 2.9 EventSub Webhook 與後端測試事件端點
-- **`POST /api/webhooks/eventsub`** — 接收標準格式 Twitch EventSub Webhook 請求：
+- **`POST /api/webhooks/eventsub`** — 接收標準格式 Twitch EventSub Webhook 請求（支援 9 類訂閱：`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online` v1、`stream.offline` v1、`channel.update` v2）：
   - 當已設定 `TWITCH_WEBHOOK_SECRET`（或於公開 HTTPS / Railway 環境自動推導）且請求帶入 EventSub 標頭時，強制執行 **HMAC-SHA256** 簽章驗證（`Twitch-Eventsub-Message-Signature` 與防重放時間戳驗證），簽章不符回傳 `403`。
   - 支援 `webhook_callback_verification`（以 `text/plain` 回傳 `challenge`）、`notification`（透過 `Twitch-Eventsub-Message-Id`／`notification_id` 冪等去重寫入），以及 `revocation`（回傳 `204`／`200` 確認接收並記錄撤銷狀態）。
+  - 場次生命週期事件處理：`stream.online`（v1）會在開台通知缺少標題或分類時呼叫 Twitch Helix `/helix/channels` 補齊資訊並自動建立 `stream` 紀錄；`channel.update`（v2）自動更新進行中場次的標題與分類；`stream.offline`（v1）自動將進行中場次標記為已結束（寫入 `ended_at`）。
+  - **`WebhookResult` 回應結構**：`{ "status": "accepted", "duplicate": false, "event_id": "ev_..." | null, "stream_id": "st_..." | null }`（`event_id` 與 `stream_id` 皆為選填欄位；互動事件通知回傳 `event_id`，直播場次生命週期通知回傳 `stream_id`）。
 - **`POST /api/simulator/emit`** — 後端測試輔助端點，供自動化測試、壓測或 `curl`／Python 腳本寫入模擬事件（`message`、`cheer`、`follow`、`sub`、`gifting_sub`）；前端側邊欄已移除 Simulator UI。

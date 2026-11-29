@@ -1,7 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from uuid import uuid4
 
+import httpx
 import pytest
+
+from app.config import get_settings
+from app.services import eventsub as eventsub_service
 
 
 def test_analytics_overview_and_follower_changes(client, login_as):
@@ -122,9 +127,9 @@ def test_webhook_ingestion_deduplicates_and_is_searchable(client, login_as, toke
     first = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
     assert first.status_code == 200
     event_id = first.json()["event_id"]
-    assert first.json() == {"status": "accepted", "duplicate": False, "event_id": event_id}
+    assert first.json() == {"status": "accepted", "duplicate": False, "event_id": event_id, "stream_id": None}
     second = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
-    assert second.json() == {"status": "accepted", "duplicate": True, "event_id": event_id}
+    assert second.json() == {"status": "accepted", "duplicate": True, "event_id": event_id, "stream_id": None}
     login_as("u_shroud")
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud",
                                             "event_type": event_type, "limit": 500}).json()["items"]
@@ -260,3 +265,254 @@ def test_global_search_logs_all_matching_channels_before_pagination(client, logi
     login_as("u_xqc")
     unrelated = client.get("/api/analytics/interactions", params={"broadcaster_id": "u_xqc"}).json()
     assert token not in {row["keyword"] for row in unrelated["trending_searches"]}
+
+
+def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(client, login_as, token):
+    started_at = "2026-11-29T10:00:00Z"
+    stream_id = f"st_online_{token}"
+    headers = {
+        "Twitch-Eventsub-Message-Id": f"msg_online_{token}",
+        "Twitch-Eventsub-Message-Type": "notification",
+        "Twitch-Eventsub-Subscription-Type": "stream.online",
+    }
+    payload = {
+        "event": {
+            "id": stream_id,
+            "broadcaster_user_id": "u_xqc",
+            "started_at": started_at,
+            "title": "Variety Marathon",
+            "game_name": "Elden Ring",
+        },
+    }
+    first = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
+    assert first.status_code == 200
+    assert first.json() == {
+        "status": "accepted",
+        "duplicate": False,
+        "event_id": None,
+        "stream_id": stream_id,
+    }
+
+    # Duplicate Twitch-Eventsub-Message-Id returns duplicate=True cleanly (200, no 409)
+    duplicate = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
+    assert duplicate.status_code == 200
+    assert duplicate.json() == {
+        "status": "accepted",
+        "duplicate": True,
+        "event_id": None,
+        "stream_id": stream_id,
+    }
+
+    # Fallback defaults when title and game_name are omitted
+    default_id = f"st_default_{token}"
+    default_resp = client.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Message-Id": f"msg_default_{token}",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Subscription-Type": "stream.online",
+        },
+        json={"event": {"id": default_id, "broadcaster_user_id": "u_xqc"}},
+    )
+    assert default_resp.status_code == 200
+    assert default_resp.json() == {
+        "status": "accepted",
+        "duplicate": False,
+        "event_id": None,
+        "stream_id": default_id,
+    }
+
+    login_as("u_xqc")
+    items = client.get("/api/streams", params={"broadcaster_id": "u_xqc"}).json()["items"]
+    assert sum(item["stream_id"] == stream_id for item in items) == 1
+    created = next(item for item in items if item["stream_id"] == stream_id)
+    assert created["title"] == "Variety Marathon"
+    assert created["stream_category"] == "Elden Ring"
+    assert datetime.fromisoformat(created["started_at"].replace("Z", "+00:00")) == datetime(
+        2026, 11, 29, 10, 0, 0, tzinfo=timezone.utc
+    )
+    assert created["ended_at"] is None
+
+    fallback = next(item for item in items if item["stream_id"] == default_id)
+    assert fallback["title"] == "xQc's Live Stream"
+    assert fallback["stream_category"] == "Just Chatting"
+    assert fallback["ended_at"] is None
+
+
+def test_webhook_stream_online_enriches_from_helix_when_configured(client, login_as, monkeypatch, token):
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "helix_client_id")
+    monkeypatch.setenv("TWITCH_CLIENT_SECRET", "helix_client_secret")
+    get_settings.cache_clear()
+    eventsub_service._app_token_cache.clear()
+
+    def fake_httpx_post(url, data=None, headers=None, json=None, timeout=10.0):
+        req = httpx.Request("POST", url)
+        assert url == eventsub_service.TWITCH_TOKEN_URL
+        return httpx.Response(200, json={"access_token": "helix-app-token", "expires_in": 3600}, request=req)
+
+    def fake_httpx_get(url, params=None, headers=None, timeout=10.0):
+        req = httpx.Request("GET", url)
+        assert url == eventsub_service.TWITCH_CHANNELS_URL
+        assert params == {"broadcaster_id": "u_xqc"}
+        assert headers["Authorization"] == "Bearer helix-app-token"
+        return httpx.Response(
+            200,
+            json={"data": [{"broadcaster_id": "u_xqc", "title": "Helix Enriched Title", "game_name": "Counter-Strike 2"}]},
+            request=req,
+        )
+
+    monkeypatch.setattr(eventsub_service.httpx, "post", fake_httpx_post)
+    monkeypatch.setattr(eventsub_service.httpx, "get", fake_httpx_get)
+
+    stream_id = f"st_helix_{token}"
+    try:
+        response = client.post(
+            "/api/webhooks/eventsub",
+            headers={
+                "Twitch-Eventsub-Message-Id": f"msg_helix_{token}",
+                "Twitch-Eventsub-Message-Type": "notification",
+                "Twitch-Eventsub-Subscription-Type": "stream.online",
+            },
+            json={"event": {"id": stream_id, "broadcaster_user_id": "u_xqc"}},
+        )
+        assert response.status_code == 200
+        assert response.json() == {
+            "status": "accepted",
+            "duplicate": False,
+            "event_id": None,
+            "stream_id": stream_id,
+        }
+        login_as("u_xqc")
+        items = client.get("/api/streams", params={"broadcaster_id": "u_xqc"}).json()["items"]
+        created = next(item for item in items if item["stream_id"] == stream_id)
+        assert created["title"] == "Helix Enriched Title"
+        assert created["stream_category"] == "Counter-Strike 2"
+        assert created["ended_at"] is None
+    finally:
+        eventsub_service._app_token_cache.clear()
+        monkeypatch.delenv("TWITCH_CLIENT_ID", raising=False)
+        monkeypatch.delenv("TWITCH_CLIENT_SECRET", raising=False)
+        get_settings.cache_clear()
+
+
+def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, token):
+    # stream.offline when no open stream exists still returns 200 accepted with stream_id=None
+    no_open = client.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Message-Id": f"msg_offline_none_{token}",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Subscription-Type": "stream.offline",
+        },
+        json={"event": {"broadcaster_user_id": "u_xqc"}},
+    )
+    assert no_open.status_code == 200
+    assert no_open.json() == {
+        "status": "accepted",
+        "duplicate": False,
+        "event_id": None,
+        "stream_id": None,
+    }
+
+    # Open a stream via stream.online
+    stream_id = f"st_life_{token}"
+    started_at = "2026-11-29T12:00:00Z"
+    online = client.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Message-Id": f"msg_life_on_{token}",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Subscription-Type": "stream.online",
+        },
+        json={
+            "event": {
+                "id": stream_id,
+                "broadcaster_user_id": "u_xqc",
+                "started_at": started_at,
+                "title": "Initial Title",
+                "game_name": "Just Chatting",
+            },
+        },
+    )
+    assert online.status_code == 200
+
+    # channel.update updates open stream's title and category_name
+    update = client.post(
+        "/api/webhooks/eventsub",
+        headers={
+            "Twitch-Eventsub-Message-Id": f"msg_life_upd_{token}",
+            "Twitch-Eventsub-Message-Type": "notification",
+            "Twitch-Eventsub-Subscription-Type": "channel.update",
+        },
+        json={
+            "event": {
+                "broadcaster_user_id": "u_xqc",
+                "title": "Updated Ranked Grind",
+                "category_name": "VALORANT",
+            },
+        },
+    )
+    assert update.status_code == 200
+    assert update.json() == {
+        "status": "accepted",
+        "duplicate": False,
+        "event_id": None,
+        "stream_id": stream_id,
+    }
+
+    login_as("u_xqc")
+    updated_stream = next(
+        item for item in client.get("/api/streams", params={"broadcaster_id": "u_xqc"}).json()["items"]
+        if item["stream_id"] == stream_id
+    )
+    assert updated_stream["title"] == "Updated Ranked Grind"
+    assert updated_stream["stream_category"] == "VALORANT"
+    assert updated_stream["ended_at"] is None
+
+    # stream.offline with an earlier timestamp clamps ended_at >= started_at
+    offline_headers = {
+        "Twitch-Eventsub-Message-Id": f"msg_life_off_{token}",
+        "Twitch-Eventsub-Message-Type": "notification",
+        "Twitch-Eventsub-Subscription-Type": "stream.offline",
+    }
+    offline_payload = {
+        "event": {
+            "broadcaster_user_id": "u_xqc",
+            "ended_at": "2026-11-29T11:30:00Z",
+        },
+    }
+    offline = client.post("/api/webhooks/eventsub", headers=offline_headers, json=offline_payload)
+    assert offline.status_code == 200
+    assert offline.json() == {
+        "status": "accepted",
+        "duplicate": False,
+        "event_id": None,
+        "stream_id": stream_id,
+    }
+
+    # Duplicate stream.offline returns duplicate=True cleanly
+    offline_dup = client.post("/api/webhooks/eventsub", headers=offline_headers, json=offline_payload)
+    assert offline_dup.status_code == 200
+    assert offline_dup.json() == {
+        "status": "accepted",
+        "duplicate": True,
+        "event_id": None,
+        "stream_id": stream_id,
+    }
+
+    ended_stream = next(
+        item for item in client.get("/api/streams", params={"broadcaster_id": "u_xqc"}).json()["items"]
+        if item["stream_id"] == stream_id
+    )
+    assert ended_stream["ended_at"] is not None
+    assert datetime.fromisoformat(ended_stream["ended_at"].replace("Z", "+00:00")) == datetime(
+        2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc
+    )
+
+
+def test_manual_stream_create_and_update_endpoints_not_allowed(client, login_as):
+    login_as("u_shroud")
+    create_resp = client.post("/api/streams", json={"broadcaster_id": "u_shroud", "title": "Manual"})
+    assert create_resp.status_code == 405
+    patch_resp = client.patch("/api/streams/st_101", json={"ended_at": "2026-11-29T12:00:00Z"})
+    assert patch_resp.status_code == 405

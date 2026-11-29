@@ -11,6 +11,7 @@ from ..config import Settings
 TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 TWITCH_REVOKE_URL = "https://id.twitch.tv/oauth2/revoke"
 TWITCH_EVENTSUB_URL = "https://api.twitch.tv/helix/eventsub/subscriptions"
+TWITCH_CHANNELS_URL = "https://api.twitch.tv/helix/channels"
 
 EVENTSUB_SUBSCRIPTIONS: tuple[tuple[str, str, Callable[[str], dict[str, str]]], ...] = (
     ("channel.chat.message", "1", lambda bc_id: {"broadcaster_user_id": bc_id, "user_id": bc_id}),
@@ -19,6 +20,9 @@ EVENTSUB_SUBSCRIPTIONS: tuple[tuple[str, str, Callable[[str], dict[str, str]]], 
     ("channel.subscription.end", "1", lambda bc_id: {"broadcaster_user_id": bc_id}),
     ("channel.subscription.gift", "1", lambda bc_id: {"broadcaster_user_id": bc_id}),
     ("channel.cheer", "1", lambda bc_id: {"broadcaster_user_id": bc_id}),
+    ("stream.online", "1", lambda bc_id: {"broadcaster_user_id": bc_id}),
+    ("stream.offline", "1", lambda bc_id: {"broadcaster_user_id": bc_id}),
+    ("channel.update", "2", lambda bc_id: {"broadcaster_user_id": bc_id}),
 )
 
 _app_token_cache: dict[tuple[str, str], tuple[str, float]] = {}
@@ -254,3 +258,31 @@ def revoke_twitch_token(access_token: str | None, settings: Settings) -> dict[st
         return {"status": "failed", "revoked": False}
     except httpx.HTTPError:
         return {"status": "failed", "revoked": False}
+
+
+def fetch_channel_info(broadcaster_id: str, settings: Settings) -> tuple[str | None, str | None]:
+    if not settings.twitch_configured:
+        return (None, None)
+
+    try:
+        app_token = get_app_access_token(settings)
+        resp = httpx.get(
+            TWITCH_CHANNELS_URL,
+            params={"broadcaster_id": broadcaster_id},
+            headers={
+                "Authorization": f"Bearer {app_token}",
+                "Client-Id": settings.twitch_client_id,
+            },
+            timeout=10.0,
+        )
+        if resp.status_code < 200 or resp.status_code >= 300:
+            return (None, None)
+        payload = resp.json()
+        entry = payload["data"][0]
+        raw_title = entry.get("title")
+        raw_game = entry.get("game_name")
+        title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
+        game_name = raw_game.strip() if isinstance(raw_game, str) and raw_game.strip() else None
+        return (title, game_name)
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError):
+        return (None, None)

@@ -12,7 +12,6 @@ const mockUsers = [
 let mockAuthUser = null
 let nextKeywordId = 10
 let nextTagId = 10
-let nextStreamSeq = 300
 
 const mockMessages = [
   {
@@ -675,58 +674,6 @@ export const mockApi = {
         }
       })
     return { total: items.length, items }
-  },
-
-  async createStream({ broadcaster_id = 'u_streamer_abc', title = '', game_name = '', stream_title = '', stream_category = '' } = {}) {
-    const finalTitle = (title || stream_title).trim()
-    const finalGame = (game_name || stream_category || 'Just Chatting').trim()
-    if (!finalTitle) {
-      throw new Error('Stream title is required.')
-    }
-    const bc = mockUsers.find((u) => u.user_id === broadcaster_id)
-    const created = {
-      stream_id: `st_${++nextStreamSeq}`,
-      broadcaster_id,
-      broadcaster_name: bc ? bc.user_name : broadcaster_id.replace('u_', ''),
-      stream_title: finalTitle,
-      stream_category: finalGame,
-      vod_id: null,
-      vod_status: 'live',
-      started_at: new Date().toISOString(),
-      ended_at: null,
-      tag_ids: [],
-      message_count: 0,
-      event_count: 0,
-      cheer_bits: 0,
-      new_follows: 0,
-      new_subs: 0,
-    }
-    mockStreams.unshift(created)
-    return { ...created, title: created.stream_title, game_name: created.stream_category, tags: [] }
-  },
-
-  async updateStream(streamId, body = {}) {
-    const s = mockStreams.find((st) => st.stream_id === streamId)
-    if (!s) throw new Error(`Stream ${streamId} not found`)
-    if (body.ended_at !== undefined) {
-      s.ended_at = body.ended_at
-      if (body.ended_at && s.vod_status === 'live') {
-        s.vod_status = 'available'
-        s.vod_id = s.vod_id || `v_98${String(++nextStreamSeq)}`
-      }
-    }
-    if (body.title || body.stream_title) {
-      s.stream_title = (body.title || body.stream_title).trim()
-    }
-    if (body.game_name || body.stream_category) {
-      s.stream_category = (body.game_name || body.stream_category).trim()
-    }
-    return {
-      ...s,
-      title: s.stream_title,
-      game_name: s.stream_category,
-      tags: s.tag_ids.map((tid) => mockTags.find((t) => t.tag_id === tid)).filter(Boolean),
-    }
   },
 
   async getTags({ broadcaster_id = 'u_streamer_abc' } = {}) {

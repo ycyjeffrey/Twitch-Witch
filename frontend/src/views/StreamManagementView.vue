@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, toRefs } from 'vue'
-import { Radio, Tag, Plus, X, Trash2, StopCircle, Filter } from 'lucide-vue-next'
+import { Tag, X, Trash2, Filter } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 
@@ -9,8 +9,7 @@ const { state, notify, usePageDraft } = useSession()
 const streams = ref([])
 const tags = ref([])
 
-const { streamForm, tagForm, filterTagId } = toRefs(usePageDraft('streams', {
-  streamForm: { title: '', game_name: 'Valorant' },
+const { tagForm, filterTagId } = toRefs(usePageDraft('streams', {
   tagForm: { tag_name: '', description: '' },
   filterTagId: '',
 }).value)
@@ -40,32 +39,6 @@ async function load() {
 function toggleTagFilter(tagId) {
   const normalized = String(tagId)
   filterTagId.value = String(filterTagId.value) === normalized ? '' : normalized
-}
-
-async function startStream() {
-  if (!streamForm.value.title.trim()) return
-  try {
-    await api.createStream({
-      broadcaster_id: state.broadcasterId,
-      title: streamForm.value.title.trim(),
-      game_name: streamForm.value.game_name.trim() || 'Just Chatting',
-    })
-    streamForm.value.title = ''
-    notify('Started new stream session!', 'success')
-    await load()
-  } catch (err) {
-    notify(err.message, 'error')
-  }
-}
-
-async function endStream(st) {
-  try {
-    await api.updateStream(st.stream_id, { ended_at: new Date().toISOString() })
-    notify(`Ended stream "${st.title}"`, 'info')
-    await load()
-  } catch (err) {
-    notify(err.message, 'error')
-  }
 }
 
 async function createTag() {
@@ -141,110 +114,77 @@ function formatTime(iso) {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="text-3xl font-bold text-white">Stream Management</h1>
-        <p class="text-sm text-zinc-400 mt-1">Manage stream sessions and custom channel tags (tag + stream_tag M:N)</p>
+        <p class="text-sm text-zinc-400 mt-1">
+          Stream sessions are automatically tracked via Twitch EventSub (stream.online, stream.offline, channel.update). Organize sessions with custom channel tags (tag + stream_tag M:N).
+        </p>
       </div>
     </div>
 
-    <!-- Top Management Forms -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="startStream">
-        <h2 class="text-lg font-bold text-white flex items-center gap-2">
-          <Radio class="w-4 h-4 text-rose-400" /> Start Stream Session
-        </h2>
-        <div class="space-y-3">
-          <div>
-            <label class="block text-xs text-zinc-400 mb-1">Stream Title</label>
-            <input
-              v-model="streamForm.title"
-              type="text"
-              placeholder="e.g. Finals Scrims w/ Squad!"
-              class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
-            />
-          </div>
-          <div class="flex gap-3 items-end">
-            <div class="flex-1">
-              <label class="block text-xs text-zinc-400 mb-1">Category / Game</label>
-              <input
-                v-model="streamForm.game_name"
-                type="text"
-                class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
-              />
-            </div>
-            <button
-              type="submit"
-              class="px-5 py-2 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition flex items-center gap-1.5"
-            >
-              <Plus class="w-4 h-4" /> Create
-            </button>
-          </div>
+    <!-- Custom Channel Tags -->
+    <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="createTag">
+      <h2 class="text-lg font-bold text-white flex items-center gap-2">
+        <Tag class="w-4 h-4 text-[#A970FF]" /> Custom Channel Tags
+      </h2>
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+        <div class="sm:col-span-4">
+          <label class="block text-xs text-zinc-400 mb-1">Tag Name</label>
+          <input
+            v-model="tagForm.tag_name"
+            type="text"
+            placeholder="e.g. Tournament"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+          />
         </div>
-      </form>
-
-      <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="createTag">
-        <h2 class="text-lg font-bold text-white flex items-center gap-2">
-          <Tag class="w-4 h-4 text-[#A970FF]" /> Custom Channel Tags
-        </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-          <div class="sm:col-span-4">
-            <label class="block text-xs text-zinc-400 mb-1">Tag Name</label>
-            <input
-              v-model="tagForm.tag_name"
-              type="text"
-              placeholder="e.g. Tournament"
-              class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
-            />
-          </div>
-          <div class="sm:col-span-5">
-            <label class="block text-xs text-zinc-400 mb-1">Description</label>
-            <input
-              v-model="tagForm.description"
-              type="text"
-              placeholder="Optional description"
-              class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
-            />
-          </div>
-          <div class="sm:col-span-3">
-            <button
-              type="submit"
-              class="w-full py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition"
-            >
-              + Add Tag
-            </button>
-          </div>
+        <div class="sm:col-span-5">
+          <label class="block text-xs text-zinc-400 mb-1">Description</label>
+          <input
+            v-model="tagForm.description"
+            type="text"
+            placeholder="Optional description"
+            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+          />
         </div>
-
-        <div class="flex flex-wrap gap-2 pt-1">
-          <div
-            v-for="tg in tags"
-            :key="tg.tag_id"
-            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs transition"
-            :class="
-              String(filterTagId) === String(tg.tag_id)
-                ? 'bg-[#9146FF]/20 border-[#9146FF] text-white'
-                : 'bg-[#252530] border-zinc-700 text-zinc-200'
-            "
+        <div class="sm:col-span-3">
+          <button
+            type="submit"
+            class="w-full py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition"
           >
-            <button
-              type="button"
-              class="font-semibold text-[#A970FF] hover:text-white transition cursor-pointer"
-              :title="`Filter stream sessions by #${tg.tag_name}`"
-              @click="toggleTagFilter(tg.tag_id)"
-            >
-              #{{ tg.tag_name }}
-            </button>
-            <button
-              type="button"
-              class="text-zinc-400 hover:text-rose-400 cursor-pointer"
-              title="Delete tag"
-              @click="removeTagDef(tg)"
-            >
-              <Trash2 class="w-3 h-3" />
-            </button>
-          </div>
-          <span v-if="!tags.length" class="text-xs text-zinc-500">No custom tags yet — create one above to categorize streams.</span>
+            + Add Tag
+          </button>
         </div>
-      </form>
-    </div>
+      </div>
+
+      <div class="flex flex-wrap gap-2 pt-1">
+        <div
+          v-for="tg in tags"
+          :key="tg.tag_id"
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs transition"
+          :class="
+            String(filterTagId) === String(tg.tag_id)
+              ? 'bg-[#9146FF]/20 border-[#9146FF] text-white'
+              : 'bg-[#252530] border-zinc-700 text-zinc-200'
+          "
+        >
+          <button
+            type="button"
+            class="font-semibold text-[#A970FF] hover:text-white transition cursor-pointer"
+            :title="`Filter stream sessions by #${tg.tag_name}`"
+            @click="toggleTagFilter(tg.tag_id)"
+          >
+            #{{ tg.tag_name }}
+          </button>
+          <button
+            type="button"
+            class="text-zinc-400 hover:text-rose-400 cursor-pointer"
+            title="Delete tag"
+            @click="removeTagDef(tg)"
+          >
+            <Trash2 class="w-3 h-3" />
+          </button>
+        </div>
+        <span v-if="!tags.length" class="text-xs text-zinc-500">No custom tags yet — create one above to categorize streams.</span>
+      </div>
+    </form>
 
     <!-- Stream Sessions List -->
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
@@ -296,7 +236,7 @@ function formatTime(iso) {
 
       <div v-if="!streams.length" class="py-8 text-center text-sm text-zinc-400 space-y-2">
         <p v-if="activeFilterTag">No stream sessions match tag <strong class="text-zinc-200">#{{ activeFilterTag.tag_name }}</strong>.</p>
-        <p v-else>No stream sessions recorded for this channel yet.</p>
+        <p v-else>No stream sessions recorded yet. Sessions appear automatically once the broadcaster goes live on Twitch with EventSub enabled.</p>
         <button
           v-if="filterTagId"
           type="button"
@@ -388,16 +328,6 @@ function formatTime(iso) {
                 </button>
               </div>
             </div>
-          </div>
-
-          <div v-if="!st.ended_at" class="shrink-0">
-            <button
-              type="button"
-              class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-xs font-semibold text-rose-300 flex items-center gap-1.5 transition"
-              @click="endStream(st)"
-            >
-              <StopCircle class="w-4 h-4" /> End Stream
-            </button>
           </div>
         </div>
       </div>

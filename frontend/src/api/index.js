@@ -124,16 +124,6 @@ export const api = {
     }
   },
 
-  createStream: (body) =>
-    API_MODE === 'mock'
-      ? mockApi.createStream(body)
-      : http('/streams', { method: 'POST', body: JSON.stringify(body) }),
-
-  updateStream: (streamId, body) =>
-    API_MODE === 'mock'
-      ? mockApi.updateStream(streamId, body)
-      : http(`/streams/${streamId}`, { method: 'PATCH', body: JSON.stringify(body) }),
-
   getTags: (params) =>
     API_MODE === 'mock' ? mockApi.getTags(params) : http(`/tags${qs(params)}`),
 
