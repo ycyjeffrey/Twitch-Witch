@@ -86,7 +86,7 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/dashboard` | `broadcaster_id`、`period=7d|15d|30d` |
 | GET | `/messages` | `keyword`、頻道、發言者、日期、收藏視角及分頁 |
 | GET | `/messages/{event_id}/thread` | `viewer_user_id`；往上找根、往下展開整棵對話樹 |
-| GET | `/events` | `role`、使用者／頻道、事件類型、`query`、日期及分頁 |
+| GET | `/events` | `role`、頻道／收藏視角、`user_id`（主播視角篩選事件發起者）、事件類型、`query`、日期及分頁 |
 | GET／POST | `/collections` | 個人收藏清單／新增或重新收藏 |
 | DELETE | `/collections/{event_id}` | 必填 `user_id`；軟移除 |
 | GET／POST | `/keywords` | 個人關鍵字清單／新增追蹤 |
@@ -137,7 +137,7 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 - `ev_msg_1 → ev_msg_2 → ev_msg_3 → ev_msg_4` 是四層對話，另有分支與獨立訊息；查詢任一節點都會回傳同一棵完整樹，父節點先於子節點。
 - 時間以啟動／重設當下 UTC 為基準產生，使 7／15／30 天展示不會隨固定日期過期。`reset()` 清除修改、收藏狀態、行為紀錄及去重索引，重建固定 ID 的種子資料。
 - 日期可傳 `YYYY-MM-DD` 或 ISO 8601 時間；僅日期的 `end_date` 包含整個 UTC 當日，無時區時間視為 UTC。訊息及事件依發生時間由新到舊；`total` 與統計在分頁前計算。預設 `limit=30`、`offset=0`，每頁最多 500 筆。
-- `viewer` 事件查詢須有 `viewer_user_id`，只含該使用者發起的非訊息事件；`broadcaster` 須有 `broadcaster_id`，可看到匿名事件。匿名事件一律 `user_id:null`、`user_name:"Anonymous"`。
+- `viewer` 事件查詢須有 `viewer_user_id`，只含該使用者發起的非訊息事件（可搭配 `broadcaster_id` 篩選頻道）；`broadcaster` 須有 `broadcaster_id`，預設可看到該頻道含匿名在內的所有非訊息事件，亦可用 `user_id` 篩選特定發起者於該頻道之事件與統計。匿名事件一律 `user_id:null`、`user_name:"Anonymous"`。
 - 收藏採 `in_collection`／`removed` 軟狀態；重複 POST 不增加列數，會更新收藏時間；重複 DELETE 安全。收藏者與事件發起者是不同概念。
 - 收藏的 `collected_at`／`occurred_at` 排序由新到舊，`broadcaster` 依頻道名稱遞增；支援 `event_type` 篩選。
 - 關鍵字去除前後空白、比對時忽略大小寫；`null` 頻道代表全站。計數每次從訊息重新計算，回應依契約命名為 **`total_matches`／`today_matches`**，不是 `match_count`。暫停項目仍可檢視歷史及目前匹配；刪除後不列出，可重新建立。

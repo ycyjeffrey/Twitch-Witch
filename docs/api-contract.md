@@ -134,7 +134,7 @@
 
 ### 2.4 Event Search（事件查詢與參與度／貢獻統計）
 - **`GET /api/events`**
-  - Query 參數：`role`（`viewer` | `broadcaster`）、`viewer_user_id`、`broadcaster_id`、`event_type`（可選：`follow`, `sub`, `gifting_sub`, `cheer`, `unfollow`, `sub_end`）、`query`（發起者名稱或附帶文字）、`start_date`、`end_date`、`limit`、`offset`
+  - Query 參數：`role`（`viewer` | `broadcaster`）、`viewer_user_id`、`broadcaster_id`、`user_id`（`role=broadcaster` 時可選填事件發起者 ID，用於篩選特定觀眾於該頻道發起之事件與累積貢獻）、`event_type`（可選：`follow`, `sub`, `gifting_sub`, `cheer`, `unfollow`, `sub_end`）、`query`（發起者名稱或附帶文字）、`start_date`、`end_date`、`limit`、`offset`
   - 回傳：
     ```json
     {

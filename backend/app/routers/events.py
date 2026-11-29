@@ -14,6 +14,7 @@ def events(
     role: Literal["viewer", "broadcaster"] = "viewer",
     viewer_user_id: str | None = None,
     broadcaster_id: str | None = None,
+    user_id: str | None = None,
     event_type: ChannelEventType | None = None,
     query: str | None = None,
     start_date: DateBoundary | None = Query(None),
@@ -23,6 +24,6 @@ def events(
 ):
     return repo.channel_events(
         role=role, viewer_user_id=viewer_user_id, broadcaster_id=broadcaster_id,
-        event_type=event_type, query=query, start_date=start_date, end_date=end_date,
-        limit=limit, offset=offset,
+        user_id=user_id, event_type=event_type, query=query,
+        start_date=start_date, end_date=end_date, limit=limit, offset=offset,
     )

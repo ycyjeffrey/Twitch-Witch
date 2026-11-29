@@ -284,17 +284,21 @@ class MockRepository:
 
     @locked
     def channel_events(self, role="viewer", viewer_user_id=None, broadcaster_id=None,
-                       event_type=None, query=None, start_date=None, end_date=None, limit=30, offset=0):
-        self._validate_scope(broadcaster_id, viewer_user_id)
+                       user_id=None, event_type=None, query=None, start_date=None, end_date=None, limit=30, offset=0):
+        broadcaster_id = broadcaster_id or None
+        viewer_user_id = viewer_user_id or None
+        user_id = user_id or None
+        self._validate_scope(broadcaster_id, viewer_user_id, user_id)
         if role == "viewer" and not viewer_user_id:
             raise RepositoryError(422, "viewer_user_id is required for the viewer role")
         if role == "broadcaster" and not broadcaster_id:
             raise RepositoryError(422, "broadcaster_id is required for the broadcaster role")
+        actor_filter = viewer_user_id if role == "viewer" else user_id
         query = (query or "").strip().casefold()
         items = [
             event for event in self._filtered(broadcaster_id, start_date, end_date)
             if event["event_type"] != "message"
-            and (role != "viewer" or event["user_id"] == viewer_user_id)
+            and (not actor_filter or event["user_id"] == actor_filter)
             and (not event_type or event["event_type"] == event_type)
             and (not query or query in f'{event["user_name"]} {event["summary"]}'.casefold())
         ]

@@ -377,11 +377,12 @@ export const mockApi = {
     return { root_event_id: root.event_id, focal_event_id: id, nodes }
   },
 
-  async searchEvents({ role = 'broadcaster', viewer_user_id = 'u_viewer_01', broadcaster_id = '', event_type = '', query = '', start_date = '', end_date = '', limit = 30, offset = 0 } = {}) {
+  async searchEvents({ role = 'broadcaster', viewer_user_id = 'u_viewer_01', broadcaster_id = '', user_id = '', event_type = '', query = '', start_date = '', end_date = '', limit = 30, offset = 0 } = {}) {
     const q = query.trim().toLowerCase()
+    const actorFilter = role === 'viewer' ? viewer_user_id : user_id
     const filtered = mockEvents
       .filter((e) => {
-        if (role === 'viewer' && viewer_user_id && e.user_id !== viewer_user_id) return false
+        if (actorFilter && e.user_id !== actorFilter) return false
         if (broadcaster_id && e.broadcaster_id !== broadcaster_id) return false
         if (event_type && e.event_type !== event_type) return false
         if (q && !e.user_name.toLowerCase().includes(q) && !e.summary.toLowerCase().includes(q)) return false
@@ -403,10 +404,10 @@ export const mockApi = {
       })),
       statistics: {
         follow_days: filtered.some((e) => e.event_type === 'follow') ? 185 : 0,
-        sub_months_est: totalSubs > 0 ? totalSubs * 2 : 0,
-        total_subscriptions: totalSubs || 12,
-        total_bits: totalBits || 77777,
-        total_gifted_subs: totalGifted || 48,
+        sub_months_est: totalSubs,
+        total_subscriptions: totalSubs,
+        total_bits: totalBits,
+        total_gifted_subs: totalGifted,
       },
     }
   },

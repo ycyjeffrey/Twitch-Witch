@@ -38,7 +38,7 @@ frontend/src/
 └── views/
     ├── DashboardView.vue           # [Figma P.10] 頻道總覽、事件趨勢折線圖、最新事件動態
     ├── MessageSearchView.vue       # [Figma P.11-12] 聊天室關鍵字多條件搜尋、展開對話樹、收藏
-    ├── EventSearchView.vue         # [Figma P.13] 頻道／個人事件查詢與右側 5 大累積統計（已依助教回饋移除刪除鈕）
+    ├── EventSearchView.vue         # [Figma P.13] 頻道／個人事件查詢（Broadcaster 依事件發起者篩選、Viewer 依頻道篩選）與右側 5 大累積統計（已依助教回饋移除刪除鈕）
     ├── CollectionsView.vue         # [Figma P.14] 個人書籤收藏夾（依類型分頁篩選、排序、軟移除）
     ├── KeywordTrackingView.vue     # [Figma P.15] 關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
     ├── AnalyticsView.vue           # [Figma P.16-18 + 助教建議延伸]
