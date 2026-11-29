@@ -1,5 +1,6 @@
 """Functional tests for Twitch OAuth 2.0 login and cookie session endpoints."""
 
+import os
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -140,55 +141,62 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
         },
     )
 
-    login_resp = client.get("/api/auth/twitch/login", follow_redirects=False)
-    assert login_resp.status_code == 302
-    state = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
+    try:
+        login_resp = client.get("/api/auth/twitch/login", follow_redirects=False)
+        assert login_resp.status_code == 302
+        state = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
 
-    cb_resp = client.get(
-        "/api/auth/twitch/callback",
-        params={"code": "oauth-code-123", "state": state},
-        follow_redirects=False,
-    )
-    assert cb_resp.status_code == 302
-    assert cb_resp.headers["location"] == "http://localhost:5173/?auth=success"
-    assert auth_router.SESSION_COOKIE in cb_resp.cookies
+        cb_resp = client.get(
+            "/api/auth/twitch/callback",
+            params={"code": "oauth-code-123", "state": state},
+            follow_redirects=False,
+        )
+        assert cb_resp.status_code == 302
+        assert cb_resp.headers["location"] == "http://localhost:5173/?auth=success"
+        assert auth_router.SESSION_COOKIE in cb_resp.cookies
 
-    me_resp = client.get("/api/auth/me")
-    assert me_resp.status_code == 200
-    assert me_resp.json() == {
-        "authenticated": True,
-        "user": {
-            "user_id": "tw_987654",
-            "user_login": "witch_streamer",
-            "user_name": "WitchStreamer",
-            "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/witch.png",
-            "is_broadcaster": True,
-            "collection_status": "active",
-        },
-        "twitch_configured": True,
-    }
+        me_resp = client.get("/api/auth/me")
+        assert me_resp.status_code == 200
+        assert me_resp.json() == {
+            "authenticated": True,
+            "user": {
+                "user_id": "tw_987654",
+                "user_login": "witch_streamer",
+                "user_name": "WitchStreamer",
+                "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/witch.png",
+                "is_broadcaster": True,
+                "collection_status": "active",
+            },
+            "twitch_configured": True,
+        }
 
-    users_resp = client.get("/api/users")
-    assert users_resp.status_code == 200
-    users_by_id = {u["user_id"]: u for u in users_resp.json()["users"]}
-    assert "tw_987654" in users_by_id
-    assert users_by_id["tw_987654"]["is_broadcaster"] is True
-    assert users_by_id["tw_987654"]["profile_image_url"] == (
-        "https://static-cdn.jtvnw.net/jtv_user_pictures/witch.png"
-    )
+        users_resp = client.get("/api/users")
+        assert users_resp.status_code == 200
+        users_by_id = {u["user_id"]: u for u in users_resp.json()["users"]}
+        assert "tw_987654" in users_by_id
+        assert users_by_id["tw_987654"]["is_broadcaster"] is True
+        assert users_by_id["tw_987654"]["profile_image_url"] == (
+            "https://static-cdn.jtvnw.net/jtv_user_pictures/witch.png"
+        )
 
-    logout_resp = client.post("/api/auth/logout")
-    assert logout_resp.status_code == 200
-    assert logout_resp.json() == {
-        "authenticated": False,
-        "user": None,
-        "twitch_configured": True,
-    }
+        logout_resp = client.post("/api/auth/logout")
+        assert logout_resp.status_code == 200
+        assert logout_resp.json() == {
+            "authenticated": False,
+            "user": None,
+            "twitch_configured": True,
+        }
 
-    me_after = client.get("/api/auth/me")
-    assert me_after.status_code == 200
-    assert me_after.json() == {
-        "authenticated": False,
-        "user": None,
-        "twitch_configured": True,
-    }
+        me_after = client.get("/api/auth/me")
+        assert me_after.status_code == 200
+        assert me_after.json() == {
+            "authenticated": False,
+            "user": None,
+            "twitch_configured": True,
+        }
+    finally:
+        if os.getenv("DATA_BACKEND", "database").strip().lower() != "mock":
+            from app.db import get_pg_pool
+            with get_pg_pool().connection() as conn:
+                conn.execute("DELETE FROM users WHERE user_id = %s", ("tw_987654",))
+                conn.commit()
