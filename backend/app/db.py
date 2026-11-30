@@ -1,5 +1,7 @@
 """Process-local, thread-safe database clients; no connections in mock mode."""
 
+from pathlib import Path
+import sys
 from threading import RLock
 
 import psycopg
@@ -11,9 +13,16 @@ from pymongo.errors import PyMongoError
 from .config import get_settings
 from .repositories.base import RepositoryError
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from db.mongo_queries import init_mongo
+
 _lock = RLock()
 _pool: ConnectionPool | None = None
 _mongo: MongoClient | None = None
+_mongo_indexes_ready: bool = False
 
 
 def get_pg_pool() -> ConnectionPool:
@@ -45,18 +54,33 @@ def get_mongo_client() -> MongoClient:
         return _mongo
 
 
+def ensure_mongo_indexes() -> bool:
+    global _mongo_indexes_ready
+    with _lock:
+        if _mongo_indexes_ready:
+            return True
+        try:
+            init_mongo(get_mongo_client()[get_settings().mongo_db])
+        except (PyMongoError, RepositoryError):
+            return False
+        _mongo_indexes_ready = True
+        return True
+
+
 def get_mongo_db():
+    ensure_mongo_indexes()
     return get_mongo_client()[get_settings().mongo_db]
 
 
 def close_db_clients() -> None:
-    global _pool, _mongo
+    global _pool, _mongo, _mongo_indexes_ready
     with _lock:
         try:
             if _pool is not None:
                 _pool.close()
         finally:
             _pool = None
+            _mongo_indexes_ready = False
             if _mongo is not None:
                 _mongo.close()
                 _mongo = None

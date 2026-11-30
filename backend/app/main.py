@@ -7,13 +7,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
-from .db import close_db_clients, ping_databases
+from .db import close_db_clients, ensure_mongo_indexes, ping_databases
 from .repositories.base import RepositoryError
 from .routers import analytics, auth, collections, dashboard, events, keywords, messages, streams, users, webhooks
 from .schemas import Health
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if get_settings().data_backend != "mock":
+        ensure_mongo_indexes()
     try:
         yield
     finally:
