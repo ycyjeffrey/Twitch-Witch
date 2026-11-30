@@ -17,6 +17,52 @@ from app.deps import SESSION_COOKIE, get_repo, sign_token
 from app.main import app
 
 
+_SEEDED_BROADCASTERS = ("u_shroud", "u_pokimane", "u_xqc")
+_SEEDED_VIEWERS = ("u_viewer1", "u_gamer99", "u_chatfan", "u_nightowl", "u_subking")
+
+
+def _pick_broadcasters(users: list[dict]) -> list[str]:
+    broadcasters = [u["user_id"] for u in users if u["is_broadcaster"]]
+    seeded = [uid for uid in _SEEDED_BROADCASTERS if uid in broadcasters]
+    rest = [uid for uid in broadcasters if uid not in seeded]
+    return seeded + rest
+
+
+def _pick_broadcaster(users: list[dict]) -> str:
+    return _pick_broadcasters(users)[0]
+
+
+def _pick_viewer(users: list[dict]) -> str:
+    viewers = [u["user_id"] for u in users if not u["is_broadcaster"]]
+    for uid in _SEEDED_VIEWERS:
+        if uid in viewers:
+            return uid
+    return viewers[0]
+
+
+def _cleanup_e2e_pg_rows(
+    *,
+    stream_id: str | None = None,
+    tag_id: str | None = None,
+    webhook_message_ids: list[str] | None = None,
+) -> None:
+    if os.getenv("DATA_BACKEND", "database").strip().lower() == "mock":
+        return
+    from app.db import get_pg_pool
+
+    with get_pg_pool().connection() as conn:
+        if tag_id:
+            conn.execute("DELETE FROM tag WHERE tag_id = %s", (tag_id,))
+        if stream_id:
+            conn.execute("DELETE FROM stream WHERE stream_id = %s", (stream_id,))
+        for msg_id in webhook_message_ids or ():
+            conn.execute(
+                "DELETE FROM webhook_message WHERE twitch_message_id = %s",
+                (msg_id,),
+            )
+        conn.commit()
+
+
 def _set_session_cookie(client: TestClient, user_id: str | None) -> None:
     if user_id is None:
         client.cookies.delete(SESSION_COOKIE)
@@ -75,8 +121,8 @@ def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
 
     # Verify both broadcaster and viewer date range filtering work end-to-end
     users = client.get("/api/users").json()["users"]
-    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
-    viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
+    broadcaster_id = _pick_broadcaster(users)
+    viewer_id = _pick_viewer(users)
 
     for role, actor_id, scope_params in (
         ("broadcaster", broadcaster_id, {"broadcaster_id": broadcaster_id}),
@@ -115,8 +161,8 @@ def test_b10_broadcaster_event_search_uses_initiator_selector(client):
     assert "broadcaster_id: isBroadcaster ? (state.broadcasterId || undefined) : (filters.value.broadcaster_id || undefined)" in event_view_vue
 
     users = client.get("/api/users").json()["users"]
-    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
-    viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
+    broadcaster_id = _pick_broadcaster(users)
+    viewer_id = _pick_viewer(users)
     _set_session_cookie(client, broadcaster_id)
     res = client.get(
         "/api/events",
@@ -159,7 +205,7 @@ def test_b11_stream_management_tag_filter_and_mock_parity(client):
 
     # Verify backend rejects cross-broadcaster tag_id and filters channel streams accurately
     users = client.get("/api/users").json()["users"]
-    broadcasters = [u["user_id"] for u in users if u["is_broadcaster"]]
+    broadcasters = _pick_broadcasters(users)
     bc_a = broadcasters[0]
     _set_session_cookie(client, bc_a)
     tags_a = client.get("/api/tags", params={"broadcaster_id": bc_a}).json()["items"]
@@ -385,7 +431,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
 
     # Verify broadcaster-scoped message search returns only that broadcaster's messages
     users = client.get("/api/users").json()["users"]
-    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
+    broadcaster_id = _pick_broadcaster(users)
     _set_session_cookie(client, broadcaster_id)
     res = client.get(
         "/api/messages",
@@ -400,8 +446,8 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     users_res = client.get("/api/users")
     assert users_res.status_code == 200
     users = users_res.json()["users"]
-    broadcaster_id = next(u["user_id"] for u in users if u["is_broadcaster"])
-    viewer_id = next(u["user_id"] for u in users if not u["is_broadcaster"])
+    broadcaster_id = _pick_broadcaster(users)
+    viewer_id = _pick_viewer(users)
 
     # 1. DashboardView
     _set_session_cookie(client, broadcaster_id)
@@ -458,114 +504,130 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     # 5. StreamManagementView (EventSub stream.online + create tag + attach + detach + stream.offline + delete tag)
     _set_session_cookie(client, broadcaster_id)
     e2e_token = uuid4().hex
-    st_online = client.post(
-        "/api/webhooks/eventsub",
-        headers={
-            "Twitch-Eventsub-Subscription-Type": "stream.online",
-            "Twitch-Eventsub-Message-Type": "notification",
-            "Twitch-Eventsub-Message-Id": f"e2e_online_{e2e_token}",
-        },
-        json={
-            "event": {
-                "id": f"st_e2e_{e2e_token}",
-                "broadcaster_user_id": broadcaster_id,
-                "title": "E2E Scrim Session",
-                "game_name": "Valorant",
+    online_msg_id = f"e2e_online_{e2e_token}"
+    offline_msg_id = f"e2e_offline_{e2e_token}"
+    expected_stream_id = f"st_e2e_{e2e_token}"
+    created_tag_id: str | None = None
+    created_webhook_ids: list[str] = []
+    try:
+        created_webhook_ids.append(online_msg_id)
+        st_online = client.post(
+            "/api/webhooks/eventsub",
+            headers={
+                "Twitch-Eventsub-Subscription-Type": "stream.online",
+                "Twitch-Eventsub-Message-Type": "notification",
+                "Twitch-Eventsub-Message-Id": online_msg_id,
             },
-        },
-    )
-    assert st_online.status_code == 200
-    assert st_online.json()["status"] == "accepted"
-    assert st_online.json()["duplicate"] is False
-    stream_id = st_online.json()["stream_id"]
-    assert stream_id == f"st_e2e_{e2e_token}"
-
-    tag_create = client.post(
-        "/api/tags",
-        json={"broadcaster_id": broadcaster_id, "tag_name": "E2E_Tag", "description": "Integration check"},
-    )
-    assert tag_create.status_code == 201
-    tag_id = tag_create.json()["tag_id"]
-
-    attach = client.post(
-        f"/api/streams/{stream_id}/tags",
-        json={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
-    )
-    assert attach.status_code == 200
-    assert any(str(t["tag_id"]) == str(tag_id) for t in attach.json()["tags"])
-
-    # B11: Verify StreamManagementView wires tag_id filter and removes manual stream CRUD controls
-    stream_view_vue = (
-        Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "StreamManagementView.vue"
-    ).read_text(encoding="utf-8")
-    assert 'id="stream-filter-tag"' in stream_view_vue
-    assert 'v-model="filterTagId"' in stream_view_vue
-    assert "tag_id: filterTagId.value || undefined" in stream_view_vue
-    for forbidden in ("Start Stream Session", "createStream", "updateStream", "End Stream"):
-        assert forbidden not in stream_view_vue
-
-    tagged_streams = client.get(
-        "/api/streams",
-        params={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
-    )
-    assert tagged_streams.status_code == 200
-    assert any(s["stream_id"] == stream_id for s in tagged_streams.json()["items"])
-    assert all(
-        any(str(t["tag_id"]) == str(tag_id) for t in s["tags"])
-        for s in tagged_streams.json()["items"]
-    )
-
-    detach = client.delete(
-        f"/api/streams/{stream_id}/tags/{tag_id}",
-        params={"broadcaster_id": broadcaster_id},
-    )
-    assert detach.status_code == 200
-
-    # After detaching, filtering by tag_id no longer returns that stream
-    after_detach = client.get(
-        "/api/streams",
-        params={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
-    )
-    assert after_detach.status_code == 200
-    assert all(s["stream_id"] != stream_id for s in after_detach.json()["items"])
-
-    st_offline = client.post(
-        "/api/webhooks/eventsub",
-        headers={
-            "Twitch-Eventsub-Subscription-Type": "stream.offline",
-            "Twitch-Eventsub-Message-Type": "notification",
-            "Twitch-Eventsub-Message-Id": f"e2e_offline_{e2e_token}",
-        },
-        json={
-            "event": {
-                "broadcaster_user_id": broadcaster_id,
-                "ended_at": datetime.now(timezone.utc).isoformat(),
+            json={
+                "event": {
+                    "id": expected_stream_id,
+                    "broadcaster_user_id": broadcaster_id,
+                    "title": "E2E Scrim Session",
+                    "game_name": "Valorant",
+                },
             },
-        },
-    )
-    assert st_offline.status_code == 200
-    assert st_offline.json()["stream_id"] == stream_id
-    ended_stream = next(
-        s for s in client.get("/api/streams", params={"broadcaster_id": broadcaster_id}).json()["items"]
-        if s["stream_id"] == stream_id
-    )
-    assert ended_stream["ended_at"] is not None
+        )
+        assert st_online.status_code == 200
+        assert st_online.json()["status"] == "accepted"
+        assert st_online.json()["duplicate"] is False
+        stream_id = st_online.json()["stream_id"]
+        assert stream_id == expected_stream_id
 
-    del_tag = client.delete(f"/api/tags/{tag_id}", params={"broadcaster_id": broadcaster_id})
-    assert del_tag.status_code == 200
+        tag_create = client.post(
+            "/api/tags",
+            json={"broadcaster_id": broadcaster_id, "tag_name": "E2E_Tag", "description": "Integration check"},
+        )
+        assert tag_create.status_code == 201
+        tag_id = tag_create.json()["tag_id"]
+        created_tag_id = tag_id
 
-    # 6. AnalyticsView (Overview + Follower Drawer + Interaction Lab)
-    assert client.get("/api/analytics/overview", params={"broadcaster_id": broadcaster_id, "period": "7d"}).status_code == 200
-    assert client.get("/api/analytics/followers/changes", params={"broadcaster_id": broadcaster_id, "period": "7d"}).status_code == 200
-    assert client.get("/api/analytics/tag-performance", params={"broadcaster_id": broadcaster_id}).status_code == 200
-    assert client.get("/api/analytics/top-interactors", params={"broadcaster_id": broadcaster_id}).status_code == 200
-    assert client.get("/api/analytics/behavior-insights", params={"broadcaster_id": broadcaster_id}).status_code == 200
-    assert client.get(f"/api/analytics/stream-timeline/{stream_id}").status_code == 200
+        attach = client.post(
+            f"/api/streams/{stream_id}/tags",
+            json={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
+        )
+        assert attach.status_code == 200
+        assert any(str(t["tag_id"]) == str(tag_id) for t in attach.json()["tags"])
 
-    # 7. Sidebar EventSub Simulator
-    sim = client.post("/api/simulator/emit", json={"broadcaster_id": broadcaster_id, "event_type": "cheer"})
-    assert sim.status_code == 200
-    assert sim.json()["status"] == "emitted"
+        # B11: Verify StreamManagementView wires tag_id filter and removes manual stream CRUD controls
+        stream_view_vue = (
+            Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "StreamManagementView.vue"
+        ).read_text(encoding="utf-8")
+        assert 'id="stream-filter-tag"' in stream_view_vue
+        assert 'v-model="filterTagId"' in stream_view_vue
+        assert "tag_id: filterTagId.value || undefined" in stream_view_vue
+        for forbidden in ("Start Stream Session", "createStream", "updateStream", "End Stream"):
+            assert forbidden not in stream_view_vue
+
+        tagged_streams = client.get(
+            "/api/streams",
+            params={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
+        )
+        assert tagged_streams.status_code == 200
+        assert any(s["stream_id"] == stream_id for s in tagged_streams.json()["items"])
+        assert all(
+            any(str(t["tag_id"]) == str(tag_id) for t in s["tags"])
+            for s in tagged_streams.json()["items"]
+        )
+
+        detach = client.delete(
+            f"/api/streams/{stream_id}/tags/{tag_id}",
+            params={"broadcaster_id": broadcaster_id},
+        )
+        assert detach.status_code == 200
+
+        # After detaching, filtering by tag_id no longer returns that stream
+        after_detach = client.get(
+            "/api/streams",
+            params={"broadcaster_id": broadcaster_id, "tag_id": tag_id},
+        )
+        assert after_detach.status_code == 200
+        assert all(s["stream_id"] != stream_id for s in after_detach.json()["items"])
+
+        created_webhook_ids.append(offline_msg_id)
+        st_offline = client.post(
+            "/api/webhooks/eventsub",
+            headers={
+                "Twitch-Eventsub-Subscription-Type": "stream.offline",
+                "Twitch-Eventsub-Message-Type": "notification",
+                "Twitch-Eventsub-Message-Id": offline_msg_id,
+            },
+            json={
+                "event": {
+                    "broadcaster_user_id": broadcaster_id,
+                    "ended_at": datetime.now(timezone.utc).isoformat(),
+                },
+            },
+        )
+        assert st_offline.status_code == 200
+        assert st_offline.json()["stream_id"] == stream_id
+        ended_stream = next(
+            s for s in client.get("/api/streams", params={"broadcaster_id": broadcaster_id}).json()["items"]
+            if s["stream_id"] == stream_id
+        )
+        assert ended_stream["ended_at"] is not None
+
+        del_tag = client.delete(f"/api/tags/{tag_id}", params={"broadcaster_id": broadcaster_id})
+        assert del_tag.status_code == 200
+        created_tag_id = None
+
+        # 6. AnalyticsView (Overview + Follower Drawer + Interaction Lab)
+        assert client.get("/api/analytics/overview", params={"broadcaster_id": broadcaster_id, "period": "7d"}).status_code == 200
+        assert client.get("/api/analytics/followers/changes", params={"broadcaster_id": broadcaster_id, "period": "7d"}).status_code == 200
+        assert client.get("/api/analytics/tag-performance", params={"broadcaster_id": broadcaster_id}).status_code == 200
+        assert client.get("/api/analytics/top-interactors", params={"broadcaster_id": broadcaster_id}).status_code == 200
+        assert client.get("/api/analytics/behavior-insights", params={"broadcaster_id": broadcaster_id}).status_code == 200
+        assert client.get(f"/api/analytics/stream-timeline/{stream_id}").status_code == 200
+
+        # 7. Sidebar EventSub Simulator
+        sim = client.post("/api/simulator/emit", json={"broadcaster_id": broadcaster_id, "event_type": "cheer"})
+        assert sim.status_code == 200
+        assert sim.json()["status"] == "emitted"
+    finally:
+        _cleanup_e2e_pg_rows(
+            stream_id=expected_stream_id,
+            tag_id=created_tag_id,
+            webhook_message_ids=created_webhook_ids,
+        )
 
 
 def test_cross_platform_windows_and_unix_support(tmp_path):
