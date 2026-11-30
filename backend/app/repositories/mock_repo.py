@@ -826,7 +826,7 @@ class MockRepository:
                 open_stream["ended_at"] = iso(effective_end)
                 open_stream["vod_status"] = "recorded"
                 stream_id = open_stream["stream_id"]
-                self._notifications[notification_id] = {"event_id": None, "stream_id": stream_id}
+                self._notifications[notification_id] = {"event_id": None, "stream_id": None}
                 return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
             raw_title = event.get("title")
             title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
@@ -844,7 +844,7 @@ class MockRepository:
                 if game_name is not None:
                     open_stream["stream_category"] = game_name
             stream_id = open_stream["stream_id"] if open_stream is not None else None
-            self._notifications[notification_id] = {"event_id": None, "stream_id": stream_id}
+            self._notifications[notification_id] = {"event_id": None, "stream_id": None}
             return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
         mapping = {
             "channel.chat.message": "message", "channel.follow": "follow", "channel.subscribe": "sub",

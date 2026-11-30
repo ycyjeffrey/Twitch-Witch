@@ -851,7 +851,12 @@ class DatabaseRepository:
         """, (notification_id, subscription_type)).fetchone()
         if not inserted:
             if subscription_type in STREAM_SUBSCRIPTIONS:
-                return {"status": "accepted", "duplicate": True, "event_id": None, "stream_id": None}
+                stream_id = None
+                if subscription_type == "stream.online":
+                    raw_id = event.get("id")
+                    if isinstance(raw_id, (str, int)) and not isinstance(raw_id, bool) and str(raw_id).strip():
+                        stream_id = str(raw_id).strip()
+                return {"status": "accepted", "duplicate": True, "event_id": None, "stream_id": stream_id}
             # At READ COMMITTED this statement sees the competing transaction after the insert waits.
             existing = conn.execute("SELECT event_id FROM event WHERE twitch_message_id = %s",
                                     (notification_id,)).fetchone()
