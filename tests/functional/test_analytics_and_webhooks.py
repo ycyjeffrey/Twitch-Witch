@@ -131,16 +131,15 @@ def test_analytics_validation_and_missing_entities(client, login_as):
     assert client.get("/api/analytics/overview", params={"broadcaster_id": "u_shroud", "period": "90d"}).status_code == 422
 
 
-def test_webhook_verification_returns_plain_challenge(client):
-    response = client.post("/api/webhooks/eventsub", headers={
-        "Twitch-Eventsub-Message-Type": "webhook_callback_verification",
-    }, json={"challenge": "verification-code", "subscription": {"type": "channel.follow"}})
+def test_webhook_verification_returns_plain_challenge(eventsub_post):
+    response = eventsub_post(
+        {"challenge": "verification-code", "subscription": {"type": "channel.follow"}},
+        message_type="webhook_callback_verification",
+    )
     assert response.status_code == 200
     assert response.text == "verification-code"
     assert response.headers["content-type"].startswith("text/plain")
-    assert client.post("/api/webhooks/eventsub", headers={
-        "Twitch-Eventsub-Message-Type": "webhook_callback_verification",
-    }, json={}).status_code == 400
+    assert eventsub_post({}, message_type="webhook_callback_verification").status_code == 400
 
 
 @pytest.mark.parametrize("subscription,event_type,extra", [
@@ -149,17 +148,16 @@ def test_webhook_verification_returns_plain_challenge(client):
     ("channel.subscription.gift", "gifting_sub", {"total": 7, "tier": "1000"}),
     ("channel.cheer", "cheer", {"bits": 123, "message": "Test cheer"}),
 ])
-def test_webhook_ingestion_deduplicates_and_is_searchable(client, login_as, token, subscription, event_type, extra):
+def test_webhook_ingestion_deduplicates_and_is_searchable(client, login_as, eventsub_post, token, subscription, event_type, extra):
     payload = {"subscription": {"type": subscription}, "event": {
         "broadcaster_user_id": "u_shroud", "user_id": "u_gamer99",
         "user_name": "Gamer99", "user_login": "gamer99", **extra,
     }}
-    headers = {"Twitch-Eventsub-Message-Id": token, "Twitch-Eventsub-Message-Type": "notification"}
-    first = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
+    first = eventsub_post(payload, message_id=token)
     assert first.status_code == 200
     event_id = first.json()["event_id"]
     assert first.json() == {"status": "accepted", "duplicate": False, "event_id": event_id, "stream_id": None}
-    second = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
+    second = eventsub_post(payload, message_id=token)
     assert second.json() == {"status": "accepted", "duplicate": True, "event_id": event_id, "stream_id": None}
     login_as("u_shroud")
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud",
@@ -178,11 +176,13 @@ def test_webhook_ingestion_deduplicates_and_is_searchable(client, login_as, toke
     ("channel.cheer", {"bits": 75}),
     ("channel.subscription.gift", {"total": 2, "tier": "1000"}),
 ])
-def test_anonymous_webhook_discards_user_identity(client, login_as, token, subscription, extra):
-    response = client.post("/api/webhooks/eventsub", headers={
-        "Twitch-Eventsub-Message-Id": token, "Twitch-Eventsub-Subscription-Type": subscription,
-    }, json={"event": {"broadcaster_user_id": "u_shroud", "user_id": "u_viewer1",
-                      "user_name": "Should not appear", "is_anonymous": True, **extra}})
+def test_anonymous_webhook_discards_user_identity(client, login_as, eventsub_post, token, subscription, extra):
+    response = eventsub_post(
+        {"event": {"broadcaster_user_id": "u_shroud", "user_id": "u_viewer1",
+                   "user_name": "Should not appear", "is_anonymous": True, **extra}},
+        message_id=token,
+        subscription_type=subscription,
+    )
     assert response.status_code == 200
     login_as("u_shroud")
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()["items"]
@@ -193,23 +193,37 @@ def test_anonymous_webhook_discards_user_identity(client, login_as, token, subsc
     assert event["event_id"] not in {item["event_id"] for item in viewer}
 
 
-def test_webhook_chat_with_new_user_and_body_notification_id(client, token):
+def test_webhook_chat_with_new_user_and_body_notification_id(client, monkeypatch, token):
+    # Test body.notification_id fallback when webhook signature enforcement is disabled (pure local dev)
+    for key in (
+        "TWITCH_WEBHOOK_SECRET",
+        "TWITCH_CLIENT_ID",
+        "TWITCH_CLIENT_SECRET",
+        "PUBLIC_BASE_URL",
+        "RAILWAY_PUBLIC_DOMAIN",
+    ):
+        monkeypatch.setenv(key, "")
+    get_settings.cache_clear()
     payload = {
         "notification_id": token, "subscription": {"type": "channel.chat.message"},
         "event": {"broadcaster_user_id": "u_shroud", "chatter_user_id": f"user-{token}",
                   "chatter_user_name": "New Chatter", "chatter_user_login": f"new_{token}",
                   "message_id": f"message-{token}", "message": {"text": token}},
     }
-    first = client.post("/api/webhooks/eventsub", json=payload)
-    assert first.status_code == 200
-    assert client.post("/api/webhooks/eventsub", json=payload).json()["duplicate"] is True
-    messages = client.get("/api/messages", params={"keyword": token}).json()
-    assert messages["total"] == 1
-    assert messages["items"][0]["user_name"] == "New Chatter"
+    try:
+        first = client.post("/api/webhooks/eventsub", json=payload)
+        assert first.status_code == 200
+        assert client.post("/api/webhooks/eventsub", json=payload).json()["duplicate"] is True
+        messages = client.get("/api/messages", params={"keyword": token}).json()
+        assert messages["total"] == 1
+        assert messages["items"][0]["user_name"] == "New Chatter"
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
 
 
 @pytest.mark.parametrize("event_type", ["message", "cheer", "sub", "follow", "gifting_sub"])
-def test_simulator_returns_persisted_event(client, login_as, emit, event_type):
+def test_eventsub_emit_returns_persisted_event(client, login_as, emit, event_type):
     event = emit(event_type)
     assert event["event_type"] == event_type and event["broadcaster_id"] == "u_shroud"
     if event_type == "message":
@@ -223,30 +237,60 @@ def test_simulator_returns_persisted_event(client, login_as, emit, event_type):
         assert event["event_id"] in {item["event_id"] for item in result.json()["items"]}
 
 
-def test_malformed_webhook_does_not_consume_dedup_id(client, token):
-    headers = {"Twitch-Eventsub-Message-Id": token, "Twitch-Eventsub-Subscription-Type": "channel.cheer"}
+def test_malformed_webhook_does_not_consume_dedup_id(eventsub_post, token):
     event = {"broadcaster_user_id": "u_shroud", "user_id": "u_viewer1", "bits": -1}
-    assert client.post("/api/webhooks/eventsub", headers=headers, json={"event": event}).status_code == 400
-    response = client.post("/api/webhooks/eventsub", headers=headers, json={"event": {**event, "bits": 10}})
+    assert eventsub_post(
+        {"event": event}, message_id=token, subscription_type="channel.cheer"
+    ).status_code == 400
+    response = eventsub_post(
+        {"event": {**event, "bits": 10}}, message_id=token, subscription_type="channel.cheer"
+    )
     assert response.status_code == 200 and response.json()["duplicate"] is False
-    assert client.post("/api/webhooks/eventsub", json={"subscription": {"type": "unsupported"}}).status_code == 400
-    assert client.post("/api/webhooks/eventsub", json={"event": {}}).status_code == 400
+    assert eventsub_post({"subscription": {"type": "unsupported"}}).status_code == 400
+    assert eventsub_post({"event": {}}).status_code == 400
 
 
-def test_missing_broadcaster_and_invalid_simulator_type(client):
-    assert client.post("/api/simulator/emit", json={"broadcaster_id": "missing", "event_type": "message"}).status_code == 404
-    assert client.post("/api/simulator/emit", json={"broadcaster_id": "u_shroud", "event_type": "unfollow"}).status_code == 422
-    assert client.post("/api/webhooks/eventsub", json={
-        "subscription": {"type": "channel.follow"}, "event": {"broadcaster_user_id": "missing", "user_id": "u_viewer1"},
+def test_simulator_endpoint_removed_and_missing_broadcaster_webhook(client, eventsub_post):
+    sim_resp = client.post("/api/simulator/emit", json={"broadcaster_id": "u_shroud", "event_type": "message"})
+    assert sim_resp.status_code in (404, 405)
+    assert eventsub_post({
+        "subscription": {"type": "channel.follow"},
+        "event": {"broadcaster_user_id": "missing", "user_id": "u_viewer1"},
     }).status_code == 404
 
 
-def test_concurrent_webhook_delivery_is_ingested_once(client, token):
+def test_unsigned_webhook_rejected_when_twitch_or_public_url_configured(client, monkeypatch):
+    payload = {
+        "subscription": {"type": "channel.follow"},
+        "event": {"broadcaster_user_id": "u_shroud", "user_id": "u_viewer1"},
+    }
+    try:
+        # Case 1: TWITCH_WEBHOOK_SECRET empty, TWITCH_CLIENT_ID + TWITCH_CLIENT_SECRET set -> 403
+        monkeypatch.setenv("TWITCH_WEBHOOK_SECRET", "")
+        monkeypatch.setenv("PUBLIC_BASE_URL", "")
+        monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "")
+        monkeypatch.setenv("TWITCH_CLIENT_ID", "cid_123")
+        monkeypatch.setenv("TWITCH_CLIENT_SECRET", "csec_456")
+        get_settings.cache_clear()
+        assert client.post("/api/webhooks/eventsub", json=payload).status_code == 403
+
+        # Case 2: TWITCH_WEBHOOK_SECRET empty, Twitch creds empty, PUBLIC_BASE_URL set -> 403
+        monkeypatch.setenv("TWITCH_CLIENT_ID", "")
+        monkeypatch.setenv("TWITCH_CLIENT_SECRET", "")
+        monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.up.railway.app")
+        get_settings.cache_clear()
+        assert client.post("/api/webhooks/eventsub", json=payload).status_code == 403
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+def test_concurrent_webhook_delivery_is_ingested_once(eventsub_post, token):
     payload = {"subscription": {"type": "channel.cheer"}, "event": {
         "broadcaster_user_id": "u_shroud", "user_id": "u_viewer1", "bits": 42,
     }}
     def deliver(_):
-        response = client.post("/api/webhooks/eventsub", headers={"Twitch-Eventsub-Message-Id": token}, json=payload)
+        response = eventsub_post(payload, message_id=token)
         assert response.status_code == 200
         return response.json()
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -255,24 +299,24 @@ def test_concurrent_webhook_delivery_is_ingested_once(client, token):
     assert len({result["event_id"] for result in results}) == 1
 
 
-def test_cross_channel_reply_rejected(client, chat, token):
+def test_cross_channel_reply_rejected(eventsub_post, chat, token):
     parent = chat(token, broadcaster_id="u_pokimane")
-    response = client.post("/api/webhooks/eventsub", headers={"Twitch-Eventsub-Message-Id": uuid4().hex}, json={
+    response = eventsub_post({
         "subscription": {"type": "channel.chat.message"},
         "event": {"broadcaster_user_id": "u_shroud", "chatter_user_id": "u_viewer1",
                   "message_id": f"reply-{token}", "message": {"text": "invalid cross-channel reply"},
                   "reply": {"parent_message_id": parent["message_id"]}},
-    })
+    }, message_id=uuid4().hex)
     assert response.status_code == 400
 
 
 @pytest.mark.parametrize("reply,expected", [({}, 400), ({"parent_message_id": "missing"}, 404)])
-def test_invalid_reply_cannot_reference_nonmessage_event(client, token, reply, expected):
-    response = client.post("/api/webhooks/eventsub", headers={"Twitch-Eventsub-Message-Id": token}, json={
+def test_invalid_reply_cannot_reference_nonmessage_event(eventsub_post, token, reply, expected):
+    response = eventsub_post({
         "subscription": {"type": "channel.chat.message"},
         "event": {"broadcaster_user_id": "u_shroud", "chatter_user_id": "u_viewer1",
                   "message_id": f"reply-{token}", "message": {"text": "invalid reply"}, "reply": reply},
-    })
+    }, message_id=token)
     assert response.status_code == expected
 
 
@@ -298,17 +342,12 @@ def test_global_search_logs_all_matching_channels_before_pagination(client, logi
     assert token not in {row["keyword"] for row in unrelated["trending_searches"]}
 
 
-def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(client, login_as, token):
+def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(client, login_as, eventsub_post, token):
     started_at = "2026-11-29T10:00:00Z"
     stream_id = f"st_online_{token}"
     default_id = f"st_default_{token}"
     msg_online = f"msg_online_{token}"
     msg_default = f"msg_default_{token}"
-    headers = {
-        "Twitch-Eventsub-Message-Id": msg_online,
-        "Twitch-Eventsub-Message-Type": "notification",
-        "Twitch-Eventsub-Subscription-Type": "stream.online",
-    }
     payload = {
         "event": {
             "id": stream_id,
@@ -319,7 +358,7 @@ def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(cli
         },
     }
     try:
-        first = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
+        first = eventsub_post(payload, message_id=msg_online, subscription_type="stream.online")
         assert first.status_code == 200
         assert first.json() == {
             "status": "accepted",
@@ -329,7 +368,7 @@ def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(cli
         }
 
         # Duplicate Twitch-Eventsub-Message-Id returns duplicate=True cleanly (200, no 409)
-        duplicate = client.post("/api/webhooks/eventsub", headers=headers, json=payload)
+        duplicate = eventsub_post(payload, message_id=msg_online, subscription_type="stream.online")
         assert duplicate.status_code == 200
         assert duplicate.json() == {
             "status": "accepted",
@@ -339,14 +378,10 @@ def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(cli
         }
 
         # Fallback defaults when title and game_name are omitted
-        default_resp = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Message-Id": msg_default,
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Subscription-Type": "stream.online",
-            },
-            json={"event": {"id": default_id, "broadcaster_user_id": "u_xqc"}},
+        default_resp = eventsub_post(
+            {"event": {"id": default_id, "broadcaster_user_id": "u_xqc"}},
+            message_id=msg_default,
+            subscription_type="stream.online",
         )
         assert default_resp.status_code == 200
         assert default_resp.json() == {
@@ -378,7 +413,7 @@ def test_webhook_stream_online_creates_stream_with_fields_defaults_and_dedup(cli
         )
 
 
-def test_webhook_stream_online_enriches_from_helix_when_configured(client, login_as, monkeypatch, token):
+def test_webhook_stream_online_enriches_from_helix_when_configured(client, login_as, eventsub_post, monkeypatch, token):
     monkeypatch.setenv("TWITCH_CLIENT_ID", "helix_client_id")
     monkeypatch.setenv("TWITCH_CLIENT_SECRET", "helix_client_secret")
     get_settings.cache_clear()
@@ -406,14 +441,10 @@ def test_webhook_stream_online_enriches_from_helix_when_configured(client, login
     stream_id = f"st_helix_{token}"
     msg_helix = f"msg_helix_{token}"
     try:
-        response = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Message-Id": msg_helix,
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Subscription-Type": "stream.online",
-            },
-            json={"event": {"id": stream_id, "broadcaster_user_id": "u_xqc"}},
+        response = eventsub_post(
+            {"event": {"id": stream_id, "broadcaster_user_id": "u_xqc"}},
+            message_id=msg_helix,
+            subscription_type="stream.online",
         )
         assert response.status_code == 200
         assert response.json() == {
@@ -431,12 +462,11 @@ def test_webhook_stream_online_enriches_from_helix_when_configured(client, login
     finally:
         _cleanup_streams_and_webhooks(stream_ids=(stream_id,), message_ids=(msg_helix,))
         eventsub_service._app_token_cache.clear()
-        monkeypatch.delenv("TWITCH_CLIENT_ID", raising=False)
-        monkeypatch.delenv("TWITCH_CLIENT_SECRET", raising=False)
+        monkeypatch.undo()
         get_settings.cache_clear()
 
 
-def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, token):
+def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, eventsub_post, token):
     stream_id = f"st_life_{token}"
     msg_offline_none = f"msg_offline_none_{token}"
     msg_life_on = f"msg_life_on_{token}"
@@ -445,14 +475,10 @@ def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, t
     _cleanup_streams_and_webhooks(clear_xqc_test_streams=True)
     try:
         # stream.offline when no open stream exists still returns 200 accepted with stream_id=None
-        no_open = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Message-Id": msg_offline_none,
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Subscription-Type": "stream.offline",
-            },
-            json={"event": {"broadcaster_user_id": "u_xqc"}},
+        no_open = eventsub_post(
+            {"event": {"broadcaster_user_id": "u_xqc"}},
+            message_id=msg_offline_none,
+            subscription_type="stream.offline",
         )
         assert no_open.status_code == 200
         assert no_open.json() == {
@@ -464,14 +490,8 @@ def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, t
 
         # Open a stream via stream.online
         started_at = "2026-11-29T12:00:00Z"
-        online = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Message-Id": msg_life_on,
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Subscription-Type": "stream.online",
-            },
-            json={
+        online = eventsub_post(
+            {
                 "event": {
                     "id": stream_id,
                     "broadcaster_user_id": "u_xqc",
@@ -480,24 +500,22 @@ def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, t
                     "game_name": "Just Chatting",
                 },
             },
+            message_id=msg_life_on,
+            subscription_type="stream.online",
         )
         assert online.status_code == 200
 
         # channel.update updates open stream's title and category_name
-        update = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Message-Id": msg_life_upd,
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Subscription-Type": "channel.update",
-            },
-            json={
+        update = eventsub_post(
+            {
                 "event": {
                     "broadcaster_user_id": "u_xqc",
                     "title": "Updated Ranked Grind",
                     "category_name": "VALORANT",
                 },
             },
+            message_id=msg_life_upd,
+            subscription_type="channel.update",
         )
         assert update.status_code == 200
         assert update.json() == {
@@ -517,18 +535,13 @@ def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, t
         assert updated_stream["ended_at"] is None
 
         # stream.offline with an earlier timestamp clamps ended_at >= started_at
-        offline_headers = {
-            "Twitch-Eventsub-Message-Id": msg_life_off,
-            "Twitch-Eventsub-Message-Type": "notification",
-            "Twitch-Eventsub-Subscription-Type": "stream.offline",
-        }
         offline_payload = {
             "event": {
                 "broadcaster_user_id": "u_xqc",
                 "ended_at": "2026-11-29T11:30:00Z",
             },
         }
-        offline = client.post("/api/webhooks/eventsub", headers=offline_headers, json=offline_payload)
+        offline = eventsub_post(offline_payload, message_id=msg_life_off, subscription_type="stream.offline")
         assert offline.status_code == 200
         assert offline.json() == {
             "status": "accepted",
@@ -538,7 +551,7 @@ def test_webhook_channel_update_and_stream_offline_lifecycle(client, login_as, t
         }
 
         # Duplicate stream.offline returns duplicate=True cleanly
-        offline_dup = client.post("/api/webhooks/eventsub", headers=offline_headers, json=offline_payload)
+        offline_dup = eventsub_post(offline_payload, message_id=msg_life_off, subscription_type="stream.offline")
         assert offline_dup.status_code == 200
         assert offline_dup.json() == {
             "status": "accepted",

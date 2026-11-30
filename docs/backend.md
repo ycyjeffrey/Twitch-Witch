@@ -65,12 +65,12 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | `TWITCH_CLIENT_SECRET` | 空字串；Twitch Developer App Client Secret |
 | `TWITCH_REDIRECT_URI` | 本機預設 `http://localhost:8000/api/auth/twitch/callback`；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>/api/auth/twitch/callback`（選用覆寫） |
 | `TWITCH_LOGIN_SCOPES` | 空字串 `""`；Tier 2 一般登入（`GET /api/auth/twitch/login`）請求之 OAuth Scopes，預設不請求任何 EventSub 權限 |
-| `TWITCH_BROADCASTER_SCOPES` | `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`；Tier 3 實況主授權（`GET /api/auth/twitch/authorize-broadcaster`）請求之 EventSub 權限（未設定時會退回讀取舊版 `TWITCH_OAUTH_SCOPES`） |
+| `TWITCH_BROADCASTER_SCOPES` | `user:read:chat user:bot channel:bot moderator:read:followers channel:read:subscriptions bits:read`；Tier 3 實況主授權（`GET /api/auth/twitch/authorize-broadcaster`）請求之 EventSub 權限（未設定時會退回讀取舊版 `TWITCH_OAUTH_SCOPES`） |
 | `FRONTEND_URL` | 本機預設 `http://localhost:5173`；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>`（選用覆寫） |
 | `EVENTSUB_CALLBACK_URL` | 本機預設空字串；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>/api/webhooks/eventsub`（僅公開 `https://` 網址時於實況主授權後自動註冊 9 類 EventSub 訂閱） |
-| `TWITCH_WEBHOOK_SECRET` | EventSub Webhook HMAC-SHA256 驗證金鑰；於 Railway 環境未手動指定時自動由 `AUTH_SECRET` 衍生（選用覆寫） |
+| `TWITCH_WEBHOOK_SECRET` | EventSub Webhook HMAC-SHA256 驗證金鑰；只要設定 `TWITCH_WEBHOOK_SECRET`、`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET` 或 `PUBLIC_BASE_URL` 任一項，即自動強制驗證 EventSub HMAC-SHA256 簽章（未手動指定時自動退回使用由 `AUTH_SECRET` 衍生之金鑰） |
 | `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰；正式環境務必設為高強度隨機字串） |
-| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`，開啟 `allow_credentials=True` 以傳遞 HttpOnly Cookie） |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`；攜帶 Cookie 憑證的跨來源請求必須明確指定允許 Origin，若設為萬用字元 `*` 則自動停用 `allow_credentials`） |
 
 ### 單容器 SPA 靜態檔案託管與 Railway 部署
 
@@ -154,13 +154,12 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/analytics/top-interactors` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；`period` 互動排行榜 |
 | GET | `/analytics/behavior-insights` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；熱搜與熱門對話 |
 | POST | `/webhooks/eventsub` | EventSub 通知、驗證與去重 |
-| POST | `/simulator/emit` | 後端測試輔助端點，產生並寫入模擬事件（前端無 Simulator UI） |
 
 相容別名 `/analytics/interactions` 與 `/analytics/streams/{stream_id}/timeline` 分別對應 `/analytics/behavior-insights` 與 `/analytics/stream-timeline/{stream_id}`，回應相同。
 
 ### 回應與錯誤慣例
 
-- 成功查詢與更新、收藏操作、登出、Webhook、測試事件端點：`200`。
+- 成功查詢與更新、收藏操作、登出、Webhook：`200`。
 - 建立關鍵字及標籤：`201`。
 - OAuth 登入與回呼重導向：`302`。
 - 找不到使用者、頻道、訊息、事件、場次或標籤：`404`；其他使用者的關鍵字亦回傳 `404`。
@@ -202,7 +201,7 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 - 每次非空白關鍵字查詢寫入搜尋紀錄；全站搜尋歸入有命中結果的頻道。每次成功查看對話記錄根節點及焦點節點；熱門對話以根節點彙總，熱搜／熱門對話各回傳前十名。
 - 時間軸包含空區間；高光分數為「訊息數＋回覆數＋Bits／100＋新訂閱數×3＋新追隨數」，達峰值 80% 且非零標為高光。互動榜分數為「訊息數＋收到回覆數×2＋Bits 每滿 100 的點數＋贈訂數×5」。
 
-## EventSub 與後端測試輔助端點
+## EventSub Webhook
 
 Webhook 支援 9 類訂閱：
 
@@ -223,7 +222,7 @@ Webhook 支援 9 類訂閱：
 - `notification`：寫入對應 PostgreSQL 事件表，或依 `stream.online`／`stream.offline`／`channel.update` 自動建立、結束、更新 `stream` 場次紀錄。
 - `revocation`：確認接收並記錄 Twitch 撤銷訂閱通知（例如權限遭使用者移除或回呼連續失敗）。
 
-當設定 `TWITCH_WEBHOOK_SECRET`（或於 Railway 公開 HTTPS 環境自動衍生）且請求包含 Twitch EventSub 標頭時，端點會使用 `Twitch-Eventsub-Message-Id + Twitch-Eventsub-Message-Timestamp + raw_body` 驗證 **HMAC-SHA256** 簽章（`Twitch-Eventsub-Message-Signature`）與時間戳有效性，簽章不符回傳 `403`。
+只要已設定 `TWITCH_WEBHOOK_SECRET`、Twitch OAuth 憑證（`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`）或 `PUBLIC_BASE_URL` 任一項，端點即會強制使用 `Twitch-Eventsub-Message-Id + Twitch-Eventsub-Message-Timestamp + raw_body` 驗證 **HMAC-SHA256** 簽章（`Twitch-Eventsub-Message-Signature`）與時間戳有效性（未手動指定 `TWITCH_WEBHOOK_SECRET` 時自動退回使用由 `AUTH_SECRET` 衍生之金鑰），缺少標頭或簽章不符一律回傳 `403`。
 
 通知以 `Twitch-Eventsub-Message-Id` 優先，否則使用 body 的 `notification_id` 去重。兩者皆未提供時產生新識別碼，因此無法辨識重送。成功寫入才記錄去重鍵，無效事件不會消耗識別碼；重送及併行重送都回傳原本的結果。`WebhookResult` 包含選填的 `event_id`（互動事件通知）與 `stream_id`（場次生命週期通知）：
 
@@ -233,15 +232,7 @@ Webhook 支援 9 類訂閱：
 
 未知發言者會建立平台使用者；頻道必須已存在。聊天使用 Twitch 的 `message.text`、`message_id`、`chatter_user_id` 等欄位；回覆以 `reply.parent_message_id` 對應已儲存訊息，找不到父訊息回傳 `404`，不同頻道回傳 `400`。於公開 HTTPS 環境（如 Railway）透過 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster` → callback）授權實況主權限時，後端會自動呼叫 Twitch Helix EventSub API 為該實況主建立上述 9 類 Webhook 訂閱，亦可透過 `POST /api/auth/eventsub/sync`（須已登入且 `is_broadcaster = TRUE`）手動重新同步；呼叫 `POST /api/auth/broadcaster/revoke` 時會盡力（best-effort）取消上述訂閱並將 `is_broadcaster` 設回 `FALSE`。
 
-`POST /api/simulator/emit` 為後端測試輔助端點（前端側邊欄已移除 EventSub Simulator UI），與 Webhook 共用同一條寫入流程，可供自動化測試或 `curl`／Python 腳本快速注入即時事件，並立即反映在訊息搜尋、事件查詢、關鍵字計數、場次摘要及分析中：
-
-```bash
-curl -X POST http://localhost:8000/api/simulator/emit \
-  -H 'Content-Type: application/json' \
-  -d '{"broadcaster_id":"u_shroud","event_type":"cheer"}'
-```
-
-回傳 `{"status":"emitted","event":{...}}`。允許 `message`、`cheer`、`sub`、`follow`、`gifting_sub`；使用 `u_viewer1` 作為模擬發起者。
+EventSub 測試與即時事件寫入驗證皆直接使用簽章之 `POST /api/webhooks/eventsub` 端點。
 
 ## 功能測試與資料庫整合
 
@@ -268,6 +259,6 @@ curl -X POST http://localhost:8000/api/simulator/emit \
 
 `conftest.py` 使用 `TestClient(app)`，**只有 `DATA_BACKEND=mock` 才呼叫 `reset()`**。測試主體不讀取 Repository 私有資料、SQL 或 MongoDB，新增資料均經 HTTP；採唯一測試名稱，避免與先前測試的關鍵字／標籤衝突。測試會產生永久事件，請只對專用測試資料庫執行；資料庫應預先載入上述 anchor 使用者、場次、標籤與對話樹。
 
-PostgreSQL／MongoDB `Repository` 已完整實作相同契約，預設即以 `DATA_BACKEND=database`（或 `db`）執行，保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 原子去重與 MongoDB 行為紀錄。Seed 的歷史時間固定在 2026 年 10–11 月；日期範圍外的儀表板可能為零，可透過 `POST /api/webhooks/eventsub` 或 `POST /api/simulator/emit` 寫入即時資料。
+PostgreSQL／MongoDB `Repository` 已完整實作相同契約，預設即以 `DATA_BACKEND=database`（或 `db`）執行，保留收藏軟狀態、唯一約束、同頻道複合外鍵／驗證、版本鎖、EventSub 原子去重與 MongoDB 行為紀錄。Seed 的歷史時間固定在 2026 年 10–11 月；日期範圍外的儀表板可能為零，可透過簽章之 `POST /api/webhooks/eventsub` 寫入即時資料。
 
 `.venv/`、`.pytest_cache/` 與 `__pycache__/` 已由既有 `.gitignore` 排除，不納入提交。

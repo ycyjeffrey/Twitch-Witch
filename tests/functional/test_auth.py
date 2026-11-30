@@ -227,6 +227,8 @@ def test_default_oauth_scopes_include_eventsub_scopes(monkeypatch):
     scopes = set(get_settings().twitch_broadcaster_scopes.split())
     assert {
         "user:read:chat",
+        "user:bot",
+        "channel:bot",
         "moderator:read:followers",
         "channel:read:subscriptions",
         "bits:read",
@@ -299,6 +301,8 @@ def test_authorize_broadcaster_requires_login_and_requests_eventsub_scopes(clien
         scopes = set(query["scope"][0].split())
         assert {
             "user:read:chat",
+            "user:bot",
+            "channel:bot",
             "moderator:read:followers",
             "channel:read:subscriptions",
             "bits:read",

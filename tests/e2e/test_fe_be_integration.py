@@ -1,6 +1,9 @@
 """Phase 4 Frontend <-> Backend contract & CORS integration tests."""
 
 import configparser
+import hashlib
+import hmac
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +18,35 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.deps import SESSION_COOKIE, get_repo, sign_token
 from app.main import app
+
+
+def _post_signed_eventsub(
+    client: TestClient,
+    payload: dict,
+    *,
+    message_id: str | None = None,
+    message_type: str | None = "notification",
+    subscription_type: str | None = None,
+    timestamp: str = "2026-11-30T12:00:00Z",
+):
+    msg_id = message_id or uuid4().hex
+    raw_body = json.dumps(payload).encode("utf-8")
+    signature = "sha256=" + hmac.new(
+        get_settings().effective_webhook_secret.encode("utf-8"),
+        (msg_id + timestamp).encode("utf-8") + raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "Twitch-Eventsub-Message-Id": msg_id,
+        "Twitch-Eventsub-Message-Timestamp": timestamp,
+        "Twitch-Eventsub-Message-Signature": signature,
+    }
+    if message_type is not None:
+        headers["Twitch-Eventsub-Message-Type"] = message_type
+    if subscription_type is not None:
+        headers["Twitch-Eventsub-Subscription-Type"] = subscription_type
+    return client.post("/api/webhooks/eventsub", content=raw_body, headers=headers)
 
 
 _SEEDED_BROADCASTERS = ("u_shroud", "u_pokimane", "u_xqc")
@@ -511,14 +543,9 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
     created_webhook_ids: list[str] = []
     try:
         created_webhook_ids.append(online_msg_id)
-        st_online = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Subscription-Type": "stream.online",
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Message-Id": online_msg_id,
-            },
-            json={
+        st_online = _post_signed_eventsub(
+            client,
+            {
                 "event": {
                     "id": expected_stream_id,
                     "broadcaster_user_id": broadcaster_id,
@@ -526,6 +553,8 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
                     "game_name": "Valorant",
                 },
             },
+            message_id=online_msg_id,
+            subscription_type="stream.online",
         )
         assert st_online.status_code == 200
         assert st_online.json()["status"] == "accepted"
@@ -584,19 +613,16 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
         assert all(s["stream_id"] != stream_id for s in after_detach.json()["items"])
 
         created_webhook_ids.append(offline_msg_id)
-        st_offline = client.post(
-            "/api/webhooks/eventsub",
-            headers={
-                "Twitch-Eventsub-Subscription-Type": "stream.offline",
-                "Twitch-Eventsub-Message-Type": "notification",
-                "Twitch-Eventsub-Message-Id": offline_msg_id,
-            },
-            json={
+        st_offline = _post_signed_eventsub(
+            client,
+            {
                 "event": {
                     "broadcaster_user_id": broadcaster_id,
                     "ended_at": datetime.now(timezone.utc).isoformat(),
                 },
             },
+            message_id=offline_msg_id,
+            subscription_type="stream.offline",
         )
         assert st_offline.status_code == 200
         assert st_offline.json()["stream_id"] == stream_id
@@ -618,10 +644,9 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
         assert client.get("/api/analytics/behavior-insights", params={"broadcaster_id": broadcaster_id}).status_code == 200
         assert client.get(f"/api/analytics/stream-timeline/{stream_id}").status_code == 200
 
-        # 7. Sidebar EventSub Simulator
+        # 7. Simulator endpoint removed (replaced by signed EventSub webhooks)
         sim = client.post("/api/simulator/emit", json={"broadcaster_id": broadcaster_id, "event_type": "cheer"})
-        assert sim.status_code == 200
-        assert sim.json()["status"] == "emitted"
+        assert sim.status_code in (404, 405)
     finally:
         _cleanup_e2e_pg_rows(
             stream_id=expected_stream_id,

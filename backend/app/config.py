@@ -17,7 +17,7 @@ DEFAULT_MONGO_URL = "mongodb://localhost:27017"
 DEFAULT_FRONTEND_URL = "http://localhost:5173"
 DEFAULT_TWITCH_REDIRECT_URI = "http://localhost:8000/api/auth/twitch/callback"
 DEFAULT_BROADCASTER_SCOPES = (
-    "user:read:chat moderator:read:followers channel:read:subscriptions bits:read"
+    "user:read:chat user:bot channel:bot moderator:read:followers channel:read:subscriptions bits:read"
 )
 DEFAULT_TWITCH_OAUTH_SCOPES = DEFAULT_BROADCASTER_SCOPES
 DEFAULT_AUTH_SECRET = "twitch-witch-dev-secret-change-in-prod"
@@ -58,7 +58,11 @@ class Settings(BaseModel):
 
     @property
     def webhook_signature_required(self) -> bool:
-        return bool(self.twitch_webhook_secret.strip())
+        return bool(
+            self.twitch_webhook_secret.strip()
+            or self.twitch_configured
+            or self.public_base_url.strip()
+        )
 
 
 @lru_cache

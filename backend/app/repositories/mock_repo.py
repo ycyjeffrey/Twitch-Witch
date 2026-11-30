@@ -930,24 +930,3 @@ class MockRepository:
         stored.update(details)
         self._notifications[notification_id] = {"event_id": event_id, "stream_id": None}
         return {"status": "accepted", "duplicate": False, "event_id": event_id, "stream_id": None}
-
-    @locked
-    def simulate(self, broadcaster_id, event_type):
-        self._require_user(broadcaster_id, broadcaster=True)
-        subscription = {
-            "message": "channel.chat.message", "follow": "channel.follow", "sub": "channel.subscribe",
-            "gifting_sub": "channel.subscription.gift", "cheer": "channel.cheer",
-        }[event_type]
-        token = uuid4().hex
-        event = {
-            "broadcaster_user_id": broadcaster_id, "user_id": "u_viewer1",
-            "user_name": "ViewerOne", "user_login": "viewer1",
-            "chatter_user_id": "u_viewer1", "chatter_user_name": "ViewerOne", "chatter_user_login": "viewer1",
-            "message_id": f"sim_{token}",
-            "message": {"text": "GG! A simulated clutch moment."} if event_type == "message" else "Great stream!",
-            "bits": 100, "total": 5, "tier": "1000", "is_anonymous": False,
-        }
-        result = self.ingest(f"sim_{token}", subscription, event)
-        stored = self._events[result["event_id"]]
-        stored["event_source"] = "simulator"
-        return {"status": "emitted", "event": stored}

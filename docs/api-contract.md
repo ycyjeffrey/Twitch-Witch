@@ -58,7 +58,7 @@
   - **站台維運者 vs. 造訪使用者／實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的使用者與實況主皆無須設定環境變數即可直接登入與授權。
 - **`GET /api/auth/twitch/authorize-broadcaster`**（Tier 3 實況主授權）
   - 需先登入（有效 `tw_session` Cookie）；未登入時重導向至 `${FRONTEND_URL}/?auth_error=login_required`。
-  - 產生簽章防偽 `state`（`intent = "broadcaster_authorize"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`，固定帶入 `force_verify=true`（確保重新授權時 Twitch 必然提示同意畫面）並請求 `TWITCH_BROADCASTER_SCOPES`（預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`，未設定時退回 `TWITCH_OAUTH_SCOPES`）。
+  - 產生簽章防偽 `state`（`intent = "broadcaster_authorize"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`，固定帶入 `force_verify=true`（確保重新授權時 Twitch 必然提示同意畫面）並請求 `TWITCH_BROADCASTER_SCOPES`（預設 `user:read:chat user:bot channel:bot moderator:read:followers channel:read:subscriptions bits:read`，未設定時退回 `TWITCH_OAUTH_SCOPES`）。
 - **`GET /api/auth/twitch/callback`**
   - 驗證 `state`、向 Twitch 交換 Access Token、透過 Helix `/users` 取得使用者資料並簽發簽章 `HttpOnly` `tw_session` Cookie（於伺服器可驗證之 payload 中保存 `login_token`／`broadcaster_token`，不暴露給前端 JS）：
     - 若 `intent == "login"`：upsert 至 `users` 時**保留既有 `is_broadcaster` 狀態**（新使用者預設為 `FALSE`，已授權實況主再次登入仍維持 `TRUE` 無須重複授權），保存 `login_token`，並重導向至 `${FRONTEND_URL}/?auth=success`。
@@ -286,10 +286,10 @@
 - **`GET /api/analytics/behavior-insights?broadcaster_id={id}`**（延伸互動分析 4：MongoDB 觀眾行為分析）
   - 透過 MongoDB Aggregation 統計熱搜關鍵字排行與最常被點閱回顧的對話串（Hot Threads）。
 
-### 2.9 EventSub Webhook 與後端測試事件端點
+### 2.9 EventSub Webhook 端點
 - **`POST /api/webhooks/eventsub`** — 接收標準格式 Twitch EventSub Webhook 請求（支援 9 類訂閱：`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online` v1、`stream.offline` v1、`channel.update` v2）：
-  - 當已設定 `TWITCH_WEBHOOK_SECRET`（或於公開 HTTPS / Railway 環境自動推導）且請求帶入 EventSub 標頭時，強制執行 **HMAC-SHA256** 簽章驗證（`Twitch-Eventsub-Message-Signature` 與防重放時間戳驗證），簽章不符回傳 `403`。
+  - 只要已設定 `TWITCH_WEBHOOK_SECRET`、Twitch OAuth 憑證（`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`）或 `PUBLIC_BASE_URL`（例如 Railway 公開 HTTPS 網域）任一項，即強制執行 **HMAC-SHA256** 簽章驗證（`Twitch-Eventsub-Message-Signature` 與防重放時間戳驗證；未手動指定 `TWITCH_WEBHOOK_SECRET` 時自動退回使用由 `AUTH_SECRET` 衍生之密鑰），缺少標頭或簽章不符一律回傳 `403`。
   - 支援 `webhook_callback_verification`（以 `text/plain` 回傳 `challenge`）、`notification`（透過 `Twitch-Eventsub-Message-Id`／`notification_id` 冪等去重寫入），以及 `revocation`（回傳 `204`／`200` 確認接收並記錄撤銷狀態）。
   - 場次生命週期事件處理：`stream.online`（v1）會在開台通知缺少標題或分類時呼叫 Twitch Helix `/helix/channels` 補齊資訊並自動建立 `stream` 紀錄；`channel.update`（v2）自動更新進行中場次的標題與分類；`stream.offline`（v1）自動將進行中場次標記為已結束（寫入 `ended_at`）。
   - **`WebhookResult` 回應結構**：`{ "status": "accepted", "duplicate": false, "event_id": "ev_..." | null, "stream_id": "st_..." | null }`（`event_id` 與 `stream_id` 皆為選填欄位；互動事件通知回傳 `event_id`，直播場次生命週期通知回傳 `stream_id`）。
-- **`POST /api/simulator/emit`** — 後端測試輔助端點，供自動化測試、壓測或 `curl`／Python 腳本寫入模擬事件（`message`、`cheer`、`follow`、`sub`、`gifting_sub`）；前端側邊欄已移除 Simulator UI。
+  - EventSub 事件測試與壓測請直接使用簽章之 `POST /api/webhooks/eventsub` 端點。

@@ -427,21 +427,3 @@ class WebhookResult(BaseModel):
     duplicate: bool
     event_id: EntityId | None = None
     stream_id: EntityId | None = None
-
-
-class SimulatorRequest(RequestModel):
-    broadcaster_id: str
-    event_type: Literal["message", "cheer", "sub", "follow", "gifting_sub"]
-
-
-class SimulatorEvent(EventSummary):
-    is_anonymous: bool
-    message: str | None = None
-    bits: int | None = None
-    tier: Literal["1000", "2000", "3000"] | None = None
-    gift_total: int | None = None
-
-
-class SimulatorResponse(BaseModel):
-    status: Literal["emitted"]
-    event: SimulatorEvent
