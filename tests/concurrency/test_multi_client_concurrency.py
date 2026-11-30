@@ -2,6 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import hashlib
+import hmac
+import json
 import os
 from threading import Barrier
 import time
@@ -17,6 +20,35 @@ from app.config import get_settings
 from app.deps import SESSION_COOKIE, sign_token
 from app.main import app
 from app.db import get_mongo_client, get_pg_pool
+
+
+def _post_signed_eventsub(
+    client: TestClient,
+    payload: dict,
+    *,
+    message_id: str | None = None,
+    message_type: str | None = "notification",
+    subscription_type: str | None = None,
+    timestamp: str = "2026-11-30T12:00:00Z",
+):
+    msg_id = message_id or uuid4().hex
+    raw_body = json.dumps(payload).encode("utf-8")
+    signature = "sha256=" + hmac.new(
+        get_settings().effective_webhook_secret.encode("utf-8"),
+        (msg_id + timestamp).encode("utf-8") + raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "Twitch-Eventsub-Message-Id": msg_id,
+        "Twitch-Eventsub-Message-Timestamp": timestamp,
+        "Twitch-Eventsub-Message-Signature": signature,
+    }
+    if message_type is not None:
+        headers["Twitch-Eventsub-Message-Type"] = message_type
+    if subscription_type is not None:
+        headers["Twitch-Eventsub-Subscription-Type"] = subscription_type
+    return client.post("/api/webhooks/eventsub", content=raw_body, headers=headers)
 
 
 def _set_session_cookie(client: TestClient, user_id: str) -> None:
@@ -98,14 +130,9 @@ def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(client
     for worker in workers:
         _set_session_cookie(worker, "u_shroud")
     msg_id = f"msg_{token}"
-    stream_resp = control.post(
-        "/api/webhooks/eventsub",
-        headers={
-            "Twitch-Eventsub-Subscription-Type": "stream.online",
-            "Twitch-Eventsub-Message-Type": "notification",
-            "Twitch-Eventsub-Message-Id": msg_id,
-        },
-        json={
+    stream_resp = _post_signed_eventsub(
+        control,
+        {
             "event": {
                 "id": f"st_{token}",
                 "broadcaster_user_id": "u_shroud",
@@ -113,6 +140,8 @@ def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(client
                 "game_name": "Just Chatting",
             },
         },
+        message_id=msg_id,
+        subscription_type="stream.online",
     )
     assert stream_resp.status_code == 200
     stream_id = stream_resp.json()["stream_id"]
@@ -149,13 +178,26 @@ def test_concurrent_stream_tag_attach_detach_serializes_without_deadlocks(client
         pg.execute("DELETE FROM webhook_message WHERE twitch_message_id = %s", (msg_id,))
 
 
-def test_eight_concurrent_collection_upserts_store_one_bookmark(clients):
+def test_eight_concurrent_collection_upserts_store_one_bookmark(clients, token):
     control, workers, pg = clients
     for worker in workers:
         _set_session_cookie(worker, "u_viewer1")
-    event_id = control.post("/api/simulator/emit", json={
-        "broadcaster_id": "u_shroud", "event_type": "message",
-    }).json()["event"]["event_id"]
+    event_resp = _post_signed_eventsub(
+        control,
+        {
+            "subscription": {"type": "channel.chat.message"},
+            "event": {
+                "broadcaster_user_id": "u_shroud",
+                "chatter_user_id": "u_viewer1",
+                "chatter_user_name": "Viewer1",
+                "chatter_user_login": "viewer1",
+                "message_id": f"msg_col_{token}",
+                "message": {"text": f"Concurrent bookmark test {token}"},
+            },
+        },
+    )
+    assert event_resp.status_code == 200, event_resp.text
+    event_id = event_resp.json()["event_id"]
     try:
         responses = race(workers, 8, lambda client, _: client.post(
             "/api/collections", json={"user_id": "u_viewer1", "event_id": event_id},
@@ -206,8 +248,8 @@ def test_eight_duplicate_webhooks_commit_one_event_and_unknown_actor(clients, to
         "message_id": f"chat_{token}", "message": {"text": "Duplicate delivery test"},
     }}
     try:
-        responses = race(workers, 8, lambda client, _: client.post(
-            "/api/webhooks/eventsub", headers={"Twitch-Eventsub-Message-Id": token}, json=payload,
+        responses = race(workers, 8, lambda client, _: _post_signed_eventsub(
+            client, payload, message_id=token,
         ))
         assert all(response.status_code == 200 for response in responses)
         bodies = [response.json() for response in responses]
@@ -229,20 +271,19 @@ def test_eight_duplicate_webhooks_commit_one_event_and_unknown_actor(clients, to
 def test_invalid_subtype_rolls_back_notification_actor_and_event(clients, token):
     control, _, pg = clients
     user_id = f"rollback_{token}"
-    headers = {"Twitch-Eventsub-Message-Id": token}
     payload = {"subscription": {"type": "channel.cheer"}, "event": {
         "broadcaster_user_id": "u_shroud", "user_id": user_id, "bits": -1,
     }}
     try:
-        assert control.post("/api/webhooks/eventsub", headers=headers, json=payload).status_code == 400
+        assert _post_signed_eventsub(control, payload, message_id=token).status_code == 400
         assert pg.execute("SELECT COUNT(*) FROM users WHERE user_id = %s", (user_id,)).fetchone()[0] == 0
         assert pg.execute("SELECT COUNT(*) FROM event WHERE twitch_message_id = %s", (token,)).fetchone()[0] == 0
         assert pg.execute("SELECT COUNT(*) FROM webhook_message WHERE twitch_message_id = %s",
                           (token,)).fetchone()[0] == 0
         payload["event"]["bits"] = 10
-        response = control.post("/api/webhooks/eventsub", headers=headers, json=payload)
+        response = _post_signed_eventsub(control, payload, message_id=token)
         assert response.status_code == 200 and response.json()["duplicate"] is False
-        assert control.post("/api/webhooks/eventsub", headers=headers, json=payload).json()["duplicate"] is True
+        assert _post_signed_eventsub(control, payload, message_id=token).json()["duplicate"] is True
     finally:
         pg.execute("DELETE FROM event WHERE twitch_message_id = %s", (token,))
         pg.execute("DELETE FROM webhook_message WHERE twitch_message_id = %s", (token,))

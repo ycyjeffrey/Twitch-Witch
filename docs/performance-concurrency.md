@@ -78,7 +78,7 @@ Dashboard／Overview 的多個彙總查詢使用 **REPEATABLE READ READ ONLY**�
 | 更新 Tag | tag `FOR UPDATE` + `expected_updated_at` 比較 + DB 更新時間觸發器 | 同時編輯造成 lost update |
 | 場次套用／移除 Tag | 先 stream `FOR UPDATE`，再 tag `FOR SHARE`，檢查頻道 | M:N 競爭、跨頻道套用、鎖取得順序不一致 |
 | 建立關鍵字 | 含 NULL 頻道的大小寫不敏感唯一索引，捕捉 `UniqueViolation` | 「先查不存在、再插入」競爭 |
-| EventSub Webhook（含後端模擬端點） | 通知唯一鍵 + 原子完整事件交易 | Webhook 重送造成重複事件、半套 subtype／使用者資料 |
+| EventSub Webhook | 通知唯一鍵 + 原子完整事件交易 | Webhook 重送造成重複事件、半套 subtype／使用者資料 |
 
 #### 收藏與冪等 Upsert
 
@@ -123,7 +123,6 @@ COMMIT;
 另外七位等待唯一鍵競爭結束後，在 READ COMMITTED 的下一個 statement 看見已提交的
 `event_id`，回傳相同 ID 與 `duplicate: true`。
 如果首位的內容不合法，通知鍵、未知使用者與 event 全部回滾，後續有效重送可重新成功。
-後端事件模擬端點（`POST /api/simulator/emit`）呼叫相同私有寫入流程並共用同一條連線，不另開獨立交易。
 
 ### 2.2 課堂雙分頁示範
 

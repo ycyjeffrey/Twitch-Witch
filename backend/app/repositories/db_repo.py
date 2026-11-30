@@ -1052,19 +1052,3 @@ class DatabaseRepository:
     @transaction
     def ingest(self, conn, notification_id, subscription_type, event):
         return self._ingest(conn, notification_id, subscription_type, event)
-
-    @transaction
-    def simulate(self, conn, broadcaster_id, event_type):
-        token = f"sim_{uuid4().hex}"
-        event = {
-            "broadcaster_user_id": broadcaster_id,
-            "user_id": "u_viewer1", "user_name": "ViewerOne", "user_login": "viewer1",
-            "chatter_user_id": "u_viewer1", "chatter_user_name": "ViewerOne", "chatter_user_login": "viewer1",
-            "message_id": token,
-            "message": {"text": "GG! A simulated clutch moment."} if event_type == "message" else "Great stream!",
-            "bits": 100, "total": 5, "tier": "1000", "is_anonymous": False,
-        }
-        subscription = next(key for key, value in KINDS.items() if value == event_type)
-        result = self._ingest(conn, token, subscription, event)
-        stored = conn.execute(EVENT_SELECT + " WHERE e.event_id = %s", (None, result["event_id"])).fetchone()
-        return {"status": "emitted", "event": stored}

@@ -102,7 +102,7 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 - **造訪使用者與實況主（End Users & Visiting Streamers）**：**零設定、免填任何環境變數或金鑰**，且前端側邊欄無任何「Active Channel」或「Viewing As」身分切換下拉選單，操作身分完全由目前登入之 Twitch 帳號決定。
   - **Tier 1 — Guest（未登入）**：免登入僅可唯讀查詢 **Message Search**（`GET /api/messages`、`GET /api/messages/{id}/thread`，無書籤收藏）。`GET /api/events`、個人收藏、關鍵字追蹤與所有實況主端點皆需登入（回傳 `401`）。
   - **Tier 2 — User（一般登入，`is_broadcaster = FALSE`）**：點擊側邊欄 **Login with Twitch**（`GET /api/auth/twitch/login`），預設不請求任何 EventSub 權限（`TWITCH_LOGIN_SCOPES` 預設為空字串 `""`），登入後以簽章 `HttpOnly` `tw_session` Cookie 安全保存 `login_token`（前端 JS 無法讀取），解鎖 **Event Search**（僅本人發起事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）與書籤收藏；傳入他人 `user_id`／`viewer_user_id` 回傳 `403`。
-  - **Tier 3 — Broadcaster（實況主授權，`is_broadcaster = TRUE`）**：登入後點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，自動附帶 `force_verify=true` 強制 Twitch 重新顯示授權確認頁），請求 EventSub 權限（`TWITCH_BROADCASTER_SCOPES`，預設 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read`），於 `tw_session` Cookie 額外保存 `broadcaster_token`、寫入 `users.is_broadcaster = TRUE` 並於公開 HTTPS 環境自動為該頻道註冊 9 類即時 EventSub Webhook 訂閱（涵蓋聊天、追隨、訂閱、贈訂、小奇點，以及自動建立／結束／更新直播場次的 `stream.online`、`stream.offline`、`channel.update`）；解鎖 **Dashboard**、**Broadcaster Event Search**、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權檢查）與 **Stream Management / Tags**，且嚴格限制只能操作本人 `broadcaster_id == me`（跨頻道回傳 `403`）。後續再次登入會保留 `is_broadcaster = TRUE`，無須重複授權。
+  - **Tier 3 — Broadcaster（實況主授權，`is_broadcaster = TRUE`）**：登入後點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，自動附帶 `force_verify=true` 強制 Twitch 重新顯示授權確認頁），請求 EventSub 權限（`TWITCH_BROADCASTER_SCOPES`，預設 `user:read:chat user:bot channel:bot moderator:read:followers channel:read:subscriptions bits:read`），於 `tw_session` Cookie 額外保存 `broadcaster_token`、寫入 `users.is_broadcaster = TRUE` 並於公開 HTTPS 環境自動為該頻道註冊 9 類即時 EventSub Webhook 訂閱（涵蓋聊天、追隨、訂閱、贈訂、小奇點，以及自動建立／結束／更新直播場次的 `stream.online`、`stream.offline`、`channel.update`）；解鎖 **Dashboard**、**Broadcaster Event Search**、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權檢查）與 **Stream Management / Tags**，且嚴格限制只能操作本人 `broadcaster_id == me`（跨頻道回傳 `403`）。後續再次登入會保留 `is_broadcaster = TRUE`，無須重複授權。
   - **完整 Twitch OAuth 撤銷與登出**：
     - `POST /api/auth/broadcaster/revoke`（**Revoke Broadcaster**）：呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`、盡力（best-effort）刪除 EventSub Webhook 訂閱、將 `users.is_broadcaster` 設回 `FALSE`，保留基本登入狀態（退回 Tier 2 User），並回傳 `twitch_connections_url`（`https://www.twitch.tv/settings/connections`）。
     - `POST /api/auth/revoke`（**Revoke All & Disconnect**）：呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷目前持有的**所有** OAuth Token（`broadcaster_token` 與 `login_token`）、若為實況主則一併取消 EventSub 訂閱並將 `is_broadcaster` 設為 `FALSE`、清除 `tw_session` Cookie（登出退回 Tier 1 Guest），並回傳 `twitch_connections_url: "https://www.twitch.tv/settings/connections"`。
@@ -127,8 +127,8 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
    MONGO_URL=${{MongoDB.MONGO_URL}}
    AUTH_SECRET=<高強度隨機字串>
    ```
-   > 💡 `TWITCH_REDIRECT_URI`、`FRONTEND_URL`、`EVENTSUB_CALLBACK_URL`（`https://<your-railway-domain>/api/webhooks/eventsub`）與 `TWITCH_WEBHOOK_SECRET` 均會於 Railway 環境自動推導，無須手動設定（需要自訂網域時才選用覆寫）；`TWITCH_LOGIN_SCOPES` 預設為空、`TWITCH_BROADCASTER_SCOPES` 預設為 4 項 EventSub 權限（亦相容舊版 `TWITCH_OAUTH_SCOPES` 退回）。
-5. 部署完成後，使用者造訪 `https://<your-railway-domain>` 點擊 **Login with Twitch** 即進入 User 層級；點擊 **Authorize Broadcaster** 授權 `user:read:chat moderator:read:followers channel:read:subscriptions bits:read` 後，系統會在 HTTPS 環境自動向 Twitch 註冊 9 類 EventSub Webhook 訂閱（包含聊天／互動事件與自動同步直播場次的 `stream.online`、`stream.offline`、`channel.update`；亦可由已授權實況主隨時呼叫 `POST /api/auth/eventsub/sync` 重新同步；未登入回傳 `401`、未授權實況主回傳 `403`），且 `POST /api/webhooks/eventsub` 會強制驗證 **HMAC-SHA256 簽章**並處理 `revocation` 撤銷通知。
+   > 💡 `TWITCH_REDIRECT_URI`、`FRONTEND_URL`、`EVENTSUB_CALLBACK_URL`（`https://<your-railway-domain>/api/webhooks/eventsub`）與 `TWITCH_WEBHOOK_SECRET` 均會於 Railway 環境自動推導，無須手動設定（需要自訂網域時才選用覆寫）；`TWITCH_LOGIN_SCOPES` 預設為空、`TWITCH_BROADCASTER_SCOPES` 預設為 6 項 EventSub 權限（`user:read:chat user:bot channel:bot moderator:read:followers channel:read:subscriptions bits:read`，亦相容舊版 `TWITCH_OAUTH_SCOPES` 退回）。
+5. 部署完成後，使用者造訪 `https://<your-railway-domain>` 點擊 **Login with Twitch** 即進入 User 層級；點擊 **Authorize Broadcaster** 授權 `user:read:chat user:bot channel:bot moderator:read:followers channel:read:subscriptions bits:read` 後，系統會在 HTTPS 環境自動向 Twitch 註冊 9 類 EventSub Webhook 訂閱（包含聊天／互動事件與自動同步直播場次的 `stream.online`、`stream.offline`、`channel.update`；亦可由已授權實況主隨時呼叫 `POST /api/auth/eventsub/sync` 重新同步；未登入回傳 `401`、未授權實況主回傳 `403`），且只要設定了 `TWITCH_WEBHOOK_SECRET`、Twitch OAuth 憑證（`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`）或 `PUBLIC_BASE_URL` 任一項，`POST /api/webhooks/eventsub` 即會強制驗證 **HMAC-SHA256 簽章**（未手動指定 `TWITCH_WEBHOOK_SECRET` 時自動退回使用由 `AUTH_SECRET` 衍生之密鑰）並處理 `revocation` 撤銷通知。
 
 ### 3.2 本機開發啟用 Twitch OAuth 2.0 登入
 
@@ -149,13 +149,7 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 ## 4. 如何展示「雙前端視窗同步與併行控制」
 
 1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`，先透過側邊欄底部的 **Login with Twitch** 登入並點擊 **Authorize Broadcaster**（或於 Mock 模式操作）以解鎖實況主管理介面。
-2. **即時事件寫入與跨視窗同步展示**：透過後端 Webhook（`POST /api/webhooks/eventsub`）或後端測試輔助端點（`POST /api/simulator/emit`）以 `curl`／Python 腳本寫入新聊天訊息或 Bits 事件：
-   ```bash
-   curl -X POST http://localhost:8000/api/simulator/emit \
-     -H "Content-Type: application/json" \
-     -d '{"broadcaster_id":"u_shroud","event_type":"cheer"}'
-   ```
-   隨後於 Tab A／Tab B 點擊 `Sync` 或重新整理，即可看到最新聊天訊息、儀表板統計與事件列表同步更新。
+2. **即時事件寫入與跨視窗同步展示**：直接透過簽章之 EventSub Webhook 端點（`POST /api/webhooks/eventsub`）以 `curl`／Python 腳本或 Twitch CLI 送入新聊天訊息或 Bits 事件通知（當設定了 `TWITCH_WEBHOOK_SECRET`、Twitch OAuth 憑證或 `PUBLIC_BASE_URL` 時需附上有效的 `Twitch-Eventsub-Message-Signature` HMAC-SHA256 簽章標頭），隨後於 Tab A／Tab B 點擊 `Sync` 或重新整理，即可看到最新聊天訊息、儀表板統計與事件列表同步更新。
 3. **併行交易保護展示**：在 Tab A 與 Tab B 的 `Stream Management` 頁面同時編輯同一自訂 Tag，或執行多客戶端併發測試腳本直接驗證多執行緒併發修改同一 Tag 與重複寫入事件時，由樂觀鎖（`expected_updated_at`）與 PostgreSQL `SELECT ... FOR UPDATE` 攔截衝突（回傳 `409 Conflict`），絕不發生覆寫遺失：
    - **🍎 macOS / 🐧 Linux**：`.venv/bin/python -m pytest tests/concurrency/test_multi_client_concurrency.py -v`
    - **🪟 Windows（`PowerShell` / `CMD`）**：`.venv\Scripts\python -m pytest tests/concurrency/test_multi_client_concurrency.py -v`
@@ -221,7 +215,7 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 
 - [`docs/api-contract.md`](docs/api-contract.md)：前後端與資料庫共用 REST API 與 JSON 契約規格
 - [`docs/frontend.md`](docs/frontend.md)：Vue 3 元件架構與 Figma 7 大畫面對應說明
-- [`docs/backend.md`](docs/backend.md)：FastAPI 路由模組、Twitch OAuth 2.0 認證、Webhook 冪等去重與測試輔助端點設計
+- [`docs/backend.md`](docs/backend.md)：FastAPI 路由模組、Twitch OAuth 2.0 認證與 EventSub Webhook 冪等去重設計
 - [`docs/database-sql.md`](docs/database-sql.md)：PostgreSQL 15 張表 Schema、助教回饋修正對照與 **10 組核心 SQL／MongoDB 查詢詳解**
 - [`docs/performance-concurrency.md`](docs/performance-concurrency.md)：MVCC／Row Lock 併行控制設計與 **12 萬筆資料 `EXPLAIN ANALYZE` 建索引前後實測比較**
 - [`docs/testing.md`](docs/testing.md)：四層自動化測試說明與壓測指令
