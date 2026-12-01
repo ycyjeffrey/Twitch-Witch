@@ -4,9 +4,19 @@ from fastapi import APIRouter, Query
 
 from ..deps import CurrentUser, Repo, ensure_self_broadcaster, ensure_self_user
 from ..repositories.base import RepositoryError
-from ..schemas import ChannelEventType, DateBoundary, EventList
+from ..schemas import ChannelEventType, DateBoundary, EventList, UsersResponse
 
 router = APIRouter(tags=["events"])
+
+
+@router.get("/events/initiators", response_model=UsersResponse)
+def event_initiators(
+    repo: Repo,
+    current_user: CurrentUser,
+    broadcaster_id: str | None = None,
+):
+    effective_bc = ensure_self_broadcaster(current_user, broadcaster_id)
+    return repo.event_initiators(effective_bc)
 
 
 @router.get("/events", response_model=EventList)

@@ -176,6 +176,23 @@ class DatabaseRepository:
         return {"users": rows}
 
     @transaction
+    def event_initiators(self, conn, broadcaster_id):
+        rows = conn.execute("""
+            SELECT u.user_id, u.login AS user_login, u.display_name AS user_name,
+                   u.profile_image_url, u.is_broadcaster,
+                   'active' AS collection_status
+            FROM users u
+            WHERE EXISTS (
+                SELECT 1 FROM event e
+                WHERE e.user_id = u.user_id
+                  AND e.broadcaster_id = %s
+                  AND e.event_type <> 'message'
+            )
+            ORDER BY u.user_id
+        """, (broadcaster_id,)).fetchall()
+        return {"users": rows}
+
+    @transaction
     def get_user(self, conn, user_id: str):
         return conn.execute("""
             SELECT user_id, login AS user_login, display_name AS user_name,

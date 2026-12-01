@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { Search, Bookmark } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
@@ -19,9 +19,32 @@ const filters = usePageDraft('events', {
   end_date: '',
 })
 
-const initiatorUsers = computed(() =>
-  state.users.filter((u) => u.user_id !== state.broadcasterId),
-)
+const initiatorUsers = ref([])
+let initiatorRequestId = 0
+
+async function loadInitiators() {
+  const requestId = ++initiatorRequestId
+  const broadcasterId = state.broadcasterId
+  if (state.role !== 'broadcaster' || !broadcasterId) {
+    initiatorUsers.value = []
+    filters.value.user_id = ''
+    return
+  }
+
+  try {
+    const response = await api.getEventInitiators({ broadcaster_id: broadcasterId })
+    if (requestId !== initiatorRequestId) return
+    initiatorUsers.value = response.users || []
+    if (!initiatorUsers.value.some((user) => user.user_id === filters.value.user_id)) {
+      filters.value.user_id = ''
+    }
+  } catch (err) {
+    if (requestId !== initiatorRequestId) return
+    initiatorUsers.value = []
+    filters.value.user_id = ''
+    notify(err?.message || 'Failed to load event initiators.', 'error')
+  }
+}
 
 const {
   data, page, pageSize, loading, error, runSearch: search, changePage, retry,
@@ -71,6 +94,7 @@ async function toggleCollect(ev) {
 }
 
 watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
+watch(() => [state.role, state.broadcasterId], loadInitiators, { immediate: true })
 onMounted(runSearch)
 
 function formatTime(iso) {
