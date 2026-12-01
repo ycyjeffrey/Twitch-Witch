@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onMounted } from 'vue'
-import { Search, Bookmark } from 'lucide-vue-next'
+import { Search, Bookmark, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { useSearchPagination } from '../composables/useSearchPagination'
@@ -98,7 +98,19 @@ watch(() => [state.role, state.broadcasterId], loadInitiators, { immediate: true
 onMounted(runSearch)
 
 function formatTime(iso) {
-  return iso ? iso.replace('T', ' ').slice(0, 16) : ''
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date).map(({ type, value }) => [type, value]))
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} UTC+8`
 }
 </script>
 
@@ -200,7 +212,19 @@ function formatTime(iso) {
       <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-bold text-white">Event Results</h2>
-          <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ data.total }} results</span>
+          <div class="flex items-center gap-3">
+            <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ data.total }} results</span>
+            <button
+              type="button"
+              :disabled="loading"
+              aria-label="Refresh event search results"
+              title="Refresh results"
+              class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              @click="runSearch"
+            >
+              <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
+            </button>
+          </div>
         </div>
 
         <SearchPagination
