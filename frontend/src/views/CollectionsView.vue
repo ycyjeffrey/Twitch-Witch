@@ -3,6 +3,7 @@ import { ref, watch, onMounted, toRefs } from 'vue'
 import { BookmarkMinus } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { formatUtc8DateTime as formatTime } from '../utils/time'
 import { useCollectionActions } from '../composables/useCollectionActions'
 import EventBadge from '../components/EventBadge.vue'
 import ThreadModal from '../components/ThreadModal.vue'
@@ -61,10 +62,6 @@ async function openThread(eventId) {
 
 watch(() => [state.viewerUserId, state.refreshTick, activeTab.value, sortBy.value], load)
 onMounted(load)
-
-function formatTime(iso) {
-  return iso ? iso.replace('T', ' ').slice(0, 16) : ''
-}
 </script>
 
 <template>

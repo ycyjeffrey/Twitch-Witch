@@ -1,6 +1,7 @@
 <script setup>
 import { X, Bookmark } from 'lucide-vue-next'
 import EventBadge from './EventBadge.vue'
+import { formatUtc8DateTime as formatTime } from '../utils/time'
 
 defineProps({
   open: { type: Boolean, default: false },
@@ -9,11 +10,6 @@ defineProps({
 })
 
 const emit = defineEmits(['close', 'toggle-collect'])
-
-function formatTime(iso) {
-  if (!iso) return ''
-  return iso.replace('T', ' ').slice(0, 16)
-}
 </script>
 
 <template>

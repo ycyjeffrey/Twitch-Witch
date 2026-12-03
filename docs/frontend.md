@@ -24,6 +24,8 @@ frontend/src/
 │   ├── useSession.js               # 共用狀態（Twitch OAuth 登入狀態、角色選單邊界與自動跳轉、當前頻道／使用者、頁面搜尋草稿保留、跨分頁 Sync）
 │   ├── useSearchPagination.js      # 通用搜尋分頁、競態防護與錯誤重試狀態管理
 │   └── useCollectionActions.js     # 書籤收藏／取消收藏同步工具（同步更新清單與對話樹節點）
+├── utils/
+│   └── time.js                     # 統一 UTC+8（Asia/Taipei）日期時間格式化工具（供所有頁面與對話樹共用）
 ├── api/
 │   ├── index.js                    # 統一 API 呼叫介面（支援 mock / http 無縫切換）
 │   └── mockData.js                 # 前端獨立開發與展示用互動式假資料
@@ -37,8 +39,8 @@ frontend/src/
 │   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜
 └── views/
     ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、事件趨勢折線圖、最新事件動態
-    ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹
-    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與發起者統計
+    ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹；結果區提供手動重新整理（Refresh）按鈕與 UTC+8 時間顯示
+    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與發起者篩選（GET /api/events/initiators）及統計；結果區提供手動重新整理（Refresh）按鈕與 UTC+8 時間顯示
     ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 本人書籤收藏夾（依類型分頁篩選、排序、軟移除）
     ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
     ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道
