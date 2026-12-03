@@ -12,6 +12,13 @@ class RepositoryError(Exception):
 
 class Repository(Protocol):
     def users(self) -> dict[str, Any]: ...
+    def search_users(
+        self,
+        query: str,
+        scope: str = "broadcaster",
+        broadcaster_id: str | None = None,
+        limit: int = 8,
+    ) -> dict[str, Any]: ...
     def event_initiators(self, broadcaster_id: str) -> dict[str, Any]: ...
     def get_user(self, user_id: str) -> dict[str, Any] | None: ...
     def upsert_twitch_user(

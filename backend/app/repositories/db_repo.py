@@ -176,6 +176,66 @@ class DatabaseRepository:
         return {"users": rows}
 
     @transaction
+    def search_users(self, conn, query: str, scope: str = "broadcaster", broadcaster_id: str | None = None, limit: int = 8):
+        term = query.strip()
+        if not term:
+            return {"users": []}
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        contains_pattern = f"%{escaped}%"
+        prefix_pattern = f"{escaped}%"
+
+        clauses = ["(u.login ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\')"]
+        params: list[Any] = [contains_pattern, contains_pattern]
+
+        if scope == "broadcaster":
+            clauses.append("u.is_broadcaster = TRUE")
+        elif scope == "chatter":
+            if broadcaster_id:
+                clauses.append("""
+                    EXISTS (
+                        SELECT 1 FROM event e
+                        WHERE e.user_id = u.user_id
+                          AND e.broadcaster_id = %s
+                          AND e.event_type = 'message'
+                    )
+                """)
+                params.append(broadcaster_id)
+            else:
+                clauses.append("""
+                    EXISTS (
+                        SELECT 1 FROM event e
+                        WHERE e.user_id = u.user_id
+                          AND e.event_type = 'message'
+                    )
+                """)
+        elif scope == "initiator":
+            clauses.append("""
+                EXISTS (
+                    SELECT 1 FROM event e
+                    WHERE e.user_id = u.user_id
+                      AND e.broadcaster_id = %s
+                      AND e.event_type <> 'message'
+                )
+            """)
+            params.append(broadcaster_id)
+
+        params.extend([term, term, prefix_pattern, prefix_pattern, limit])
+        rows = conn.execute(f"""
+            SELECT u.user_id, u.login AS user_login, u.display_name AS user_name,
+                   u.profile_image_url, u.is_broadcaster,
+                   'active' AS collection_status
+            FROM users u
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE WHEN LOWER(u.login) = LOWER(%s) OR LOWER(u.display_name) = LOWER(%s) THEN 0 ELSE 1 END,
+                CASE WHEN u.login ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' THEN 0 ELSE 1 END,
+                u.display_name ASC,
+                u.user_id ASC
+            LIMIT %s
+        """, tuple(params)).fetchall()
+        return {"users": rows}
+
+    @transaction
     def event_initiators(self, conn, broadcaster_id):
         rows = conn.execute("""
             SELECT u.user_id, u.login AS user_login, u.display_name AS user_name,

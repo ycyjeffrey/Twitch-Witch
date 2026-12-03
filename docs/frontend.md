@@ -34,13 +34,14 @@ frontend/src/
 │   ├── StatCard.vue                # KPI 統計卡片（含漲跌幅百分比）
 │   ├── EventBadge.vue              # 事件類型標籤（Follow / Sub / Bits / Gift Subs / Reply）
 │   ├── DateFilterInput.vue         # 深色主題日期篩選元件（支援原生鍵盤區段輸入、行事曆彈窗觸發與一鍵清除）
-│   ├── SearchPagination.vue        # 分頁導覽列與錯誤重試提示元件
+│   ├── SearchPagination.vue        # 上下雙端同步分頁導覽列與錯誤重試提示元件（支援 position="top" | "bottom"）
+│   ├── UserLookupInput.vue         # 隱私優先之使用者自動完成搜尋輸入框（250ms 防抖、支援中英文 login／display_name、圓形頭貼與 Display Name (@login) 清單，取代暴露完整名單之 <select>）
 │   ├── ThreadModal.vue             # 對話樹彈窗（視覺化 WITH RECURSIVE 多層縮排對話串；已登入 Viewer 角色顯示書籤收藏鈕）
 │   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜
 └── views/
     ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、事件趨勢折線圖、最新事件動態
-    ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹；結果區提供手動重新整理（Refresh）按鈕與 UTC+8 時間顯示
-    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與發起者篩選（GET /api/events/initiators）及統計；結果區提供手動重新整理（Refresh）按鈕與 UTC+8 時間顯示
+    ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹；Broadcaster／Chatter 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
+    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與統計；Broadcaster／Event Initiator 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
     ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 本人書籤收藏夾（依類型分頁篩選、排序、軟移除）
     ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
     ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道

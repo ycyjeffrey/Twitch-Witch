@@ -3,6 +3,10 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE INDEX IF NOT EXISTS idx_message_event_trgm
     ON message_event USING GIN (message gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_users_login_trgm
+    ON users USING GIN (login gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_users_display_name_trgm
+    ON users USING GIN (display_name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_event_broadcaster_occurred
     ON event (broadcaster_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_event_broadcaster_type_occurred

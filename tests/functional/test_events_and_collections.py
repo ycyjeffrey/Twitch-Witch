@@ -96,6 +96,43 @@ def test_event_initiators_are_scoped_to_authorized_broadcaster(client, login_as)
     ).status_code == 403
 
 
+def test_user_search_scopes_and_permissions(client, login_as):
+    # Broadcaster scope is public and matches by login or display name
+    bc_res = client.get("/api/users/search", params={"q": "shr", "scope": "broadcaster", "limit": 5})
+    assert bc_res.status_code == 200
+    bc_users = bc_res.json()["users"]
+    assert any(u["user_id"] == "u_shroud" for u in bc_users)
+    assert all(u["is_broadcaster"] for u in bc_users)
+    assert len(bc_users) <= 5
+
+    # Chatter scope filters users who have sent messages (optionally scoped to a channel)
+    ch_res = client.get(
+        "/api/users/search",
+        params={"q": "viewer1", "scope": "chatter", "broadcaster_id": "u_shroud"},
+    )
+    assert ch_res.status_code == 200
+    assert any(u["user_id"] == "u_viewer1" for u in ch_res.json()["users"])
+
+    # Initiator scope enforces auth + self-broadcaster ownership
+    assert client.get("/api/users/search", params={"q": "viewer1", "scope": "initiator"}).status_code == 401
+
+    login_as("u_viewer1")
+    assert client.get("/api/users/search", params={"q": "viewer1", "scope": "initiator"}).status_code == 403
+
+    login_as("u_shroud")
+    assert client.get(
+        "/api/users/search",
+        params={"q": "viewer1", "scope": "initiator", "broadcaster_id": "u_pokimane"},
+    ).status_code == 403
+
+    init_res = client.get(
+        "/api/users/search",
+        params={"q": "viewer1", "scope": "initiator", "broadcaster_id": "u_shroud"},
+    )
+    assert init_res.status_code == 200
+    assert any(u["user_id"] == "u_viewer1" for u in init_res.json()["users"])
+
+
 def test_event_search_filters_date_and_statistics_ignore_pagination(client, login_as, emit):
     login_as("u_shroud")
     event = emit("cheer")

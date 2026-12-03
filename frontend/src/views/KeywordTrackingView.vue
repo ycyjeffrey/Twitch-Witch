@@ -4,12 +4,14 @@ import { Plus, Trash2, Pause, Play, ExternalLink } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { formatUtc8Date } from '../utils/time'
+import UserLookupInput from '../components/UserLookupInput.vue'
 
-const { state, broadcasters, navigate, notify, usePageDraft } = useSession()
+const { state, navigate, notify, usePageDraft } = useSession()
 
-const { newKeyword, scopeBroadcasterId } = toRefs(usePageDraft('keywords', {
+const { newKeyword, scopeBroadcasterId, selectedBroadcaster } = toRefs(usePageDraft('keywords', {
   newKeyword: '',
   scopeBroadcasterId: '',
+  selectedBroadcaster: null,
 }).value)
 const data = ref({ summary: { tracked_keywords: 0 }, items: [] })
 
@@ -90,14 +92,14 @@ function formatDate(iso) {
         </div>
 
         <div class="md:col-span-4">
-          <label class="block text-xs text-zinc-400 mb-1.5">Channel Scope</label>
-          <select
+          <UserLookupInput
+            id="keyword-scope-broadcaster"
             v-model="scopeBroadcasterId"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option value="">All Broadcasters</option>
-            <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">{{ bc.user_name }}</option>
-          </select>
+            v-model:selected-user="selectedBroadcaster"
+            label="Channel Scope (Optional)"
+            scope="broadcaster"
+            placeholder="All broadcasters (or search channel...)"
+          />
         </div>
 
         <div class="md:col-span-2">

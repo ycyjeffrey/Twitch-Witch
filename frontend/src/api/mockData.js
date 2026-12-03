@@ -285,6 +285,37 @@ export const mockApi = {
     return { users: mockUsers }
   },
 
+  async searchUsers({ q = '', scope = 'broadcaster', broadcaster_id = '', limit = 8 } = {}) {
+    const term = q.trim().toLowerCase()
+    if (!term) return { users: [] }
+
+    let candidates = []
+    if (scope === 'broadcaster') {
+      candidates = mockUsers.filter((u) => u.is_broadcaster)
+    } else if (scope === 'chatter') {
+      const actorIds = new Set(
+        mockMessages
+          .filter((m) => !broadcaster_id || m.broadcaster_id === broadcaster_id)
+          .map((m) => m.user_id),
+      )
+      candidates = mockUsers.filter((u) => actorIds.has(u.user_id))
+    } else if (scope === 'initiator') {
+      const actorIds = new Set(
+        mockEvents
+          .filter((e) => e.broadcaster_id === broadcaster_id && e.user_id)
+          .map((e) => e.user_id),
+      )
+      candidates = mockUsers.filter((u) => actorIds.has(u.user_id))
+    }
+
+    const matched = candidates.filter(
+      (u) =>
+        (u.user_login || '').toLowerCase().includes(term) ||
+        (u.user_name || '').toLowerCase().includes(term),
+    )
+    return { users: matched.slice(0, limit) }
+  },
+
   async getEventInitiators({ broadcaster_id = '' } = {}) {
     const actorIds = new Set(
       mockEvents

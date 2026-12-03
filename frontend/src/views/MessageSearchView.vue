@@ -9,22 +9,32 @@ import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
 import DateFilterInput from '../components/DateFilterInput.vue'
 import ThreadModal from '../components/ThreadModal.vue'
+import UserLookupInput from '../components/UserLookupInput.vue'
 
-const { state, broadcasters, viewers, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
+const { state, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
 
 const filters = usePageDraft('messages', {
   keyword: '',
   broadcaster_id: '',
+  selected_broadcaster: null,
   chatter_id: '',
+  selected_chatter: null,
   start_date: '',
   end_date: '',
 })
+
+const resultsSectionEl = ref(null)
 
 const {
   data: results, page, pageSize, loading, error, runSearch: search, changePage, retry,
 } = useSearchPagination(api.searchMessages, () => ({ total: 0, items: [] }), notify)
 const threadOpen = ref(false)
 const activeThread = ref({ nodes: [] })
+
+function changePageFromBottom(nextPage) {
+  changePage(nextPage)
+  resultsSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 const { toggleCollect: rawToggleCollect } = useCollectionActions({
   getUserId: () => state.viewerUserId,
@@ -44,8 +54,11 @@ function toggleCollect(item) {
 function runSearch() {
   const isBroadcaster = state.role === 'broadcaster'
   return search({
-    ...filters.value,
+    keyword: filters.value.keyword,
     broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id,
+    chatter_id: filters.value.chatter_id,
+    start_date: filters.value.start_date,
+    end_date: filters.value.end_date,
     viewer_user_id: state.authenticated
       ? (isBroadcaster ? state.broadcasterId : state.viewerUserId)
       : undefined,
@@ -70,6 +83,7 @@ onMounted(() => {
   }
   if (state.messageSearchBroadcasterId !== '') {
     filters.value.broadcaster_id = state.messageSearchBroadcasterId
+    filters.value.selected_broadcaster = state.users.find((u) => u.user_id === state.messageSearchBroadcasterId) || null
     state.messageSearchBroadcasterId = ''
   }
   runSearch()
@@ -114,29 +128,25 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-else>
-          <label for="message-filter-broadcaster" class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
-          <select
-            id="message-filter-broadcaster"
-            v-model="filters.broadcaster_id"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option value="">All Broadcasters</option>
-            <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">{{ bc.user_name }}</option>
-          </select>
-        </div>
+        <UserLookupInput
+          v-else
+          id="message-filter-broadcaster"
+          v-model="filters.broadcaster_id"
+          v-model:selected-user="filters.selected_broadcaster"
+          label="Broadcaster"
+          scope="broadcaster"
+          placeholder="Search broadcaster login or name..."
+        />
 
-        <div>
-          <label for="message-filter-chatter" class="block text-xs text-zinc-400 mb-1.5">Chatter</label>
-          <select
-            id="message-filter-chatter"
-            v-model="filters.chatter_id"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option value="">All Chatters</option>
-            <option v-for="u in viewers" :key="u.user_id" :value="u.user_id">{{ u.user_name }}</option>
-          </select>
-        </div>
+        <UserLookupInput
+          id="message-filter-chatter"
+          v-model="filters.chatter_id"
+          v-model:selected-user="filters.selected_chatter"
+          label="Chatter"
+          scope="chatter"
+          :broadcaster-id="state.role === 'broadcaster' ? state.broadcasterId : filters.broadcaster_id"
+          placeholder="Search chatter login or name..."
+        />
 
         <DateFilterInput
           id="message-start-date"
@@ -160,7 +170,7 @@ onMounted(() => {
     </form>
 
     <!-- Results List -->
-    <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+    <div ref="resultsSectionEl" class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between">
         <h2 class="text-lg font-bold text-white">Search Results</h2>
         <div class="flex items-center gap-3">
@@ -232,6 +242,18 @@ onMounted(() => {
           </div>
         </div>
       </div>
+
+      <SearchPagination
+        position="bottom"
+        :total="results.total"
+        :count="results.items.length"
+        :page="page"
+        :page-size="pageSize"
+        :loading="loading"
+        :error="error"
+        @change-page="changePageFromBottom"
+        @retry="retry"
+      />
     </div>
 
     <ThreadModal
