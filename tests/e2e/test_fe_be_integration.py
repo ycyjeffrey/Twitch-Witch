@@ -141,8 +141,10 @@ def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
     event_view_vue = (root / "views" / "EventSearchView.vue").read_text(encoding="utf-8")
     msg_view_vue = (root / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
 
-    # Verify dark color-scheme and Safari/WebKit Tailwind v4 datetime-edit revert fix
+    # Verify dark color-scheme, global interactive cursors, and Safari/WebKit Tailwind v4 datetime-edit revert fix
     assert "color-scheme: dark;" in style_css
+    assert "button:not(:disabled)" in style_css and "cursor: pointer;" in style_css
+    assert "button:disabled" in style_css and "cursor: not-allowed;" in style_css
     assert "::-webkit-datetime-edit" in style_css and "display: revert;" in style_css
     assert 'v-model="model"' in date_input_vue and 'type="date"' in date_input_vue
     assert "showPicker" in date_input_vue
