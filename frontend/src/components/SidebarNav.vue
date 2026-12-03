@@ -289,7 +289,7 @@ async function handleLogout() {
         v-if="!state.authenticated"
         type="button"
         :disabled="authBusy"
-        class="w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition cursor-pointer"
+        class="w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition"
         @click="handleTwitchLogin"
       >
         <svg class="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 28" aria-hidden="true">
@@ -348,7 +348,7 @@ async function handleLogout() {
             v-if="!isBroadcasterAuthorized"
             type="button"
             :disabled="authBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-xs font-semibold text-white shadow-sm shadow-purple-600/20 transition cursor-pointer"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-xs font-semibold text-white shadow-sm shadow-purple-600/20 transition"
             @click="handleAuthorizeBroadcaster"
           >
             <ShieldCheck class="w-3.5 h-3.5" />
@@ -360,7 +360,7 @@ async function handleLogout() {
             <button
               type="button"
               :disabled="eventsubBusy || authBusy"
-              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition cursor-pointer"
+              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition"
               @click="handleSyncEventSub"
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': eventsubBusy }" />
@@ -370,7 +370,7 @@ async function handleLogout() {
             <button
               type="button"
               :disabled="authBusy || eventsubBusy"
-              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/30 text-xs font-medium text-rose-200 hover:text-white transition cursor-pointer"
+              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/30 text-xs font-medium text-rose-200 hover:text-white transition"
               @click="handleRevokeBroadcaster"
             >
               <ShieldOff class="w-3.5 h-3.5" />
@@ -381,7 +381,7 @@ async function handleLogout() {
           <button
             type="button"
             :disabled="authBusy || eventsubBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/30 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/25 text-xs font-medium text-rose-300 hover:text-white transition cursor-pointer"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/30 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/25 text-xs font-medium text-rose-300 hover:text-white transition"
             @click="handleRevokeAll"
           >
             <Unlink class="w-3.5 h-3.5" />
@@ -391,7 +391,7 @@ async function handleLogout() {
           <button
             type="button"
             :disabled="authBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 disabled:opacity-60 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition"
             @click="handleLogout"
           >
             <LogOut class="w-3.5 h-3.5" />

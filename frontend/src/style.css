@@ -10,6 +10,20 @@
     background-color: #0e0e12;
     color: #f4f4f5;
   }
+
+  /* Restore intuitive pointer / not-allowed cursors across all interactive controls (Tailwind v4 Preflight sets button to default) */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
 }
 
 /* Restore native WebKit/Blink Shadow DOM layout on date inputs (fixes Tailwind v4 Safari/macOS date editing bug) */
