@@ -1,6 +1,6 @@
 <script setup>
-import { computed, watch, onMounted } from 'vue'
-import { Search, Bookmark } from 'lucide-vue-next'
+import { ref, watch, onMounted } from 'vue'
+import { Search, Bookmark, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { useSearchPagination } from '../composables/useSearchPagination'
@@ -19,9 +19,32 @@ const filters = usePageDraft('events', {
   end_date: '',
 })
 
-const initiatorUsers = computed(() =>
-  state.users.filter((u) => u.user_id !== state.broadcasterId),
-)
+const initiatorUsers = ref([])
+let initiatorRequestId = 0
+
+async function loadInitiators() {
+  const requestId = ++initiatorRequestId
+  const broadcasterId = state.broadcasterId
+  if (state.role !== 'broadcaster' || !broadcasterId) {
+    initiatorUsers.value = []
+    filters.value.user_id = ''
+    return
+  }
+
+  try {
+    const response = await api.getEventInitiators({ broadcaster_id: broadcasterId })
+    if (requestId !== initiatorRequestId) return
+    initiatorUsers.value = response.users || []
+    if (!initiatorUsers.value.some((user) => user.user_id === filters.value.user_id)) {
+      filters.value.user_id = ''
+    }
+  } catch (err) {
+    if (requestId !== initiatorRequestId) return
+    initiatorUsers.value = []
+    filters.value.user_id = ''
+    notify(err?.message || 'Failed to load event initiators.', 'error')
+  }
+}
 
 const {
   data, page, pageSize, loading, error, runSearch: search, changePage, retry,
@@ -71,10 +94,23 @@ async function toggleCollect(ev) {
 }
 
 watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
+watch(() => [state.role, state.broadcasterId], loadInitiators, { immediate: true })
 onMounted(runSearch)
 
 function formatTime(iso) {
-  return iso ? iso.replace('T', ' ').slice(0, 16) : ''
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date).map(({ type, value }) => [type, value]))
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} UTC+8`
 }
 </script>
 
@@ -176,7 +212,19 @@ function formatTime(iso) {
       <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-bold text-white">Event Results</h2>
-          <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ data.total }} results</span>
+          <div class="flex items-center gap-3">
+            <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ data.total }} results</span>
+            <button
+              type="button"
+              :disabled="loading"
+              aria-label="Refresh event search results"
+              title="Refresh results"
+              class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              @click="runSearch"
+            >
+              <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
+            </button>
+          </div>
         </div>
 
         <SearchPagination

@@ -67,6 +67,25 @@ def test_broadcaster_event_search_filters_by_initiator_user_id(client, login_as)
     assert missing.status_code == 404
 
 
+def test_event_initiators_are_scoped_to_authorized_broadcaster(client, login_as):
+    login_as("u_shroud")
+    response = client.get("/api/events/initiators", params={"broadcaster_id": "u_shroud"})
+    assert response.status_code == 200
+    initiators = response.json()["users"]
+    initiator_ids = {user["user_id"] for user in initiators}
+    assert initiator_ids == {
+        "u_viewer1", "u_gamer99", "u_nightowl", "u_subking",
+    }
+
+    login_as("u_viewer1")
+    assert client.get("/api/events/initiators").status_code == 403
+
+    login_as("u_shroud")
+    assert client.get(
+        "/api/events/initiators", params={"broadcaster_id": "u_pokimane"}
+    ).status_code == 403
+
+
 def test_event_search_filters_date_and_statistics_ignore_pagination(client, login_as, emit):
     login_as("u_shroud")
     event = emit("cheer")

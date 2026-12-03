@@ -285,6 +285,17 @@ export const mockApi = {
     return { users: mockUsers }
   },
 
+  async getEventInitiators({ broadcaster_id = '' } = {}) {
+    const actorIds = new Set(
+      mockEvents
+        .filter((event) => event.broadcaster_id === broadcaster_id && event.user_id)
+        .map((event) => event.user_id),
+    )
+    return {
+      users: mockUsers.filter((user) => actorIds.has(user.user_id)),
+    }
+  },
+
   async getAuthMe() {
     return {
       authenticated: Boolean(mockAuthUser),

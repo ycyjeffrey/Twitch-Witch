@@ -177,6 +177,9 @@
     ```
 
 ### 2.4 Event Search（事件查詢與參與度／貢獻統計 — 需登入）
+- **`GET /api/events/initiators?broadcaster_id=<id>`**
+  - **權限**：須為已授權實況主，且 `broadcaster_id` 必須是本人頻道（Guest／一般使用者或跨頻道查詢回傳 `401`／`403`）。
+  - 回傳 `UsersResponse`，僅包含在本人頻道至少發起一筆可供 Event Search 查詢的非聊天事件（`event_type <> 'message'`）之使用者；匿名事件不會產生選項。若無符合事件則 `users` 為空。本人若曾在頻道發起此類事件亦會列入。
 - **`GET /api/events`**
   - **權限**：**需要登入（Guest 呼叫回傳 `401`）**。
     - `role=viewer`：嚴格限定查詢本人發起之事件（`user_id == me`）；若傳入他人 `viewer_user_id` 或 `user_id` 回傳 `403`。

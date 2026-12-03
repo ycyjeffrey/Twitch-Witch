@@ -238,6 +238,22 @@ class MockRepository:
         return {"users": [{"profile_image_url": None, **user} for user in self._users.values()]}
 
     @locked
+    def event_initiators(self, broadcaster_id: str):
+        self._require_user(broadcaster_id, broadcaster=True)
+        actor_ids = {
+            event["user_id"] for event in self._events.values()
+            if event["broadcaster_id"] == broadcaster_id
+            and event["event_type"] != "message"
+            and event["user_id"] is not None
+        }
+        return {
+            "users": [
+                {"profile_image_url": None, **self._users[user_id]}
+                for user_id in sorted(actor_ids)
+            ]
+        }
+
+    @locked
     def get_user(self, user_id: str):
         user = self._users.get(user_id)
         return {"profile_image_url": None, **user} if user else None
