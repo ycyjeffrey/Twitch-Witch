@@ -8,44 +8,22 @@ import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
 import DateFilterInput from '../components/DateFilterInput.vue'
 import EventBadge from '../components/EventBadge.vue'
+import UserLookupInput from '../components/UserLookupInput.vue'
 
-const { state, broadcasters, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
+const { state, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
 
 const filters = usePageDraft('events', {
   query: '',
   broadcaster_id: '',
+  selected_broadcaster: null,
   user_id: '',
+  selected_initiator: null,
   event_type: '',
   start_date: '',
   end_date: '',
 })
 
-const initiatorUsers = ref([])
-let initiatorRequestId = 0
-
-async function loadInitiators() {
-  const requestId = ++initiatorRequestId
-  const broadcasterId = state.broadcasterId
-  if (state.role !== 'broadcaster' || !broadcasterId) {
-    initiatorUsers.value = []
-    filters.value.user_id = ''
-    return
-  }
-
-  try {
-    const response = await api.getEventInitiators({ broadcaster_id: broadcasterId })
-    if (requestId !== initiatorRequestId) return
-    initiatorUsers.value = response.users || []
-    if (!initiatorUsers.value.some((user) => user.user_id === filters.value.user_id)) {
-      filters.value.user_id = ''
-    }
-  } catch (err) {
-    if (requestId !== initiatorRequestId) return
-    initiatorUsers.value = []
-    filters.value.user_id = ''
-    notify(err?.message || 'Failed to load event initiators.', 'error')
-  }
-}
+const resultsSectionEl = ref(null)
 
 const {
   data, page, pageSize, loading, error, runSearch: search, changePage, retry,
@@ -60,6 +38,11 @@ const {
     total_gifted_subs: 0,
   },
 }), notify)
+
+function changePageFromBottom(nextPage) {
+  changePage(nextPage)
+  resultsSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 function runSearch() {
   if (state.role === 'broadcaster' && filters.value.user_id === state.broadcasterId) {
@@ -95,15 +78,16 @@ async function toggleCollect(ev) {
 }
 
 async function refreshResults() {
-  if (state.role === 'broadcaster') {
-    await Promise.all([loadInitiators(), runSearch()])
-    return
-  }
   await runSearch()
 }
 
 watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
-watch(() => [state.role, state.broadcasterId], loadInitiators, { immediate: true })
+watch(() => [state.role, state.broadcasterId], () => {
+  if (state.role !== 'broadcaster') {
+    filters.value.user_id = ''
+    filters.value.selected_initiator = null
+  }
+})
 onMounted(runSearch)
 </script>
 
@@ -138,29 +122,26 @@ onMounted(runSearch)
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
-        <div v-if="state.role === 'broadcaster'">
-          <label for="event-filter-initiator" class="block text-xs text-zinc-400 mb-1.5">Event Initiator</label>
-          <select
-            id="event-filter-initiator"
-            v-model="filters.user_id"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option value="">All Initiators</option>
-            <option v-for="u in initiatorUsers" :key="u.user_id" :value="u.user_id">{{ u.user_name }}</option>
-          </select>
-        </div>
+        <UserLookupInput
+          v-if="state.role === 'broadcaster'"
+          id="event-filter-initiator"
+          v-model="filters.user_id"
+          v-model:selected-user="filters.selected_initiator"
+          label="Event Initiator"
+          scope="initiator"
+          :broadcaster-id="state.broadcasterId"
+          placeholder="Search initiator login or name..."
+        />
 
-        <div v-else>
-          <label for="event-filter-broadcaster" class="block text-xs text-zinc-400 mb-1.5">Broadcaster</label>
-          <select
-            id="event-filter-broadcaster"
-            v-model="filters.broadcaster_id"
-            class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
-          >
-            <option value="">All Broadcasters</option>
-            <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">{{ bc.user_name }}</option>
-          </select>
-        </div>
+        <UserLookupInput
+          v-else
+          id="event-filter-broadcaster"
+          v-model="filters.broadcaster_id"
+          v-model:selected-user="filters.selected_broadcaster"
+          label="Broadcaster"
+          scope="broadcaster"
+          placeholder="Search broadcaster login or name..."
+        />
 
         <div>
           <label for="event-filter-type" class="block text-xs text-zinc-400 mb-1.5">Event Type</label>
@@ -202,7 +183,7 @@ onMounted(runSearch)
 
     <!-- Results + Aggregated Statistics Panel -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+      <div ref="resultsSectionEl" class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-bold text-white">Event Results</h2>
           <div class="flex items-center gap-3">
@@ -261,6 +242,18 @@ onMounted(runSearch)
             </div>
           </div>
         </div>
+
+        <SearchPagination
+          position="bottom"
+          :total="data.total"
+          :count="data.items.length"
+          :page="page"
+          :page-size="pageSize"
+          :loading="loading"
+          :error="error"
+          @change-page="changePageFromBottom"
+          @retry="retry"
+        />
       </div>
 
       <!-- Right Statistics Summary (Figma Page 13) -->

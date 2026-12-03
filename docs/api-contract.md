@@ -73,7 +73,7 @@
 - **`POST /api/auth/logout`**
   - 清除 `tw_session` Cookie，鎖定 Broadcaster 與 User 專屬功能並退回 Guest 層級，回傳 `{ "authenticated": false, "user": null, "twitch_configured": true | false }`。
 - **`GET /api/users`**
-  - 取得平台使用者與實況主目錄清單（供搜尋篩選器選單使用；**不可用於前端身分冒用或切換操作帳號**）。
+  - 取得平台使用者與實況主基本目錄清單（**不可用於前端身分冒用或切換操作帳號**；前端篩選器改用下方 `GET /api/users/search` 按輸入即時查詢，避免直接展開完整名單）。
   - 回傳：
     ```json
     {
@@ -89,6 +89,11 @@
       ]
     }
     ```
+- **`GET /api/users/search?q=<text>&scope=broadcaster|chatter|initiator&broadcaster_id=<id>&limit=8`**
+  - 供前端 `UserLookupInput` 自動完成輸入框以 Twitch `login` 或 `display_name` 模糊搜尋（前綴相符優先，預設回傳最多 `8` 筆、上限 `20` 筆，空白時不回傳清單）：
+    - `scope=broadcaster`：公開查詢已授權實況主（`is_broadcaster = TRUE`）。
+    - `scope=chatter`：查詢曾發送聊天訊息（`event_type = 'message'`）之使用者；若提供 `broadcaster_id` 則限定該頻道。
+    - `scope=initiator`：嚴格要求登入且為已授權實況主本人（`401`／`403`），限定查詢本人頻道非聊天事件（`event_type <> 'message'`）之發起者。
 
 ### 2.2 Dashboard（總覽儀表板 — Tier 3 Broadcaster 專屬）
 - **`GET /api/dashboard?broadcaster_id={id}&period=7d|15d|30d`**

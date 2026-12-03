@@ -238,6 +238,49 @@ class MockRepository:
         return {"users": [{"profile_image_url": None, **user} for user in self._users.values()]}
 
     @locked
+    def search_users(self, query: str, scope: str = "broadcaster", broadcaster_id: str | None = None, limit: int = 8):
+        term = query.strip().lower()
+        if not term:
+            return {"users": []}
+
+        if scope == "broadcaster":
+            candidates = [u for u in self._users.values() if u["is_broadcaster"]]
+        elif scope == "chatter":
+            actor_ids = {
+                event["user_id"] for event in self._events.values()
+                if event["event_type"] == "message"
+                and event["user_id"] is not None
+                and (not broadcaster_id or event["broadcaster_id"] == broadcaster_id)
+            }
+            candidates = [self._users[uid] for uid in actor_ids if uid in self._users]
+        elif scope == "initiator":
+            self._require_user(broadcaster_id, broadcaster=True)
+            actor_ids = {
+                event["user_id"] for event in self._events.values()
+                if event["broadcaster_id"] == broadcaster_id
+                and event["event_type"] != "message"
+                and event["user_id"] is not None
+            }
+            candidates = [self._users[uid] for uid in actor_ids if uid in self._users]
+        else:
+            candidates = []
+
+        matched = [
+            {"profile_image_url": None, **u}
+            for u in candidates
+            if term in u["user_login"].lower() or term in u["user_name"].lower()
+        ]
+        matched.sort(
+            key=lambda u: (
+                0 if u["user_login"].lower() == term or u["user_name"].lower() == term else 1,
+                0 if u["user_login"].lower().startswith(term) or u["user_name"].lower().startswith(term) else 1,
+                u["user_name"].lower(),
+                u["user_id"],
+            )
+        )
+        return {"users": matched[:limit]}
+
+    @locked
     def event_initiators(self, broadcaster_id: str):
         self._require_user(broadcaster_id, broadcaster=True)
         actor_ids = {

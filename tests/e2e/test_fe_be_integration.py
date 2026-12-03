@@ -184,11 +184,29 @@ def test_b09_dark_date_inputs_and_event_date_range_filtering(client):
 
 
 def test_b10_broadcaster_event_search_uses_initiator_selector(client):
-    event_view_vue = (
-        Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "EventSearchView.vue"
-    ).read_text(encoding="utf-8")
+    fe_src = Path(__file__).resolve().parents[2] / "frontend" / "src"
+    event_view_vue = (fe_src / "views" / "EventSearchView.vue").read_text(encoding="utf-8")
+    msg_view_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
+    kw_view_vue = (fe_src / "views" / "KeywordTrackingView.vue").read_text(encoding="utf-8")
+    lookup_vue = (fe_src / "components" / "UserLookupInput.vue").read_text(encoding="utf-8")
+
+    # Verify user-exposing <select> dropdowns are replaced by UserLookupInput
     assert "Event Initiator" in event_view_vue
     assert 'v-model="filters.user_id"' in event_view_vue
+    assert "<UserLookupInput" in event_view_vue
+    assert "<UserLookupInput" in msg_view_vue
+    assert "<UserLookupInput" in kw_view_vue
+    assert "<select" not in msg_view_vue
+    assert "<select" not in kw_view_vue
+    assert "api.searchUsers" in lookup_vue
+    assert "rounded-full" in lookup_vue
+
+    # Verify both MessageSearchView and EventSearchView render top + bottom pagination
+    assert msg_view_vue.count("<SearchPagination") == 2
+    assert 'position="bottom"' in msg_view_vue
+    assert event_view_vue.count("<SearchPagination") == 2
+    assert 'position="bottom"' in event_view_vue
+
     assert "user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined" in event_view_vue
     assert "broadcaster_id: isBroadcaster ? (state.broadcasterId || undefined) : (filters.value.broadcaster_id || undefined)" in event_view_vue
 

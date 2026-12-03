@@ -74,6 +74,9 @@ export const api = {
       ? mockApi.getEventInitiators(params)
       : http(`/events/initiators${qs(params)}`),
 
+  searchUsers: (params) =>
+    API_MODE === 'mock' ? mockApi.searchUsers(params) : http(`/users/search${qs(params)}`),
+
   getCollections: (params) =>
     API_MODE === 'mock' ? mockApi.getCollections(params) : http(`/collections${qs(params)}`),
 
