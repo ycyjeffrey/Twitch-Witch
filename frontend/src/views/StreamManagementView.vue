@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, toRefs } from 'vue'
 import { Tag, X, Trash2, Filter } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { formatUtc8DateTime as formatTime } from '../utils/time'
 
 const { state, notify, usePageDraft } = useSession()
 
@@ -103,10 +104,6 @@ watch(() => state.broadcasterId, () => {
 }, { flush: 'sync' })
 watch(() => [state.broadcasterId, filterTagId.value, state.refreshTick], load)
 onMounted(load)
-
-function formatTime(iso) {
-  return iso ? iso.replace('T', ' ').slice(0, 16) : ''
-}
 </script>
 
 <template>

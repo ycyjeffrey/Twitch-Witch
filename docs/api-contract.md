@@ -6,7 +6,7 @@
 
 ## 1. 核心命名與列舉值規範
 
-- **時間格式**：一律使用 ISO 8601 UTC 字串（例如 `"2026-11-05T06:30:00Z"`），前端依本地時區格式化顯示。
+- **時間格式**：API 一律使用 ISO 8601 UTC 字串（例如 `"2026-11-05T06:30:00Z"`），前端統一以 **UTC+8（`Asia/Taipei`）**格式化顯示（見 `frontend/src/utils/time.js`）。
 - **識別碼格式**：PostgreSQL Schema（`db/schema.sql`）中的 `event_id`、`stream_id`、`tag_id`、`keyword_id` 皆為字串型別（`VARCHAR(64)`），API 契約與範例一律以字串 ID 表示（如 `"ev_1001"`、`"tag_1"`、`"kw_1"`）。
 - **事件類型（`event_type`）**：
   - `"cheer"`：Bits 小奇點打賞

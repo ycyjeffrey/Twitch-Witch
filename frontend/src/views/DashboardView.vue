@@ -12,6 +12,7 @@ import {
 } from 'chart.js'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { formatUtc8Short as relativeTime } from '../utils/time'
 import StatCard from '../components/StatCard.vue'
 import EventBadge from '../components/EventBadge.vue'
 
@@ -73,11 +74,6 @@ const chartOptions = {
       ticks: { color: '#A1A1AA' },
     },
   },
-}
-
-function relativeTime(iso) {
-  if (!iso) return ''
-  return iso.replace('T', ' ').slice(5, 16)
 }
 </script>
 

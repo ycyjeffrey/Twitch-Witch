@@ -2,6 +2,7 @@
 import { ref, watch, onMounted } from 'vue'
 import { Search, Bookmark, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
+import { formatUtc8DateTime as formatTime } from '../utils/time'
 import { useSession } from '../composables/useSession'
 import { useCollectionActions } from '../composables/useCollectionActions'
 import { useSearchPagination } from '../composables/useSearchPagination'
@@ -73,22 +74,6 @@ onMounted(() => {
   }
   runSearch()
 })
-
-function formatTime(iso) {
-  if (!iso) return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date).map(({ type, value }) => [type, value]))
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} UTC+8`
-}
 </script>
 
 <template>

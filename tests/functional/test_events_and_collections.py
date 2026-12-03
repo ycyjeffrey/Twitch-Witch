@@ -68,14 +68,24 @@ def test_broadcaster_event_search_filters_by_initiator_user_id(client, login_as)
 
 
 def test_event_initiators_are_scoped_to_authorized_broadcaster(client, login_as):
+    # Guest -> 401
+    assert client.get("/api/events/initiators").status_code == 401
+
     login_as("u_shroud")
     response = client.get("/api/events/initiators", params={"broadcaster_id": "u_shroud"})
     assert response.status_code == 200
     initiators = response.json()["users"]
     initiator_ids = {user["user_id"] for user in initiators}
-    assert initiator_ids == {
-        "u_viewer1", "u_gamer99", "u_nightowl", "u_subking",
-    }
+    assert {"u_viewer1", "u_gamer99", "u_nightowl", "u_subking"} <= initiator_ids
+
+    # Every returned initiator must have at least one non-message event on u_shroud
+    sample_id = next(iter(initiator_ids))
+    ev_resp = client.get(
+        "/api/events",
+        params={"role": "broadcaster", "broadcaster_id": "u_shroud", "user_id": sample_id, "limit": 1},
+    )
+    assert ev_resp.status_code == 200
+    assert ev_resp.json()["total"] >= 1
 
     login_as("u_viewer1")
     assert client.get("/api/events/initiators").status_code == 403

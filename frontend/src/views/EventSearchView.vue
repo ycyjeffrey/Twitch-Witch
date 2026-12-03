@@ -2,6 +2,7 @@
 import { ref, watch, onMounted } from 'vue'
 import { Search, Bookmark, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
+import { formatUtc8DateTime as formatTime } from '../utils/time'
 import { useSession } from '../composables/useSession'
 import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
@@ -93,25 +94,17 @@ async function toggleCollect(ev) {
   }
 }
 
+async function refreshResults() {
+  if (state.role === 'broadcaster') {
+    await Promise.all([loadInitiators(), runSearch()])
+    return
+  }
+  await runSearch()
+}
+
 watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
 watch(() => [state.role, state.broadcasterId], loadInitiators, { immediate: true })
 onMounted(runSearch)
-
-function formatTime(iso) {
-  if (!iso) return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date).map(({ type, value }) => [type, value]))
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} UTC+8`
-}
 </script>
 
 <template>
@@ -220,7 +213,7 @@ function formatTime(iso) {
               aria-label="Refresh event search results"
               title="Refresh results"
               class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              @click="runSearch"
+              @click="refreshResults"
             >
               <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
             </button>

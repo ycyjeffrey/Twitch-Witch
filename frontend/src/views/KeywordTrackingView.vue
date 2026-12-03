@@ -3,6 +3,7 @@ import { ref, watch, onMounted, toRefs } from 'vue'
 import { Plus, Trash2, Pause, Play, ExternalLink } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { formatUtc8Date } from '../utils/time'
 
 const { state, broadcasters, navigate, notify, usePageDraft } = useSession()
 
@@ -63,9 +64,7 @@ watch(() => [state.viewerUserId, state.refreshTick], load)
 onMounted(load)
 
 function formatDate(iso) {
-  if (!iso) return 'Unknown'
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toISOString().slice(0, 10)
+  return formatUtc8Date(iso, 'Unknown')
 }
 </script>
 
