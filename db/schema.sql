@@ -137,6 +137,18 @@ CREATE TABLE tracked_keyword (
 CREATE UNIQUE INDEX uq_tracked_keyword_scope
     ON tracked_keyword (user_id, COALESCE(broadcaster_id, ''), lower(keyword));
 
+CREATE TABLE broadcaster_oauth_token (
+    broadcaster_id VARCHAR(64) PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    access_token_enc TEXT NOT NULL,
+    refresh_token_enc TEXT NOT NULL,
+    granted_scopes TEXT[] NOT NULL DEFAULT '{}',
+    expires_at TIMESTAMPTZ NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'revoked', 'refresh_failed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE FUNCTION check_event_subtype() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
     parent event%ROWTYPE;
@@ -327,4 +339,6 @@ CREATE TRIGGER touch_users BEFORE UPDATE ON users
 CREATE TRIGGER touch_tag BEFORE UPDATE ON tag
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER touch_collects BEFORE UPDATE ON collects
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER touch_broadcaster_oauth_token BEFORE UPDATE ON broadcaster_oauth_token
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

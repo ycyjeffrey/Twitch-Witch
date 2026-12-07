@@ -9,7 +9,7 @@ import psycopg
 from psycopg_pool import PoolTimeout
 from pymongo.errors import PyMongoError
 
-from ..db import get_mongo_db, get_pg_pool
+from ..db import ensure_pg_migrations, get_mongo_db, get_pg_pool
 from .base import RepositoryError
 from .follow_duration import follow_days
 
@@ -312,6 +312,85 @@ class DatabaseRepository:
         if row is None:
             raise RepositoryError(404, "User not found")
         return row
+
+    @transaction
+    def upsert_broadcaster_token(
+        self,
+        conn,
+        broadcaster_id: str,
+        access_token_enc: str,
+        refresh_token_enc: str,
+        granted_scopes: list[str],
+        expires_at,
+        status: str = "active",
+    ):
+        ensure_pg_migrations()
+        row = conn.execute("""
+            INSERT INTO broadcaster_oauth_token (
+                broadcaster_id, access_token_enc, refresh_token_enc,
+                granted_scopes, expires_at, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (broadcaster_id) DO UPDATE SET
+                access_token_enc = EXCLUDED.access_token_enc,
+                refresh_token_enc = EXCLUDED.refresh_token_enc,
+                granted_scopes = EXCLUDED.granted_scopes,
+                expires_at = EXCLUDED.expires_at,
+                status = EXCLUDED.status,
+                updated_at = NOW()
+            RETURNING broadcaster_id, access_token_enc, refresh_token_enc,
+                      granted_scopes, expires_at, status, created_at, updated_at
+        """, (
+            broadcaster_id,
+            access_token_enc,
+            refresh_token_enc,
+            list(granted_scopes),
+            expires_at,
+            status,
+        )).fetchone()
+        return row
+
+    @transaction
+    def get_broadcaster_token(self, conn, broadcaster_id: str):
+        ensure_pg_migrations()
+        return conn.execute("""
+            SELECT broadcaster_id, access_token_enc, refresh_token_enc,
+                   granted_scopes, expires_at, status, created_at, updated_at
+            FROM broadcaster_oauth_token
+            WHERE broadcaster_id = %s
+        """, (broadcaster_id,)).fetchone()
+
+    @transaction
+    def delete_broadcaster_token(self, conn, broadcaster_id: str) -> bool:
+        ensure_pg_migrations()
+        cur = conn.execute(
+            "DELETE FROM broadcaster_oauth_token WHERE broadcaster_id = %s",
+            (broadcaster_id,),
+        )
+        return cur.rowcount > 0
+
+    @transaction
+    def mark_broadcaster_token_status(
+        self, conn, broadcaster_id: str, status: str, expected_refresh_token_enc: str | None = None
+    ):
+        ensure_pg_migrations()
+        if expected_refresh_token_enc is not None:
+            return conn.execute("""
+                UPDATE broadcaster_oauth_token
+                SET status = %s,
+                    updated_at = NOW()
+                WHERE broadcaster_id = %s AND refresh_token_enc = %s
+                RETURNING broadcaster_id, access_token_enc, refresh_token_enc,
+                          granted_scopes, expires_at, status, created_at, updated_at
+            """, (status, broadcaster_id, expected_refresh_token_enc)).fetchone()
+        return conn.execute("""
+            UPDATE broadcaster_oauth_token
+            SET status = %s,
+                updated_at = NOW()
+            WHERE broadcaster_id = %s
+            RETURNING broadcaster_id, access_token_enc, refresh_token_enc,
+                      granted_scopes, expires_at, status, created_at, updated_at
+        """, (status, broadcaster_id)).fetchone()
 
     @transaction
     def messages(self, conn, keyword=None, broadcaster_id=None, chatter_id=None,

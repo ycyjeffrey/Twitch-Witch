@@ -23,6 +23,36 @@ _lock = RLock()
 _pool: ConnectionPool | None = None
 _mongo: MongoClient | None = None
 _mongo_indexes_ready: bool = False
+_pg_migrations_ready: bool = False
+
+
+_BROADCASTER_OAUTH_TOKEN_MIGRATION_SQL = """
+CREATE TABLE IF NOT EXISTS broadcaster_oauth_token (
+    broadcaster_id VARCHAR(64) PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    access_token_enc TEXT NOT NULL,
+    refresh_token_enc TEXT NOT NULL,
+    granted_scopes TEXT[] NOT NULL DEFAULT '{}',
+    expires_at TIMESTAMPTZ NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'revoked', 'refresh_failed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgname = 'touch_broadcaster_oauth_token'
+          AND tgrelid = 'broadcaster_oauth_token'::regclass
+    ) AND EXISTS (
+        SELECT 1 FROM pg_proc WHERE proname = 'touch_updated_at'
+    ) THEN
+        CREATE TRIGGER touch_broadcaster_oauth_token BEFORE UPDATE ON broadcaster_oauth_token
+            FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+    END IF;
+END;
+$$;
+"""
 
 
 def get_pg_pool() -> ConnectionPool:
@@ -72,8 +102,24 @@ def get_mongo_db():
     return get_mongo_client()[get_settings().mongo_db]
 
 
+def ensure_pg_migrations() -> bool:
+    global _pg_migrations_ready
+    with _lock:
+        if _pg_migrations_ready:
+            return True
+        try:
+            with get_pg_pool().connection() as conn:
+                conn.execute("SELECT pg_advisory_xact_lock(774202601)")
+                conn.execute(_BROADCASTER_OAUTH_TOKEN_MIGRATION_SQL)
+                conn.commit()
+        except (psycopg.Error, PoolTimeout, RepositoryError):
+            return False
+        _pg_migrations_ready = True
+        return True
+
+
 def close_db_clients() -> None:
-    global _pool, _mongo, _mongo_indexes_ready
+    global _pool, _mongo, _mongo_indexes_ready, _pg_migrations_ready
     with _lock:
         try:
             if _pool is not None:
@@ -81,6 +127,7 @@ def close_db_clients() -> None:
         finally:
             _pool = None
             _mongo_indexes_ready = False
+            _pg_migrations_ready = False
             if _mongo is not None:
                 _mongo.close()
                 _mongo = None

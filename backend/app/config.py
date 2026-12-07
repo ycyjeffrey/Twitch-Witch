@@ -40,6 +40,7 @@ class Settings(BaseModel):
     twitch_webhook_secret: str = Field(default="", repr=False)
     eventsub_callback_url: str = ""
     auth_secret: str = Field(default=DEFAULT_AUTH_SECRET, repr=False)
+    token_encryption_key: str = Field(default="", repr=False)
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
 
     @property
@@ -111,5 +112,6 @@ def get_settings() -> Settings:
         twitch_webhook_secret=os.getenv("TWITCH_WEBHOOK_SECRET", "").strip(),
         eventsub_callback_url=os.getenv("EVENTSUB_CALLBACK_URL", "").strip(),
         auth_secret=os.getenv("AUTH_SECRET") or DEFAULT_AUTH_SECRET,
+        token_encryption_key=os.getenv("TOKEN_ENCRYPTION_KEY", "").strip(),
         cors_origins=cors_origins,
     )

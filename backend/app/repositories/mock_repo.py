@@ -143,6 +143,7 @@ class MockRepository:
         }
         self._search_logs: list[dict[str, Any]] = []
         self._thread_view_logs: list[dict[str, Any]] = []
+        self._broadcaster_tokens: dict[str, dict[str, Any]] = {}
         self._notifications: dict[str, dict[str, str | None]] = {}
 
     def _require_user(self, user_id: str, broadcaster: bool = False) -> dict[str, Any]:
@@ -334,6 +335,54 @@ class MockRepository:
             raise RepositoryError(404, "User not found")
         existing["is_broadcaster"] = bool(is_broadcaster)
         return {"profile_image_url": None, **existing}
+
+    @locked
+    def upsert_broadcaster_token(
+        self,
+        broadcaster_id: str,
+        access_token_enc: str,
+        refresh_token_enc: str,
+        granted_scopes: list[str],
+        expires_at,
+        status: str = "active",
+    ):
+        self._require_user(broadcaster_id)
+        now = utcnow()
+        existing = self._broadcaster_tokens.get(broadcaster_id)
+        record = {
+            "broadcaster_id": broadcaster_id,
+            "access_token_enc": access_token_enc,
+            "refresh_token_enc": refresh_token_enc,
+            "granted_scopes": list(granted_scopes),
+            "expires_at": expires_at,
+            "status": status,
+            "created_at": existing["created_at"] if existing else now,
+            "updated_at": now,
+        }
+        self._broadcaster_tokens[broadcaster_id] = record
+        return dict(record)
+
+    @locked
+    def get_broadcaster_token(self, broadcaster_id: str):
+        record = self._broadcaster_tokens.get(broadcaster_id)
+        return dict(record) if record else None
+
+    @locked
+    def delete_broadcaster_token(self, broadcaster_id: str) -> bool:
+        return self._broadcaster_tokens.pop(broadcaster_id, None) is not None
+
+    @locked
+    def mark_broadcaster_token_status(
+        self, broadcaster_id: str, status: str, expected_refresh_token_enc: str | None = None
+    ):
+        record = self._broadcaster_tokens.get(broadcaster_id)
+        if not record:
+            return None
+        if expected_refresh_token_enc is not None and record["refresh_token_enc"] != expected_refresh_token_enc:
+            return None
+        record["status"] = status
+        record["updated_at"] = utcnow()
+        return dict(record)
 
     @locked
     def messages(self, keyword=None, broadcaster_id=None, chatter_id=None, start_date=None,
