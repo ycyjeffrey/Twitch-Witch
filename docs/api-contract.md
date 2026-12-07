@@ -38,7 +38,7 @@
   - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
   - DB 模式分別 ping 真實資料庫；任一不可用時 `status: "degraded"`，對應旗標為 `false`。`DATA_BACKEND` 預設 `database`，亦接受 `db`；離線展示須明確設為 `mock`。
 - **`GET /api/auth/me`**
-  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證：
+  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
     ```json
     {
       "authenticated": true,
@@ -50,7 +50,8 @@
         "is_broadcaster": true,
         "collection_status": "active"
       },
-      "twitch_configured": true
+      "twitch_configured": true,
+      "missing_broadcaster_scopes": []
     }
     ```
 - **`GET /api/auth/twitch/login`**（Tier 2 基本登入）

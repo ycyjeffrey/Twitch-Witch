@@ -15,13 +15,13 @@ API 邊界注意事項：
 - 資料庫不保存 `collection_status`、`vod_status`；不得將推定值當成來源資料。
 - `occurred_at`、`sub_end_event.ended_at` 在沒有來源精確時間時是專案採用的通知／觀測時間；`stream.ended_at` 亦不代表 Twitch 提供的精確下播時間。
 
-## 2. PostgreSQL：15 張資料表
+## 2. PostgreSQL：16 張資料表
 
-所有時間點使用 `TIMESTAMPTZ`，查詢／展示統一轉成 UTC ISO 8601。`users`、`tag`、`collects` 的 UPDATE 會由觸發器更新 `updated_at`；其餘預設時間僅在 INSERT 時產生。
+所有時間點使用 `TIMESTAMPTZ`，查詢／展示統一轉成 UTC ISO 8601。`users`、`tag`、`collects`、`broadcaster_oauth_token` 的 UPDATE 會由觸發器更新 `updated_at`；其餘預設時間僅在 INSERT 時產生。
 
 | # | 資料表 | 主鍵與關聯 | 主要內容及約束 |
 |---|---|---|---|
-| 1 | `users` | `user_id`；`login` 唯一 | 顯示名稱、頭像（`profile_image_url`，使用者透過 Twitch OAuth 登入時由 `upsert_twitch_user` 寫入並設 `is_broadcaster = TRUE`）、實況主種類與角色旗標；匿名事件不建立假使用者 |
+| 1 | `users` | `user_id`；`login` 唯一 | 顯示名稱、頭像（`profile_image_url`，使用者透過 Twitch OAuth 登入時由 `upsert_twitch_user` 寫入；`broadcaster_authorize` 設 `is_broadcaster = TRUE`）、實況主種類與角色旗標；匿名事件不建立假使用者 |
 | 2 | `webhook_message` | `twitch_message_id` | 通知種類、訂閱種類、接收時間與可選 payload hash；傳輸層去重 |
 | 3 | `stream` | `stream_id` → `users` | 標題、遊戲、開始／結束時間；結束不可早於開始；另有 `(stream_id,broadcaster_id)` 唯一鍵 |
 | 4 | `tag` | `tag_id` → `users` | 非空標籤名、說明及版本時間；同頻道名稱唯一；另有 `(tag_id,broadcaster_id)` 唯一鍵 |
@@ -36,6 +36,7 @@ API 邊界注意事項：
 | 13 | `cheer_event` | `event_id` → `event` | Bits > 0、附帶文字可空字串、匿名旗標 |
 | 14 | `collects` | `(user_id,event_id)` | 收藏／更新時間，狀態為 `in_collection` 或 `removed` |
 | 15 | `tracked_keyword` | `keyword_id` → 使用者／可選頻道 | 非空關鍵字、active／paused；NULL 頻道代表全站 |
+| 16 | `broadcaster_oauth_token` | `broadcaster_id` → `users`（`ON DELETE CASCADE`） | 實況主 Fernet 加密之 `access_token_enc`、`refresh_token_enc`、`granted_scopes TEXT[]`、`expires_at` 與 `status`（`active`／`revoked`／`refresh_failed`），供 v2 背景排程自動換發 token（不需實況主手動重授權） |
 
 `tracked_keyword` 的唯一 expression index 為：
 

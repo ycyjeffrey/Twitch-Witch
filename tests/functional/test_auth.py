@@ -854,3 +854,101 @@ def test_full_auth_revoke_revokes_both_tokens_unsubscribes_and_clears_session(cl
     finally:
         client.post("/api/auth/logout")
         _cleanup_user("tw_rev_all_6001")
+
+
+def test_broadcaster_authorize_persists_encrypted_tokens_and_reports_missing_scopes(client, monkeypatch):
+    from app.deps import get_repo
+    from app.services.twitch_tokens import decrypt_token
+
+    _configure_twitch(monkeypatch)
+    default_scopes = get_settings().twitch_broadcaster_scopes.split()
+
+    def _fake_exchange(code, settings, redirect_uri=None):
+        if code == "bc-code":
+            return {
+                "access_token": "bc-access-secret",
+                "refresh_token": "bc-refresh-secret",
+                "expires_in": 14400,
+                "scope": default_scopes,
+            }
+        return {
+            "access_token": f"login-access-{code}",
+            "refresh_token": f"login-refresh-{code}",
+            "expires_in": 14400,
+            "scope": [],
+        }
+
+    monkeypatch.setattr(auth_router, "exchange_twitch_code", _fake_exchange)
+    monkeypatch.setattr(
+        auth_router,
+        "fetch_twitch_user",
+        lambda access_token, settings: {
+            "id": "tw_tok_7001",
+            "login": "token_caster",
+            "display_name": "TokenCaster",
+            "broadcaster_type": "partner",
+        },
+    )
+
+    revoked_tokens: list[str] = []
+    monkeypatch.setattr(
+        auth_router,
+        "unsubscribe_broadcaster_eventsub",
+        lambda broadcaster_id, settings: {"status": "revoked", "removed": [], "errors": []},
+    )
+    monkeypatch.setattr(
+        auth_router,
+        "revoke_twitch_token",
+        lambda token, settings: revoked_tokens.append(token) or True,
+    )
+
+    try:
+        # 1. Basic login does NOT persist a broadcaster_oauth_token row
+        r1 = client.get("/api/auth/twitch/login", follow_redirects=False)
+        s1 = parse_qs(urlparse(r1.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "login-1", "state": s1}, follow_redirects=False)
+        assert get_repo().get_broadcaster_token("tw_tok_7001") is None
+        assert "missing_broadcaster_scopes" not in client.get("/api/auth/me").json()
+
+        # 2. Broadcaster authorize persists encrypted access + refresh tokens and granted scopes
+        r2 = client.get("/api/auth/twitch/authorize-broadcaster", follow_redirects=False)
+        s2 = parse_qs(urlparse(r2.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "bc-code", "state": s2}, follow_redirects=False)
+
+        stored = get_repo().get_broadcaster_token("tw_tok_7001")
+        assert stored is not None
+        assert stored["status"] == "active"
+        assert stored["access_token_enc"] != "bc-access-secret"
+        assert stored["refresh_token_enc"] != "bc-refresh-secret"
+        assert decrypt_token(stored["access_token_enc"], get_settings()) == "bc-access-secret"
+        assert decrypt_token(stored["refresh_token_enc"], get_settings()) == "bc-refresh-secret"
+        assert set(stored["granted_scopes"]) == set(default_scopes)
+
+        # 3. /api/auth/me reports empty missing_broadcaster_scopes when all scopes match
+        me_ok = client.get("/api/auth/me").json()
+        assert me_ok["missing_broadcaster_scopes"] == []
+
+        # 4. Adding a future scope surfaces it in missing_broadcaster_scopes
+        monkeypatch.setenv(
+            "TWITCH_BROADCASTER_SCOPES",
+            " ".join(default_scopes + ["channel:read:redemptions"]),
+        )
+        get_settings.cache_clear()
+        me_missing = client.get("/api/auth/me").json()
+        assert me_missing["missing_broadcaster_scopes"] == ["channel:read:redemptions"]
+
+        # 5. Logout & basic re-login (cookie has no broadcaster_token), then broadcaster/revoke
+        #    falls back to revoking the decrypted DB token and deletes the DB row
+        client.post("/api/auth/logout")
+        r3 = client.get("/api/auth/twitch/login", follow_redirects=False)
+        s3 = parse_qs(urlparse(r3.headers["location"]).query)["state"][0]
+        client.get("/api/auth/twitch/callback", params={"code": "login-2", "state": s3}, follow_redirects=False)
+
+        rev = client.post("/api/auth/broadcaster/revoke")
+        assert rev.status_code == 200
+        assert "bc-access-secret" in revoked_tokens
+        assert get_repo().get_broadcaster_token("tw_tok_7001") is None
+    finally:
+        client.post("/api/auth/logout")
+        _cleanup_user("tw_tok_7001")
+
