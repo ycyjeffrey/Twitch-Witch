@@ -44,6 +44,7 @@ class AuthStatus(BaseModel):
     user: User | None = None
     twitch_configured: bool
     twitch_connections_url: str | None = None
+    missing_broadcaster_scopes: list[str] | None = None
 
 
 class EventSubSyncResult(BaseModel):

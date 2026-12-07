@@ -70,6 +70,7 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | `EVENTSUB_CALLBACK_URL` | 本機預設空字串；於 Railway 環境自動推導為 `https://<RAILWAY_PUBLIC_DOMAIN>/api/webhooks/eventsub`（僅公開 `https://` 網址時於實況主授權後自動註冊 9 類 EventSub 訂閱） |
 | `TWITCH_WEBHOOK_SECRET` | EventSub Webhook HMAC-SHA256 驗證金鑰；只要設定 `TWITCH_WEBHOOK_SECRET`、`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET` 或 `PUBLIC_BASE_URL` 任一項，即自動強制驗證 EventSub HMAC-SHA256 簽章（未手動指定時自動退回使用由 `AUTH_SECRET` 衍生之金鑰） |
 | `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰；正式環境務必設為高強度隨機字串） |
+| `TOKEN_ENCRYPTION_KEY` | 空字串；加密儲存於 `broadcaster_oauth_token` 之 Twitch `access_token`／`refresh_token` 的 Fernet 金鑰（接受標準 32-byte urlsafe base64 Fernet key 或任意高強度密語；未設定時自動由 `AUTH_SECRET` 透過 SHA-256 衍生） |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`；攜帶 Cookie 憑證的跨來源請求必須明確指定允許 Origin，若設為萬用字元 `*` 則自動停用 `allow_credentials`） |
 
 ### 單容器 SPA 靜態檔案託管與 Railway 部署
@@ -126,12 +127,12 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | 方法 | 路徑 | 功能／主要參數 |
 |---|---|---|
 | GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
-| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured}` |
+| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured}`；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
 | GET | `/auth/twitch/login` | Tier 2 基本登入：設定 `tw_oauth_state`（`intent=login`）並 `302` 導向 Twitch OAuth（使用 `TWITCH_LOGIN_SCOPES`，預設空字串） |
 | GET | `/auth/twitch/authorize-broadcaster` | Tier 3 實況主授權：須已登入（否則導向 `?auth_error=login_required`），設定 `tw_oauth_state`（`intent=broadcaster_authorize`），固定帶入 `force_verify=true` 並請求 `TWITCH_BROADCASTER_SCOPES` |
-| GET | `/auth/twitch/callback` | 交換 code、查詢 Helix 使用者、簽發簽章 `HttpOnly` `tw_session` Cookie（於伺服器可驗證 payload 保存 `login_token`／`broadcaster_token`，不暴露給 JS）：`login` 保留既有 `is_broadcaster`（新使用者 `FALSE`）；`broadcaster_authorize` 設 `is_broadcaster = TRUE` 並於 HTTPS 自動註冊 9 類 EventSub 訂閱 |
-| POST | `/auth/broadcaster/revoke` | 需已登入（`401`）；透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`、刪除 EventSub Webhook、將 `is_broadcaster` 設回 `FALSE`，保留基本登入（退回 User 層級）並回傳 `twitch_connections_url` |
-| POST | `/auth/revoke` | 需已登入（`401`）；透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷所有持有的 OAuth Token（`broadcaster_token`、`login_token`）、若為實況主則取消 EventSub 訂閱並設 `is_broadcaster = FALSE`、清除 `tw_session` Cookie（登出退回 Guest）並回傳 `twitch_connections_url` |
+| GET | `/auth/twitch/callback` | 交換 code（取得 `access_token`、`refresh_token`、`expires_in`、`scope`）、查詢 Helix 使用者、簽發簽章 `HttpOnly` `tw_session` Cookie：`login` 保留既有 `is_broadcaster`（新使用者 `FALSE`）；`broadcaster_authorize` 設 `is_broadcaster = TRUE`、將 Fernet 加密後之 access/refresh token 與 `granted_scopes` 寫入 `broadcaster_oauth_token`（供 v2 背景排程自動換發），並於 HTTPS 自動註冊 9 類 EventSub 訂閱 |
+| POST | `/auth/broadcaster/revoke` | 需已登入（`401`）；透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷 `broadcaster_token`（含 DB 備援解密 token）、刪除 `broadcaster_oauth_token` 紀錄與 EventSub Webhook、將 `is_broadcaster` 設回 `FALSE`，保留基本登入（退回 User 層級）並回傳 `twitch_connections_url` |
+| POST | `/auth/revoke` | 需已登入（`401`）；透過 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷所有持有的 OAuth Token（`broadcaster_token`、`login_token` 與 DB 備援 token）、刪除 `broadcaster_oauth_token` 紀錄、若為實況主則取消 EventSub 訂閱並設 `is_broadcaster = FALSE`、清除 `tw_session` Cookie（登出退回 Guest）並回傳 `twitch_connections_url` |
 | POST | `/auth/eventsub/sync` | 同時要求已登入（`401`）與 `is_broadcaster = TRUE`（`403`）；手動為實況主頻道檢查並補建 9 類 EventSub Webhook 訂閱 |
 | POST | `/auth/logout` | 清除 `tw_session` Cookie，同時鎖定 Broadcaster 與 User 專屬功能退回 Guest 層級 |
 | GET | `/dashboard` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；`period=7d|15d|30d` |
