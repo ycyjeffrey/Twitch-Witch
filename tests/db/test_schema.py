@@ -4,11 +4,12 @@ import pytest
 from conftest import BASE, add_event
 
 
-TABLES = {
+SEEDED_TABLES = {
     "users", "webhook_message", "stream", "tag", "stream_tag", "event",
     "message_event", "follow_event", "unfollow_event", "sub_event", "sub_end_event",
     "gifting_sub_event", "cheer_event", "collects", "tracked_keyword",
 }
+TABLES = SEEDED_TABLES | {"broadcaster_oauth_token"}
 KINDS = {
     "message": {"message": "Test message"},
     "follow": {"followed_at": BASE},
@@ -20,12 +21,12 @@ KINDS = {
 }
 
 
-def test_fifteen_tables_and_seed_anchors(pg, seeded_mongo):
+def test_sixteen_tables_and_seed_anchors(pg, seeded_mongo):
     actual = pg.execute(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
     ).fetchall()
     assert {row["tablename"] for row in actual} == TABLES
-    for table in sorted(TABLES):
+    for table in sorted(SEEDED_TABLES):
         assert pg.execute(psycopg.sql.SQL("SELECT COUNT(*) AS n FROM {}").format(
             psycopg.sql.Identifier(table)
         )).fetchone()["n"] > 0
@@ -217,3 +218,21 @@ def test_webhook_deduplication_and_set_null(sample):
         sample.execute("UPDATE event SET twitch_message_id = 'test_wh' WHERE event_id = 't_anon'")
     sample.execute("DELETE FROM webhook_message WHERE twitch_message_id = 'test_wh'")
     assert sample.execute("SELECT twitch_message_id FROM event WHERE event_id = 't_cheer'").fetchone()["twitch_message_id"] is None
+
+
+def test_broadcaster_oauth_token_constraints_and_cascade(sample):
+    sample.execute(
+        """INSERT INTO broadcaster_oauth_token
+           (broadcaster_id, access_token_enc, refresh_token_enc, granted_scopes, expires_at, status)
+           VALUES ('t_channel', 'enc_a', 'enc_r', ARRAY['moderator:read:followers'], %s, 'active')""",
+        (BASE,),
+    )
+    with pytest.raises(psycopg.errors.CheckViolation), sample.transaction():
+        sample.execute(
+            "UPDATE broadcaster_oauth_token SET status = 'invalid_state' WHERE broadcaster_id = 't_channel'"
+        )
+    sample.execute("DELETE FROM users WHERE user_id = 't_channel'")
+    assert sample.execute(
+        "SELECT COUNT(*) AS n FROM broadcaster_oauth_token WHERE broadcaster_id = 't_channel'"
+    ).fetchone()["n"] == 0
+
