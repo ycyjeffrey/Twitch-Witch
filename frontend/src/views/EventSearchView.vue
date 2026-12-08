@@ -46,10 +46,15 @@ function changePageFromBottom(nextPage) {
   resultsSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+const VALID_EVENT_TYPES = new Set(['', 'follow', 'sub', 'sub_end', 'gifting_sub', 'cheer'])
+
 function runSearch() {
   const isBroadcaster = state.role === 'broadcaster' || state.role === 'admin'
   if (isBroadcaster && filters.value.user_id === state.broadcasterId) {
     filters.value.user_id = ''
+  }
+  if (!VALID_EVENT_TYPES.has(filters.value.event_type)) {
+    filters.value.event_type = ''
   }
   return search({
     role: isBroadcaster ? 'broadcaster' : 'viewer',
@@ -154,7 +159,6 @@ onMounted(runSearch)
           >
             <option value="">{{ t('events.types.all') }}</option>
             <option value="follow">{{ t('events.types.follow') }}</option>
-            <option value="unfollow">{{ t('events.types.unfollow') }}</option>
             <option value="sub">{{ t('events.types.sub') }}</option>
             <option value="sub_end">{{ t('events.types.sub_end') }}</option>
             <option value="gifting_sub">{{ t('events.types.gifting_sub') }}</option>

@@ -19,8 +19,6 @@ const meta = computed(() => {
   switch (props.type) {
     case 'follow':
       return { label: t('components.eventBadge.follow'), cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' }
-    case 'unfollow':
-      return { label: t('components.eventBadge.unfollow'), cls: 'bg-rose-500/15 text-rose-400 border-rose-500/30' }
     case 'sub':
       return { label: t('components.eventBadge.sub'), cls: 'bg-purple-500/15 text-purple-300 border-purple-500/30' }
     case 'sub_end':

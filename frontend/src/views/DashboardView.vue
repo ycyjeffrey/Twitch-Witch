@@ -30,8 +30,11 @@ const eventTypeOptions = computed(() => [
   { value: 'cheer', label: t('dashboard.eventTypes.cheer'), color: '#FBBF24', fill: 'rgba(251, 191, 36, 0.16)' },
   { value: 'message', label: t('dashboard.eventTypes.message'), color: '#38BDF8', fill: 'rgba(56, 189, 248, 0.16)' },
   { value: 'sub_end', label: t('dashboard.eventTypes.sub_end'), color: '#FB7185', fill: 'rgba(251, 113, 133, 0.16)' },
-  { value: 'unfollow', label: t('dashboard.eventTypes.unfollow'), color: '#F87171', fill: 'rgba(248, 113, 113, 0.16)' },
 ])
+
+if (!eventTypeOptions.value.some((o) => o.value === eventType.value)) {
+  eventType.value = 'follow'
+}
 
 const selectedEventOption = computed(
   () => eventTypeOptions.value.find((o) => o.value === eventType.value) || eventTypeOptions.value[0],
