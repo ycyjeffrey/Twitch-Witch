@@ -1,9 +1,11 @@
 <script setup>
 import { onMounted, computed } from 'vue'
+import { Shield, ArrowLeft, Eye } from 'lucide-vue-next'
 import { api } from './api'
 import { useSession } from './composables/useSession'
 import SidebarNav from './components/SidebarNav.vue'
 
+import AdminOverviewView from './views/AdminOverviewView.vue'
 import DashboardView from './views/DashboardView.vue'
 import MessageSearchView from './views/MessageSearchView.vue'
 import EventSearchView from './views/EventSearchView.vue'
@@ -12,9 +14,24 @@ import KeywordTrackingView from './views/KeywordTrackingView.vue'
 import AnalyticsView from './views/AnalyticsView.vue'
 import StreamManagementView from './views/StreamManagementView.vue'
 
-const { state, sessionReady, isBroadcasterAuthorized, initializeSession, resolvePageForRole, resolveRoleForAuth } = useSession()
+const {
+  state,
+  broadcasters,
+  activeBroadcaster,
+  sessionReady,
+  isBroadcasterAuthorized,
+  isAdmin,
+  isAdminInspecting,
+  isAdminInspectingOther,
+  initializeSession,
+  inspectBroadcaster,
+  exitAdminInspection,
+  resolvePageForRole,
+  resolveRoleForAuth,
+} = useSession()
 
 const views = {
+  admin: AdminOverviewView,
   dashboard: DashboardView,
   messages: MessageSearchView,
   events: EventSearchView,
@@ -26,20 +43,34 @@ const views = {
 
 const currentViewComponent = computed(() => {
   const isBc = isBroadcasterAuthorized.value
-  const effectiveRole = resolveRoleForAuth(state.role, state.authenticated, isBc)
-  return views[resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc)] || MessageSearchView
+  const isAdm = isAdmin.value
+  const effectiveRole = resolveRoleForAuth(state.role, state.authenticated, isBc, isAdm)
+  const resolvedPage = resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc, isAdm)
+  if (effectiveRole === 'admin' && resolvedPage !== 'admin' && !state.broadcasterId) {
+    return AdminOverviewView
+  }
+  return views[resolvedPage] || MessageSearchView
 })
 // Identity changes discard the old page instance, including any pending responses.
 const identityKey = computed(() => {
   const isBc = isBroadcasterAuthorized.value
+  const isAdm = isAdmin.value
   return JSON.stringify([
     state.authenticated,
     isBc,
-    resolveRoleForAuth(state.role, state.authenticated, isBc),
+    isAdm,
+    resolveRoleForAuth(state.role, state.authenticated, isBc, isAdm),
     state.broadcasterId,
     state.viewerUserId,
   ])
 })
+
+function handleQuickSwitchBroadcaster(event) {
+  const nextId = event.target.value
+  if (nextId) {
+    inspectBroadcaster(nextId, state.currentPage === 'admin' ? 'dashboard' : state.currentPage)
+  }
+}
 
 function loadIdentities() {
   return initializeSession(api.getUsers, api.getAuthMe)
@@ -54,6 +85,56 @@ onMounted(loadIdentities)
 
     <main class="flex-1 min-w-0 p-6 md:p-8 lg:p-10 overflow-y-auto max-h-screen">
       <div class="max-w-7xl mx-auto">
+        <!-- Admin Inspection Banner -->
+        <div
+          v-if="sessionReady && isAdminInspecting && state.currentPage !== 'admin'"
+          class="mb-6 px-4 py-3 rounded-2xl bg-amber-500/10 border border-amber-500/35 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-semibold">
+              <Shield class="w-3.5 h-3.5" />
+              Admin Inspection
+            </span>
+            <span class="text-sm text-zinc-200 truncate">
+              Viewing
+              <strong class="text-white">
+                {{ activeBroadcaster?.user_name || activeBroadcaster?.user_login || state.broadcasterId }}
+              </strong>
+              <span v-if="activeBroadcaster?.user_login" class="text-zinc-400 text-xs ml-1">
+                (@{{ activeBroadcaster.user_login }})
+              </span>
+            </span>
+            <span
+              v-if="isAdminInspectingOther"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-amber-200"
+            >
+              <Eye class="w-3 h-3" /> Read-Only
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <select
+              :value="state.broadcasterId"
+              aria-label="Switch inspected broadcaster"
+              class="bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-amber-400 cursor-pointer"
+              @change="handleQuickSwitchBroadcaster"
+            >
+              <option v-for="bc in broadcasters" :key="bc.user_id" :value="bc.user_id">
+                {{ bc.user_name }} (@{{ bc.user_login }})
+              </option>
+            </select>
+
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-100 transition cursor-pointer"
+              @click="exitAdminInspection"
+            >
+              <ArrowLeft class="w-3.5 h-3.5" />
+              <span>All Broadcasters</span>
+            </button>
+          </div>
+        </div>
+
         <component v-if="sessionReady" :is="currentViewComponent" :key="identityKey" />
         <section v-else class="rounded-xl border border-zinc-800 bg-[#13131A] p-6" aria-live="polite">
           <p v-if="state.identityStatus === 'idle' || state.identityStatus === 'loading'" role="status">

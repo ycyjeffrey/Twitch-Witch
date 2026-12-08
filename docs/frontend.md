@@ -44,10 +44,11 @@ frontend/src/
     ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與統計；Broadcaster／Event Initiator 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
     ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 本人書籤收藏夾（依類型分頁篩選、排序、軟移除）
     ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
-    ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道
+    ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道（Admin 唯讀檢視模式可切換任意已授權頻道）
     │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜
     │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜、MongoDB 熱搜詞與熱門對話樹排行
-    └── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／編輯／刪除）、場次與 Tag 多對多標記及依標籤篩選場次
+    ├── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／編輯／刪除）、場次與 Tag 多對多標記及依標籤篩選場次；Admin 檢視他人頻道時自動切換唯讀模式並隱藏寫入控制項
+    └── AdminOverviewView.vue       # [Admin 專屬] 僅於 `is_admin = true` 時顯示；呈現全站已授權實況主目錄、OAuth Token 健康狀態（Active / Missing / Needs Re-auth / Revoked）、缺漏 Scopes、事件／場次統計與一鍵 Inspect Channel 進入實況主 5 大分頁唯讀檢視（搭配 App.vue 頂部 Admin Inspection Banner 快速切換頻道）
 ```
 
 ### 2.1 三層權限控管、嚴格身分隔離與權限邊界（Guest / User / Broadcaster）
@@ -65,6 +66,10 @@ frontend/src/
   - 點擊 **Authorize Broadcaster**（`GET /api/auth/twitch/authorize-broadcaster`，附帶 `force_verify=true`）完成授權後，將 `users.is_broadcaster` 設為 `TRUE`，於 HTTPS 環境自動註冊 9 類 EventSub Webhook（含自動同步直播場次的 `stream.online`、`stream.offline`、`channel.update`），並立即解鎖 `Broadcaster`／`Viewer (User)` 角色切換器與主播專屬頁面（**`Dashboard`**、**`Analytics`**、**`Stream Management`**，其中 `StreamManagementView.vue` 僅檢視 EventSub 自動同步之直播場次並管理自訂 Tag，不提供手動 **Start Stream Session** 或 **End Stream** 控制項），且後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權。
   - **Broadcaster 視角（預設首頁：`Dashboard`）**：唯讀顯示 `Your Channel: <user_name>`（不可切換其他頻道），顯示 `Dashboard`、`Message Search`（鎖定本人頻道）、`Event Search`（本人頻道事件與發起者篩選；選項僅含本人頻道非聊天事件的已知發起者，匿名事件不列入，無事件時為空；若實況主本人曾發起事件亦會列入）、`Analytics`（本人頻道與本人場次時間軸）、`Stream Management`，並提供 **Sync EventSub**（`POST /api/auth/eventsub/sync`）、**Revoke Broadcaster**、**Revoke All & Disconnect** 與 **Logout** 按鈕；隱藏個人 `Collections`、`Keyword Tracking` 與書籤按鈕。
   - **Viewer (User) 視角（預設首頁：`Message Search`）**：唯讀顯示 `Your Account: <user_name>`（不可冒用其他使用者），顯示 `Message Search`（跨頻道查詢）、`Event Search`（本人發起事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕。
+- **Admin 角色（站台管理員，`is_admin = true`）**：
+  - 僅當後端 `GET /api/auth/me` 回傳 `is_admin: true`（由環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 控管）時，側邊欄角色切換器才會顯示 `Admin` 選項（即使該管理員尚未授權為實況主亦可使用）。
+  - **Admin Overview（`AdminOverviewView.vue`）**：顯示全站已授權實況主總數、OAuth Token 健康狀態分佈、搜尋與健康狀態篩選器，以及可一鍵點擊 **Inspect** 進入任一實況主工作區的目錄表格。
+  - **Admin Inspection Mode（唯讀檢視）**：點選 **Inspect** 後，`App.vue` 頂部顯示琥珀色 **Admin Inspection Banner**（附帶快速切換其他實況主的下拉選單與 **Back to All Broadcasters** 按鈕），側邊欄展開該實況主之 5 個分頁（`Dashboard`、`Message Search`、`Event Search`、`Analytics`、`Stream Management`）；其中 `StreamManagementView.vue` 於檢視他人頻道時自動隱藏 Tag 新增／刪除與場次標籤變更按鈕，並與後端 `403` 寫入保護雙重確保唯讀安全。
 - **完整撤銷、登出與切換角色自動導向**：
   - 點擊 **Revoke Broadcaster**（`POST /api/auth/broadcaster/revoke`）：後端呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷實況主 OAuth Token、刪除 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，保留基本登入退回 Tier 2 User 層級（若原本停留在實況主頁面則自動導回 `Message Search`）。
   - 點擊 **Revoke All & Disconnect**（`POST /api/auth/revoke`）：後端呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷目前持有的**所有** OAuth Token、取消 EventSub 訂閱、將 `is_broadcaster` 設為 `FALSE` 並清除 `tw_session` Cookie，立即鎖定所有登入與實況主功能退回 Tier 1 Guest 層級（自動導回 `Message Search`）；同時可點擊 **Manage on Twitch ↗**（`https://www.twitch.tv/settings/connections`）於 Twitch 官方連線設定頁檢視。

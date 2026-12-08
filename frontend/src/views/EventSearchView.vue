@@ -45,12 +45,12 @@ function changePageFromBottom(nextPage) {
 }
 
 function runSearch() {
-  if (state.role === 'broadcaster' && filters.value.user_id === state.broadcasterId) {
+  const isBroadcaster = state.role === 'broadcaster' || state.role === 'admin'
+  if (isBroadcaster && filters.value.user_id === state.broadcasterId) {
     filters.value.user_id = ''
   }
-  const isBroadcaster = state.role === 'broadcaster'
   return search({
-    role: state.role,
+    role: isBroadcaster ? 'broadcaster' : 'viewer',
     viewer_user_id: isBroadcaster ? undefined : (state.viewerUserId || undefined),
     broadcaster_id: isBroadcaster ? (state.broadcasterId || undefined) : (filters.value.broadcaster_id || undefined),
     user_id: isBroadcaster ? (filters.value.user_id || undefined) : undefined,
@@ -83,7 +83,7 @@ async function refreshResults() {
 
 watch(() => [state.role, state.viewerUserId, state.broadcasterId, state.refreshTick], runSearch)
 watch(() => [state.role, state.broadcasterId], () => {
-  if (state.role !== 'broadcaster') {
+  if (state.role !== 'broadcaster' && state.role !== 'admin') {
     filters.value.user_id = ''
     filters.value.selected_initiator = null
   }
@@ -98,7 +98,7 @@ onMounted(runSearch)
         <h1 class="text-3xl font-bold text-white">Event Search</h1>
         <p class="text-sm text-zinc-400 mt-1">
           {{
-            state.role === 'broadcaster'
+            (state.role === 'broadcaster' || state.role === 'admin')
               ? `Search and analyze events occurring in ${activeBroadcaster?.user_name || state.authUser?.user_name || state.broadcasterId}'s channel`
               : `Viewing events initiated by ${activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId}`
           }}
@@ -123,7 +123,7 @@ onMounted(runSearch)
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
         <UserLookupInput
-          v-if="state.role === 'broadcaster'"
+          v-if="state.role === 'broadcaster' || state.role === 'admin'"
           id="event-filter-initiator"
           v-model="filters.user_id"
           v-model:selected-user="filters.selected_initiator"
