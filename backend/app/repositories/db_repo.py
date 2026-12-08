@@ -393,6 +393,43 @@ class DatabaseRepository:
         """, (status, broadcaster_id)).fetchone()
 
     @transaction
+    def admin_broadcasters(self, conn):
+        ensure_pg_migrations()
+        return conn.execute("""
+            WITH event_stats AS (
+                SELECT broadcaster_id,
+                       COUNT(*) AS total_events,
+                       COUNT(*) FILTER (WHERE event_type = 'message') AS total_messages,
+                       MAX(occurred_at) AS last_event_at
+                FROM event
+                GROUP BY broadcaster_id
+            ),
+            stream_stats AS (
+                SELECT broadcaster_id,
+                       COUNT(*) AS total_streams
+                FROM stream
+                GROUP BY broadcaster_id
+            )
+            SELECT u.user_id,
+                   u.login AS user_login,
+                   u.display_name AS user_name,
+                   u.profile_image_url,
+                   COALESCE(t.status, 'missing') AS token_status,
+                   t.expires_at AS token_expires_at,
+                   COALESCE(t.granted_scopes, ARRAY[]::TEXT[]) AS granted_scopes,
+                   COALESCE(es.total_events, 0) AS total_events,
+                   COALESCE(es.total_messages, 0) AS total_messages,
+                   COALESCE(ss.total_streams, 0) AS total_streams,
+                   es.last_event_at
+            FROM users u
+            LEFT JOIN broadcaster_oauth_token t ON t.broadcaster_id = u.user_id
+            LEFT JOIN event_stats es ON es.broadcaster_id = u.user_id
+            LEFT JOIN stream_stats ss ON ss.broadcaster_id = u.user_id
+            WHERE u.is_broadcaster = TRUE
+            ORDER BY es.last_event_at DESC NULLS LAST, LOWER(u.display_name), u.user_id
+        """).fetchall()
+
+    @transaction
     def messages(self, conn, keyword=None, broadcaster_id=None, chatter_id=None,
                  start_date=None, end_date=None, viewer_user_id=None, limit=30, offset=0):
         self._scope(conn, broadcaster_id, viewer_user_id, chatter_id)

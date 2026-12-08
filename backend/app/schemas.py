@@ -42,9 +42,30 @@ class User(BaseModel):
 class AuthStatus(BaseModel):
     authenticated: bool
     user: User | None = None
+    is_admin: bool = False
     twitch_configured: bool
     twitch_connections_url: str | None = None
     missing_broadcaster_scopes: list[str] | None = None
+
+
+class AdminBroadcasterItem(BaseModel):
+    user_id: str
+    user_login: str
+    user_name: str
+    profile_image_url: str | None = None
+    token_status: Literal["active", "refresh_failed", "revoked", "missing"]
+    token_expires_at: datetime | None = None
+    granted_scopes: list[str] = Field(default_factory=list)
+    missing_scopes: list[str] = Field(default_factory=list)
+    total_events: int = 0
+    total_messages: int = 0
+    total_streams: int = 0
+    last_event_at: datetime | None = None
+
+
+class AdminBroadcasterList(BaseModel):
+    total: int
+    items: list[AdminBroadcasterItem]
 
 
 class EventSubSyncResult(BaseModel):

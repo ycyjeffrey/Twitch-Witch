@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Request
 
-from .config import get_settings
+from .config import Settings, get_settings
 from .repositories.base import Repository, RepositoryError
 from .repositories.db_repo import DatabaseRepository
 from .repositories.mock_repo import MockRepository
@@ -88,10 +88,39 @@ def require_user(
     return user
 
 
+def is_admin_user(user: dict[str, Any] | None, settings: Settings | None = None) -> bool:
+    if user is None:
+        return False
+    cfg = settings or get_settings()
+    user_id = str(user.get("user_id") or "").strip()
+    user_login = str(user.get("user_login") or "").strip().lower()
+    if user_id and user_id in cfg.admin_user_ids:
+        return True
+    if user_login and user_login in cfg.admin_twitch_logins:
+        return True
+    return False
+
+
 def require_broadcaster(
     user: Annotated[dict[str, Any], Depends(require_user)],
 ) -> dict[str, Any]:
     if not user.get("is_broadcaster"):
+        raise RepositoryError(403, "Broadcaster authorization required")
+    return user
+
+
+def require_admin(
+    user: Annotated[dict[str, Any], Depends(require_user)],
+) -> dict[str, Any]:
+    if not is_admin_user(user):
+        raise RepositoryError(403, "Admin privileges required")
+    return user
+
+
+def require_broadcaster_or_admin(
+    user: Annotated[dict[str, Any], Depends(require_user)],
+) -> dict[str, Any]:
+    if not user.get("is_broadcaster") and not is_admin_user(user):
         raise RepositoryError(403, "Broadcaster authorization required")
     return user
 
@@ -113,6 +142,21 @@ def ensure_self_broadcaster(
     return current_user["user_id"]
 
 
+def ensure_broadcaster_read_access(
+    current_user: dict[str, Any],
+    requested_broadcaster_id: str | None,
+) -> str:
+    if is_admin_user(current_user):
+        if requested_broadcaster_id:
+            return requested_broadcaster_id
+        if current_user.get("is_broadcaster"):
+            return current_user["user_id"]
+        raise RepositoryError(400, "broadcaster_id is required when inspecting channels as an admin")
+    return ensure_self_broadcaster(current_user, requested_broadcaster_id)
+
+
 OptionalUser = Annotated[dict[str, Any] | None, Depends(get_optional_user)]
 CurrentUser = Annotated[dict[str, Any], Depends(require_user)]
 CurrentBroadcaster = Annotated[dict[str, Any], Depends(require_broadcaster)]
+CurrentAdmin = Annotated[dict[str, Any], Depends(require_admin)]
+CurrentBroadcasterOrAdmin = Annotated[dict[str, Any], Depends(require_broadcaster_or_admin)]

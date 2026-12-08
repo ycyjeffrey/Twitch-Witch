@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import get_settings
 from .db import close_db_clients, ensure_mongo_indexes, ensure_pg_migrations, ping_databases
 from .repositories.base import RepositoryError
-from .routers import analytics, auth, collections, dashboard, events, keywords, messages, streams, users, webhooks
+from .routers import admin, analytics, auth, collections, dashboard, events, keywords, messages, streams, users, webhooks
 from .schemas import Health
 
 @asynccontextmanager
@@ -57,7 +57,7 @@ def health():
 
 
 for router in (
-    auth.router, users.router, dashboard.router, messages.router, events.router, collections.router,
+    admin.router, auth.router, users.router, dashboard.router, messages.router, events.router, collections.router,
     keywords.router, streams.router, analytics.router, webhooks.router,
 ):
     app.include_router(router, prefix="/api")

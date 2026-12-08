@@ -52,6 +52,7 @@ def test_auth_me_unauthenticated(client, monkeypatch):
     assert response.json() == {
         "authenticated": False,
         "user": None,
+        "is_admin": False,
         "twitch_configured": False,
     }
 
@@ -61,6 +62,7 @@ def test_auth_me_unauthenticated(client, monkeypatch):
     assert response.json() == {
         "authenticated": False,
         "user": None,
+        "is_admin": False,
         "twitch_configured": True,
     }
 
@@ -186,6 +188,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
                 "is_broadcaster": False,
                 "collection_status": "active",
             },
+            "is_admin": False,
             "twitch_configured": True,
         }
 
@@ -203,6 +206,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
         assert logout_resp.json() == {
             "authenticated": False,
             "user": None,
+            "is_admin": False,
             "twitch_configured": True,
         }
 
@@ -211,6 +215,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
         assert me_after.json() == {
             "authenticated": False,
             "user": None,
+            "is_admin": False,
             "twitch_configured": True,
         }
     finally:
@@ -648,6 +653,7 @@ def test_broadcaster_revoke_endpoint(client, monkeypatch):
                 "is_broadcaster": False,
                 "collection_status": "active",
             },
+            "is_admin": False,
             "twitch_configured": True,
             "twitch_connections_url": "https://www.twitch.tv/settings/connections",
         }
@@ -830,6 +836,7 @@ def test_full_auth_revoke_revokes_both_tokens_unsubscribes_and_clears_session(cl
         assert revoke_resp.json() == {
             "authenticated": False,
             "user": None,
+            "is_admin": False,
             "twitch_configured": True,
             "twitch_connections_url": "https://www.twitch.tv/settings/connections",
         }

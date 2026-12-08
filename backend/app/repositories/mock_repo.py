@@ -385,6 +385,50 @@ class MockRepository:
         return dict(record)
 
     @locked
+    def admin_broadcasters(self):
+        event_counts = Counter()
+        message_counts = Counter()
+        last_event: dict[str, datetime] = {}
+        for event in self._events.values():
+            bc = event["broadcaster_id"]
+            event_counts[bc] += 1
+            if event["event_type"] == "message":
+                message_counts[bc] += 1
+            ts = instant(event["occurred_at"])
+            if bc not in last_event or ts > last_event[bc]:
+                last_event[bc] = ts
+
+        stream_counts = Counter(stream["broadcaster_id"] for stream in self._streams.values())
+        rows = []
+        for user in self._users.values():
+            if not user.get("is_broadcaster"):
+                continue
+            uid = user["user_id"]
+            tok = self._broadcaster_tokens.get(uid)
+            rows.append({
+                "user_id": uid,
+                "user_login": user["user_login"],
+                "user_name": user["user_name"],
+                "profile_image_url": user.get("profile_image_url"),
+                "token_status": tok["status"] if tok else "missing",
+                "token_expires_at": tok["expires_at"] if tok else None,
+                "granted_scopes": list(tok["granted_scopes"]) if tok else [],
+                "total_events": event_counts[uid],
+                "total_messages": message_counts[uid],
+                "total_streams": stream_counts[uid],
+                "last_event_at": last_event.get(uid),
+            })
+        rows.sort(
+            key=lambda r: (
+                0 if r["last_event_at"] is not None else 1,
+                -(r["last_event_at"].timestamp()) if r["last_event_at"] is not None else 0.0,
+                r["user_name"].lower(),
+                r["user_id"],
+            )
+        )
+        return rows
+
+    @locked
     def messages(self, keyword=None, broadcaster_id=None, chatter_id=None, start_date=None,
                  end_date=None, viewer_user_id=None, limit=30, offset=0):
         self._validate_scope(broadcaster_id, viewer_user_id, chatter_id)
