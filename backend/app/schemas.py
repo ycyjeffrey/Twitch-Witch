@@ -7,8 +7,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 
 EntityId = str | int
 Period = Literal["7d", "15d", "30d"]
-EventType = Literal["message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer"]
-ChannelEventType = Literal["follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer"]
+EventType = Literal["message", "follow", "sub", "sub_end", "gifting_sub", "cheer"]
+ChannelEventType = Literal["follow", "sub", "sub_end", "gifting_sub", "cheer"]
 def parse_date_boundary(value: Any) -> datetime | date:
     if isinstance(value, str):
         return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -66,6 +66,24 @@ class AdminBroadcasterItem(BaseModel):
 class AdminBroadcasterList(BaseModel):
     total: int
     items: list[AdminBroadcasterItem]
+
+
+class BroadcasterFollowerSyncResult(BaseModel):
+    broadcaster_id: str
+    status: Literal["completed", "failed"]
+    is_baseline: bool = False
+    follower_count: int = 0
+    gained_count: int = 0
+    lost_count: int = 0
+    error: str | None = None
+
+
+class FollowerSyncResponse(BaseModel):
+    sync_date: str
+    total_broadcasters: int
+    succeeded: int
+    failed: int
+    results: list[BroadcasterFollowerSyncResult]
 
 
 class EventSubSyncResult(BaseModel):

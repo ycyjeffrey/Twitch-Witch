@@ -45,6 +45,10 @@ export const api = {
   getUsers: () => (API_MODE === 'mock' ? mockApi.getUsers() : http('/users')),
   getAdminBroadcasters: () =>
     API_MODE === 'mock' ? mockApi.getAdminBroadcasters() : http('/admin/broadcasters'),
+  syncFollowers: (broadcasterId = null) =>
+    API_MODE === 'mock'
+      ? mockApi.syncFollowers(broadcasterId)
+      : http(`/admin/sync-followers${qs({ broadcaster_id: broadcasterId })}`, { method: 'POST' }),
   getAuthMe: () => (API_MODE === 'mock' ? mockApi.getAuthMe() : http('/auth/me')),
   getTwitchLoginUrl: () => `${API_BASE}/auth/twitch/login`,
   getBroadcasterAuthorizeUrl: () => `${API_BASE}/auth/twitch/authorize-broadcaster`,

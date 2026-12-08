@@ -9,6 +9,23 @@ const mockUsers = [
   { user_id: 'u_viewer_04', user_login: 'viewer_04', user_name: 'viewer_04', is_broadcaster: false, collection_status: null },
 ]
 
+const mockBroadcasters = mockUsers.filter((u) => u.is_broadcaster)
+
+function recentUtcIso(daysAgo, hour = 4) {
+  const d = new Date()
+  d.setUTCHours(hour, 0, 0, 0)
+  d.setUTCDate(d.getUTCDate() - daysAgo)
+  return d.toISOString()
+}
+
+const mockFollowerDailyChanges = [
+  { broadcaster_id: 'u_streamer_abc', change_type: 'followed', user_id: 'u_viewer_01', user_name: 'viewer_01', occurred_at: recentUtcIso(1, 14) },
+  { broadcaster_id: 'u_streamer_abc', change_type: 'followed', user_id: 'u_viewer_02', user_name: 'viewer_02', occurred_at: recentUtcIso(3, 15) },
+  { broadcaster_id: 'u_streamer_abc', change_type: 'unfollowed', user_id: 'u_viewer_04', user_name: 'viewer_04', occurred_at: recentUtcIso(2, 4) },
+  { broadcaster_id: 'u_streamer_xyz', change_type: 'followed', user_id: 'u_viewer_03', user_name: 'viewer_03', occurred_at: recentUtcIso(2, 16) },
+  { broadcaster_id: 'u_streamer_xyz', change_type: 'unfollowed', user_id: 'u_viewer_02', user_name: 'viewer_02', occurred_at: recentUtcIso(4, 4) },
+]
+
 let mockAuthUser = null
 let nextKeywordId = 10
 let nextTagId = 10
@@ -360,6 +377,30 @@ export const mockApi = {
     return { total: items.length, items }
   },
 
+  async syncFollowers(broadcasterId = null) {
+    const sync_date = new Date().toISOString().slice(0, 10)
+    const matched = broadcasterId
+      ? mockBroadcasters.filter((b) => b.user_id === broadcasterId)
+      : mockBroadcasters
+    const targets = matched.length ? matched : (broadcasterId ? [{ user_id: broadcasterId }] : [])
+    return {
+      sync_date,
+      total_broadcasters: broadcasterId ? 1 : mockBroadcasters.length,
+      succeeded: broadcasterId ? 1 : mockBroadcasters.length,
+      failed: 0,
+      results: targets.map((b) => ({
+        broadcaster_id: b.user_id,
+        sync_date,
+        status: 'completed',
+        is_baseline: false,
+        follower_count: 2340,
+        gained_count: 2,
+        lost_count: 1,
+        error: null,
+      })),
+    }
+  },
+
   async loginMockTwitch() {
     const baseUser = mockUsers.find((u) => !u.is_broadcaster) || mockUsers[0]
     const alreadyBroadcaster = Boolean(mockAuthUser?.is_broadcaster)
@@ -480,7 +521,6 @@ export const mockApi = {
     const buildSeries = (counts) => days.map((d, i) => ({ ...d, count: Math.round(counts[i] * scale) }))
     const event_activity_by_type = {
       follow: buildSeries([42, 58, 51, 64, 60, 88, 76]),
-      unfollow: buildSeries([4, 6, 5, 7, 5, 9, 8]),
       sub: buildSeries([12, 16, 14, 19, 17, 25, 22]),
       sub_end: buildSeries([2, 3, 2, 4, 3, 4, 3]),
       gifting_sub: buildSeries([3, 5, 4, 7, 6, 11, 9]),
@@ -499,7 +539,7 @@ export const mockApi = {
       },
       event_activity: days.map((d, i) => ({
         ...d,
-        count: ['follow', 'unfollow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
+        count: ['follow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
           .reduce((sum, kind) => sum + event_activity_by_type[kind][i].count, 0),
       })),
       event_activity_by_type,
@@ -879,9 +919,20 @@ export const mockApi = {
         bits: bitsTotal(items), subscriptions: ofType(items, 'sub').length, follows: ofType(items, 'follow').length,
       }
     }
-    const newest = (items) => [...items].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at) || b.event_id - a.event_id)
-    const newFollowers = newest(ofType(events, 'follow'))
-    const lostFollowers = newest(ofType(events, 'unfollow'))
+    const newest = (items) => [...items].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at) || (b.event_id || 0) - (a.event_id || 0))
+    const dailyDiffs = mockFollowerDailyChanges.filter(
+      (c) => c.broadcaster_id === broadcaster_id && new Date(c.occurred_at) >= start && new Date(c.occurred_at) <= asOf,
+    )
+    const eventFollows = ofType(events, 'follow').map(({ user_id, user_name, occurred_at }) => ({ user_id, user_name, occurred_at }))
+    const diffFollows = dailyDiffs
+      .filter((c) => c.change_type === 'followed')
+      .map(({ user_id, user_name, occurred_at }) => ({ user_id, user_name, occurred_at }))
+    const newFollowers = newest(eventFollows.length ? eventFollows : diffFollows)
+    const lostFollowers = newest(
+      dailyDiffs
+        .filter((c) => c.change_type === 'unfollowed')
+        .map(({ user_id, user_name, occurred_at }) => ({ user_id, user_name, occurred_at })),
+    )
     return {
       broadcaster_id,
       period,

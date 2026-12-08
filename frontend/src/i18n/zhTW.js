@@ -106,7 +106,6 @@ export default {
       originalMessage: '原始訊息',
       reply: '回覆',
       follow: '追隨',
-      unfollow: '退追',
       sub: '訂閱',
       subEnd: '訂閱結束',
       cheer: '小奇點加油',
@@ -187,7 +186,6 @@ export default {
     types: {
       all: '所有事件',
       follow: '追隨',
-      unfollow: '退追',
       sub: '訂閱',
       sub_end: '訂閱結束',
       gifting_sub: '贈送訂閱',
@@ -279,7 +277,6 @@ export default {
       cheer: '小奇點加油',
       message: '聊天訊息',
       sub_end: '訂閱結束',
-      unfollow: '退追',
     },
   },
 
@@ -397,5 +394,12 @@ export default {
     tokenNone: '無憑證',
     tokenTooltipMissing: '缺少權限：{scopes}',
     tokenTooltipAllGranted: '已授予所有必要權限',
+    syncFollowers: '同步追隨者',
+    syncingFollowers: '正在同步追隨者…',
+    syncBroadcasterTitle: '同步 {name} 的追隨者名單',
+    toastSyncSuccess: '已同步 {count} 位實況主的追隨者名單',
+    toastSyncPartial: '已同步 {count} 位實況主的追隨者名單（{failed} 位失敗）',
+    toastSyncAllFailed: '{failed} 位實況主的追隨者同步失敗',
+    toastSyncError: '同步追隨者名單失敗',
   },
 }

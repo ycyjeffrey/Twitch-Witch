@@ -11,11 +11,11 @@
 - **事件類型（`event_type`）**：
   - `"cheer"`：Bits 小奇點打賞
   - `"follow"`：追隨頻道
-  - `"unfollow"`：取消追隨（系統比對產生，`event_source = "system"`）
   - `"sub"`：新訂閱（`tier` 為 `"1000"` | `"2000"` | `"3000"`）
   - `"sub_end"`：訂閱權益到期
   - `"gifting_sub"`：批次贈送訂閱
   - `"message"`：聊天室訊息（含一般訊息與回覆 `reply_to_event_id`）
+  - *註：Twitch EventSub 不提供即時 `unfollow` 事件，每日追隨新增／退追差異由排程同步寫入 `follower_daily_change`，並透過 `GET /api/analytics/followers/changes` 提供查詢。*
 - **嚴格每使用者／每實況主隔離之三層權限模型（3-Tier Guest / User / Broadcaster Model，沿用 `users.is_broadcaster` 零資料庫 Schema 變動）**：
   - **Tier 1 — 未登入訪客（Guest）**：**僅可唯讀存取 Message Search**（`GET /api/messages`、`GET /api/messages/{id}/thread`，不可書籤收藏）。`GET /api/events`、`Collections`、`Keyword Tracking` 與所有實況主端點皆須登入，未登入呼叫回傳 `401`。
   - **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：透過 **Login with Twitch**（`GET /api/auth/twitch/login`，不請求 EventSub 權限）簽發簽章 `HttpOnly` `tw_session` Cookie（內含伺服器可驗證之 `login_token`，前端 JS 無法讀取），以 `viewer` 視角解鎖 **Message Search**、**Event Search**（嚴格限定本人發起事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）及書籤收藏；側邊欄顯示 **Authorize Broadcaster** 按鈕。傳入他人 `user_id` 或 `viewer_user_id` 一律回傳 `403`。
@@ -59,6 +59,13 @@
   - 需已登入且符合環境變數 `ADMIN_TWITCH_LOGINS` 或 `ADMIN_USER_IDS` 白名單（未登入回傳 `401`，非管理員回傳 `403`）。
   - 回傳所有已授權實況主（`users.is_broadcaster = TRUE`）之清單，包含 OAuth Token 健康狀態（`token_status`: `"active" | "missing" | "refresh_failed" | "revoked"`、`missing_scopes`、`token_expires_at`、`token_updated_at`）與活動統計（`total_events` 僅計算非聊天事件 `event_type <> 'message'`、`total_messages` 獨立計算聊天訊息 `event_type = 'message'`、`total_streams`、`last_event_at`）。
   - **跨頻道唯讀檢視（Backend-Enforced Read-Only Inspection）**：Admin 呼叫實況主唯讀端點（`GET /api/dashboard`、`GET /api/events?role=broadcaster`、`GET /api/events/initiators`、`GET /api/users/search?scope=initiator`、`GET /api/analytics/*` 含 `stream-timeline/{stream_id}`、`GET /api/streams`、`GET /api/tags`）時，可傳入任意實況主之 `broadcaster_id` 檢視該頻道資料；所有寫入端點（Tag CRUD、Stream Tag 綁定、`POST /api/auth/eventsub/sync`、`POST /api/auth/broadcaster/revoke`）仍嚴格限制 `broadcaster_id == self`，確保跨頻道檢視於後端強制唯讀。
+- **`POST /api/admin/sync-followers?broadcaster_id={optional}`**（Admin 專屬）
+  - 需已登入且具 Admin 權限（未登入回傳 `401`，非管理員回傳 `403`）。
+  - 手動觸發每日追隨者同步作業（若提供 `broadcaster_id` 則僅同步單一實況主，否則同步所有具備 `moderator:read:followers` 且 Token 為 `active` 之實況主），透過兩階段同步比對 MongoDB 版本化快照桶並將每日新增／退追差異寫入 PostgreSQL `follower_daily_change` 與 `follower_sync_run`。
+  - 回傳 `FollowerSyncResponse`：`{ "sync_date": "2026-11-05", "total_broadcasters": 2, "succeeded": 2, "failed": 0, "results": [ { "broadcaster_id": "...", "status": "completed" | "failed", "is_baseline": false, "follower_count": 120, "gained_count": 3, "lost_count": 1, "error": null } ] }`。
+- **`POST /api/cron/sync-followers?broadcaster_id={optional}`**（外部排程 Cron 專屬）
+  - 以環境變數 `CRON_SECRET` 進行常數時間驗證（支援 `X-Cron-Secret: <secret>` 或 `Authorization: Bearer <secret>` 標頭）。未設定 `CRON_SECRET` 時回傳 `503`；缺少或錯誤密鑰回傳 `401`。
+  - 執行邏輯與回應格式（`FollowerSyncResponse`）與 `POST /api/admin/sync-followers` 相同。
 - **`GET /api/auth/twitch/login`**（Tier 2 基本登入）
   - 產生簽章防偽 `state`（`intent = "login"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`。預設使用 `TWITCH_LOGIN_SCOPES`（預設為空字串 `""`，**不請求任何 EventSub 權限**）。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
   - **站台維運者 vs. 造訪使用者／實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的使用者與實況主皆無須設定環境變數即可直接登入與授權。
@@ -104,7 +111,7 @@
 ### 2.2 Dashboard（總覽儀表板 — Tier 3 Broadcaster 專屬，Admin 可跨頻道唯讀檢視）
 - **`GET /api/dashboard?broadcaster_id={id}&period=7d|15d|30d`**
   - **權限**：需已登入（`401`）且 `is_broadcaster = TRUE`（或 `is_admin = TRUE`），一般實況主之 `broadcaster_id` 須等於本人 `user_id`（否則回傳 `403`）。
-  - **統計口徑**：`metrics.total_events`、`event_activity` 與 `recent_events` 皆**排除聊天訊息**（`event_type <> 'message'`，與 `Event Search` 語意一致）；聊天訊息另行獨立統計於 `metrics.messages`。另回傳 `event_activity_by_type`（涵蓋 `follow`、`unfollow`、`sub`、`sub_end`、`gifting_sub`、`cheer`、`message` 七類事件之每日序列），供前端 Dashboard 依使用者選擇的單一事件類型繪製趨勢圖。
+  - **統計口徑**：`metrics.total_events`、`event_activity` 與 `recent_events` 皆**排除聊天訊息**（`event_type <> 'message'`，與 `Event Search` 語意一致）；聊天訊息另行獨立統計於 `metrics.messages`。另回傳 `event_activity_by_type`（涵蓋 `follow`、`sub`、`sub_end`、`gifting_sub`、`cheer`、`message` 六類事件之每日序列），供前端 Dashboard 依使用者選擇的單一事件類型繪製趨勢圖。
   - 回傳：
     ```json
     {
@@ -196,7 +203,7 @@
   - **權限**：**需要登入（Guest 呼叫回傳 `401`）**。
     - `role=viewer`：嚴格限定查詢本人發起之事件（`user_id == me`）；若傳入他人 `viewer_user_id` 或 `user_id` 回傳 `403`。
     - `role=broadcaster`：須具備 `is_broadcaster = TRUE` 且 `broadcaster_id == me`（未授權實況主或查詢他頻道皆回傳 `403`）。
-  - Query 參數：`role`（`viewer` | `broadcaster`）、`viewer_user_id`、`broadcaster_id`、`user_id`（`role=broadcaster` 時可選填事件發起者 ID，用於篩選特定觀眾於該頻道發起之事件與累積貢獻）、`event_type`（可選：`follow`, `sub`, `gifting_sub`, `cheer`, `unfollow`, `sub_end`）、`query`（發起者名稱或附帶文字）、`start_date`、`end_date`、`limit`、`offset`
+  - Query 參數：`role`（`viewer` | `broadcaster`）、`viewer_user_id`、`broadcaster_id`、`user_id`（`role=broadcaster` 時可選填事件發起者 ID，用於篩選特定觀眾於該頻道發起之事件與累積貢獻）、`event_type`（可選：`follow`, `sub`, `gifting_sub`, `cheer`, `sub_end`）、`query`（發起者名稱或附帶文字）、`start_date`、`end_date`、`limit`、`offset`
   - 回傳：
     ```json
     {
@@ -291,7 +298,7 @@
   - 指標僅代表選定 UTC 期間內已收錄事件，不是目前追隨／訂閱會員總數或金額。新增 `metrics.total_bits`、`metrics.avg_messages_per_day`、`daily_follows`、`daily_bits`、`subscription_distribution` 與 `gift_stats`。
   - `gift_stats.total_gifted` 按贈訂份數加總，`avg_gift_batch` 為每筆贈訂事件平均份數；層級依真實紀錄統計。缺少數量或無可辨識贈送者時對應欄位為 `null`，不補示範值。
 - **`GET /api/analytics/followers/changes?broadcaster_id={id}&period=7d|15d|30d`**
-  - 單獨查詢選定期間之追隨者變化明細，回傳 `{ broadcaster_id, period, new_followers, lost_followers, net_change }`。
+  - 單獨查詢選定期間之追隨者變化明細，直接讀取 PostgreSQL `follower_daily_change`（由每日追隨者同步排程寫入之 `followed` / `unfollowed` 差異紀錄），回傳 `{ broadcaster_id, period, new_followers, lost_followers, net_change }`。
 - **`GET /api/analytics/stream-timeline/{stream_id}?bucket_minutes=5`**（延伸互動分析 1：單場直播高光時間軸）
   - 回傳每 N 分鐘的聊天訊息數、回覆訊息數、Bits 數與訂閱／追隨峰值，自動標註互動高光時刻（Highlight Buckets）。
 - **`GET /api/analytics/tag-performance?broadcaster_id={id}`**（延伸互動分析 2：自訂 Tag 與遊戲分類成效比較）

@@ -18,7 +18,7 @@ def follow_days(history, as_of, start=None, end=None):
         opened = max(opened, start) if start is not None else opened
         return max(timedelta(), closed - opened)
 
-    for event in sorted(history, key=lambda event: (timestamp(event), event["event_id"])):
+    for event in sorted(history, key=lambda event: (timestamp(event), str(event["event_id"]))):
         occurred = timestamp(event)
         if occurred > stop:
             break

@@ -17,7 +17,7 @@ def test_viewer_event_scope_and_statistics(client, login_as):
 def test_broadcaster_events_include_anonymous_and_all_channel_types(client, login_as):
     login_as("u_shroud")
     data = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()
-    assert {"follow", "unfollow", "sub", "sub_end", "cheer", "gifting_sub"} <= {item["event_type"] for item in data["items"]}
+    assert {"follow", "sub", "sub_end", "cheer", "gifting_sub"} <= {item["event_type"] for item in data["items"]}
     anonymous = [item for item in data["items"] if item["is_anonymous"]]
     assert anonymous
     assert all(item["user_id"] is None and item["user_name"] == "Anonymous" for item in anonymous)

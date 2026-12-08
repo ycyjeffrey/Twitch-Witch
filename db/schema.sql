@@ -59,7 +59,7 @@ CREATE TABLE event (
     user_id VARCHAR(64) REFERENCES users(user_id) ON DELETE SET NULL,
     stream_id VARCHAR(64) REFERENCES stream(stream_id) ON DELETE SET NULL,
     event_type VARCHAR(32) NOT NULL CHECK (
-        event_type IN ('message', 'follow', 'unfollow', 'sub', 'sub_end', 'gifting_sub', 'cheer')
+        event_type IN ('message', 'follow', 'sub', 'sub_end', 'gifting_sub', 'cheer')
     ),
     occurred_at TIMESTAMPTZ NOT NULL,
     twitch_message_id VARCHAR(128) UNIQUE
@@ -78,11 +78,6 @@ CREATE TABLE message_event (
 CREATE TABLE follow_event (
     event_id VARCHAR(64) PRIMARY KEY REFERENCES event(event_id) ON DELETE CASCADE,
     followed_at TIMESTAMPTZ NOT NULL
-);
-
-CREATE TABLE unfollow_event (
-    event_id VARCHAR(64) PRIMARY KEY REFERENCES event(event_id) ON DELETE CASCADE,
-    unfollowed_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE sub_event (
@@ -149,6 +144,30 @@ CREATE TABLE broadcaster_oauth_token (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE follower_sync_run (
+    run_id VARCHAR(64) PRIMARY KEY,
+    broadcaster_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    sync_date DATE NOT NULL,
+    is_baseline BOOLEAN NOT NULL DEFAULT FALSE,
+    status VARCHAR(16) NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+    follower_count INT NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
+    gained_count INT NOT NULL DEFAULT 0 CHECK (gained_count >= 0),
+    lost_count INT NOT NULL DEFAULT 0 CHECK (lost_count >= 0),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+    error_message TEXT
+);
+
+CREATE TABLE follower_daily_change (
+    broadcaster_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    sync_date DATE NOT NULL,
+    follower_user_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    change_type VARCHAR(16) NOT NULL CHECK (change_type IN ('followed', 'unfollowed')),
+    followed_at TIMESTAMPTZ,
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (broadcaster_id, sync_date, follower_user_id, change_type)
+);
+
 CREATE FUNCTION check_event_subtype() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
     parent event%ROWTYPE;
@@ -191,8 +210,6 @@ CREATE TRIGGER check_message_subtype BEFORE INSERT OR UPDATE ON message_event
     FOR EACH ROW EXECUTE FUNCTION check_event_subtype('message');
 CREATE TRIGGER check_follow_subtype BEFORE INSERT OR UPDATE ON follow_event
     FOR EACH ROW EXECUTE FUNCTION check_event_subtype('follow');
-CREATE TRIGGER check_unfollow_subtype BEFORE INSERT OR UPDATE ON unfollow_event
-    FOR EACH ROW EXECUTE FUNCTION check_event_subtype('unfollow');
 CREATE TRIGGER check_sub_subtype BEFORE INSERT OR UPDATE ON sub_event
     FOR EACH ROW EXECUTE FUNCTION check_event_subtype('sub');
 CREATE TRIGGER check_sub_end_subtype BEFORE INSERT OR UPDATE ON sub_end_event
@@ -271,7 +288,7 @@ DO $$
 DECLARE
     kind TEXT;
 BEGIN
-    FOREACH kind IN ARRAY ARRAY['message', 'follow', 'unfollow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
+    FOREACH kind IN ARRAY ARRAY['message', 'follow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
     LOOP
         EXECUTE format(
             'CREATE CONSTRAINT TRIGGER retain_event_subtype AFTER DELETE ON %I
@@ -317,7 +334,7 @@ DO $$
 DECLARE
     kind TEXT;
 BEGIN
-    FOREACH kind IN ARRAY ARRAY['message', 'follow', 'unfollow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
+    FOREACH kind IN ARRAY ARRAY['message', 'follow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
     LOOP
         EXECUTE format(
             'CREATE TRIGGER protect_subtype_identity BEFORE UPDATE ON %I

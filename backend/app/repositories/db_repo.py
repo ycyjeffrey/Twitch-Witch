@@ -50,7 +50,6 @@ EVENT_SELECT = """
            CASE e.event_type
              WHEN 'message' THEN m.message
              WHEN 'follow' THEN 'Started following the channel'
-             WHEN 'unfollow' THEN 'Stopped following the channel'
              WHEN 'sub' THEN 'Subscribed at ' || CASE s.tier
                WHEN '1000' THEN 'Tier 1'
                WHEN '2000' THEN 'Tier 2'
@@ -525,7 +524,23 @@ class DatabaseRepository:
                 SELECT h.event_id, h.user_id, h.broadcaster_id, h.event_type, h.occurred_at
                 FROM event h JOIN relations r
                   ON h.user_id = r.user_id AND h.broadcaster_id = r.broadcaster_id
-                WHERE h.event_type IN ('follow', 'unfollow')
+                WHERE h.event_type = 'follow'
+                UNION ALL
+                SELECT
+                    'fchg:' || f.sync_date::text || ':' || f.follower_user_id || ':' || f.change_type AS event_id,
+                    f.follower_user_id AS user_id,
+                    f.broadcaster_id,
+                    CASE f.change_type
+                        WHEN 'followed' THEN 'follow'
+                        ELSE 'unfollow'
+                    END AS event_type,
+                    CASE f.change_type
+                        WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)
+                        ELSE f.detected_at
+                    END AS occurred_at
+                FROM follower_daily_change f JOIN relations r
+                  ON f.follower_user_id = r.user_id AND f.broadcaster_id = r.broadcaster_id
+                WHERE f.change_type IN ('followed', 'unfollowed')
             )
             SELECT COUNT(*) AS total,
                 COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY occurred_at DESC, event_id DESC)
@@ -797,15 +812,24 @@ class DatabaseRepository:
     @staticmethod
     def _followers(conn, broadcaster_id, period, start, as_of):
         rows = conn.execute("""
-            SELECT e.event_id, COALESCE(e.user_id, '') AS user_id,
-                   COALESCE(u.display_name, 'Deleted user') AS user_name, e.occurred_at, e.event_type
-            FROM event e LEFT JOIN users u ON u.user_id = e.user_id
-            WHERE e.broadcaster_id = %s AND e.occurred_at >= %s AND e.occurred_at <= %s
-              AND e.event_type IN ('follow', 'unfollow')
-            ORDER BY e.occurred_at DESC, e.event_id DESC
-        """, (broadcaster_id, start, as_of)).fetchall()
-        new = [row for row in rows if row["event_type"] == "follow"]
-        lost = [row for row in rows if row["event_type"] == "unfollow"]
+            SELECT
+                'fchg:' || f.sync_date::text || ':' || f.follower_user_id || ':' || f.change_type AS event_id,
+                f.follower_user_id AS user_id,
+                COALESCE(u.display_name, f.follower_user_id) AS user_name,
+                CASE f.change_type
+                    WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)
+                    ELSE f.detected_at
+                END AS occurred_at,
+                f.change_type
+            FROM follower_daily_change f
+            LEFT JOIN users u ON u.user_id = f.follower_user_id
+            WHERE f.broadcaster_id = %s
+              AND f.sync_date >= %s::date
+              AND f.sync_date <= %s::date
+            ORDER BY f.sync_date DESC, f.detected_at DESC, f.follower_user_id DESC
+        """, (broadcaster_id, start.date(), as_of.date())).fetchall()
+        new = [row for row in rows if row["change_type"] == "followed"]
+        lost = [row for row in rows if row["change_type"] == "unfollowed"]
         return {"broadcaster_id": broadcaster_id, "period": period,
                 "new_followers": new, "lost_followers": lost, "net_change": len(new) - len(lost)}
 
@@ -822,7 +846,7 @@ class DatabaseRepository:
         return {
             kind: [{"date": day, "label": label, "count": counts.get((kind, day), 0)}
                    for day, label in zip(dates, labels)]
-            for kind in ("message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer")
+            for kind in ("message", "follow", "sub", "sub_end", "gifting_sub", "cheer")
         }
 
     @transaction
@@ -835,7 +859,7 @@ class DatabaseRepository:
             ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT 10
         """, (None, broadcaster_id, start, as_of)).fetchall()
         by_type = self._activity_by_type(conn, broadcaster_id, start, as_of, days)
-        non_message_kinds = ("follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer")
+        non_message_kinds = ("follow", "sub", "sub_end", "gifting_sub", "cheer")
         event_activity = [
             {
                 "date": by_type["follow"][i]["date"],

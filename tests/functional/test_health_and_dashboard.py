@@ -32,7 +32,7 @@ def test_dashboard_period_and_shape(client, login_as, period, days):
     assert len(body["event_activity"]) == days
     assert sum(day["count"] for day in body["event_activity"]) == body["metrics"]["total_events"]["value"]
     by_type = body["event_activity_by_type"]
-    expected_types = {"message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer"}
+    expected_types = {"message", "follow", "sub", "sub_end", "gifting_sub", "cheer"}
     assert set(by_type) == expected_types
     assert all(len(series) == days for series in by_type.values())
     assert sum(day["count"] for day in by_type["message"]) == body["metrics"]["messages"]["value"]

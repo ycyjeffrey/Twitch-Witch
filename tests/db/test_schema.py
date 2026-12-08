@@ -6,14 +6,14 @@ from conftest import BASE, add_event
 
 SEEDED_TABLES = {
     "users", "webhook_message", "stream", "tag", "stream_tag", "event",
-    "message_event", "follow_event", "unfollow_event", "sub_event", "sub_end_event",
+    "message_event", "follow_event", "sub_event", "sub_end_event",
     "gifting_sub_event", "cheer_event", "collects", "tracked_keyword",
+    "follower_sync_run", "follower_daily_change",
 }
 TABLES = SEEDED_TABLES | {"broadcaster_oauth_token"}
 KINDS = {
     "message": {"message": "Test message"},
     "follow": {"followed_at": BASE},
-    "unfollow": {"unfollowed_at": BASE},
     "sub": {"tier": "1000"},
     "sub_end": {"tier": "1000", "ended_at": BASE},
     "gifting_sub": {"tier": "1000", "total": 1},
@@ -21,7 +21,7 @@ KINDS = {
 }
 
 
-def test_sixteen_tables_and_seed_anchors(pg, seeded_mongo):
+def test_seventeen_tables_and_seed_anchors(pg, seeded_mongo):
     actual = pg.execute(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
     ).fetchall()
@@ -62,7 +62,7 @@ def test_subtype_mismatch_on_insert(sample, kind):
         ), tuple(fields.values()))
 
 
-@pytest.mark.parametrize("kind", ["message", "follow", "unfollow", "sub", "sub_end"])
+@pytest.mark.parametrize("kind", ["message", "follow", "sub", "sub_end"])
 def test_nonanonymous_subtypes_require_actor(sample, kind):
     with pytest.raises(psycopg.errors.CheckViolation, match="requires event.user_id"):
         add_event(sample, "missing_actor", kind, actor=None, **KINDS[kind])

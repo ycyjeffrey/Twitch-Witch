@@ -106,7 +106,6 @@ export default {
       originalMessage: 'Original Message',
       reply: 'Reply',
       follow: 'Follow',
-      unfollow: 'Unfollow',
       sub: 'Subscription',
       subEnd: 'Sub Ended',
       cheer: 'Bits Cheer',
@@ -187,7 +186,6 @@ export default {
     types: {
       all: 'All Events',
       follow: 'Follow',
-      unfollow: 'Unfollow',
       sub: 'Subscription',
       sub_end: 'Subscription End',
       gifting_sub: 'Gift Subscription',
@@ -279,7 +277,6 @@ export default {
       cheer: 'Cheers',
       message: 'Messages',
       sub_end: 'Subscription Ends',
-      unfollow: 'Unfollows',
     },
   },
 
@@ -397,5 +394,12 @@ export default {
     tokenNone: 'No Token',
     tokenTooltipMissing: 'Missing: {scopes}',
     tokenTooltipAllGranted: 'All required scopes granted',
+    syncFollowers: 'Sync Followers',
+    syncingFollowers: 'Syncing Followers...',
+    syncBroadcasterTitle: 'Sync followers for {name}',
+    toastSyncSuccess: 'Synced followers for {count} broadcaster(s)',
+    toastSyncPartial: 'Synced followers for {count} broadcaster(s) ({failed} failed)',
+    toastSyncAllFailed: 'Follower sync failed for {failed} broadcaster(s)',
+    toastSyncError: 'Failed to sync followers',
   },
 }

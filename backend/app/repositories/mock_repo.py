@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from copy import deepcopy
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from functools import wraps
 from threading import RLock
 from typing import Any
@@ -131,7 +131,6 @@ class MockRepository:
             ("ev_follow_1", "follow", "u_viewer1", "u_shroud", timedelta(days=6), {}),
             ("ev_follow_2", "follow", "u_gamer99", "u_shroud", timedelta(minutes=30), {}),
             ("ev_follow_3", "follow", "u_chatfan", "u_pokimane", timedelta(minutes=25), {}),
-            ("ev_unfollow_1", "unfollow", "u_nightowl", "u_shroud", timedelta(days=1), {}),
             ("ev_sub_1", "sub", "u_viewer1", "u_shroud", timedelta(days=2), {"tier": "1000"}),
             ("ev_sub_2", "sub", "u_subking", "u_shroud", timedelta(minutes=20), {"tier": "3000"}),
             ("ev_sub_end_1", "sub_end", "u_nightowl", "u_shroud", timedelta(days=1), {"tier": "1000"}),
@@ -146,7 +145,6 @@ class MockRepository:
             stream = self._stream_at(broadcaster, occurred)
             summary = {
                 "follow": "Started following the channel",
-                "unfollow": "Stopped following the channel",
                 "sub": format_sub_summary(details.get("tier")),
                 "sub_end": format_sub_end_summary(details.get("tier")),
                 "gifting_sub": format_gift_summary(details.get("gift_total"), details.get("tier")),
@@ -154,6 +152,48 @@ class MockRepository:
             }[kind]
             event = self._new_event(event_id, kind, user, broadcaster, summary, occurred, stream)
             event.update(details)
+        self.follower_daily_changes: list[dict[str, Any]] = [
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": (now - timedelta(days=6)).date().isoformat(),
+                "follower_user_id": "u_viewer1",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(days=6)),
+                "detected_at": iso(now - timedelta(days=6)),
+            },
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": now.date().isoformat(),
+                "follower_user_id": "u_gamer99",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(minutes=30)),
+                "detected_at": iso(now - timedelta(minutes=30)),
+            },
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": (now - timedelta(days=1)).date().isoformat(),
+                "follower_user_id": "u_nightowl",
+                "change_type": "unfollowed",
+                "followed_at": None,
+                "detected_at": iso(now - timedelta(days=1)),
+            },
+            {
+                "broadcaster_id": "u_pokimane",
+                "sync_date": now.date().isoformat(),
+                "follower_user_id": "u_chatfan",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(minutes=25)),
+                "detected_at": iso(now - timedelta(minutes=25)),
+            },
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": (now - timedelta(days=10)).date().isoformat(),
+                "follower_user_id": "u_subking",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(days=10)),
+                "detected_at": iso(now - timedelta(days=10)),
+            },
+        ]
         self._collections = {
             ("u_viewer1", "ev_msg_1"): {"user_id": "u_viewer1", "event_id": "ev_msg_1", "status": "in_collection", "collected_at": iso(now - timedelta(minutes=7))},
             ("u_viewer1", "ev_cheer_1"): {"user_id": "u_viewer1", "event_id": "ev_cheer_1", "status": "in_collection", "collected_at": iso(now - timedelta(minutes=6))},
@@ -200,7 +240,7 @@ class MockRepository:
             "broadcaster_id": broadcaster_id, "broadcaster_name": self._users[broadcaster_id]["user_name"],
             "summary": summary, "occurred_at": iso(occurred), "is_anonymous": user_id is None,
             "bits": None, "tier": None, "gift_total": None, "stream_id": stream_id,
-            "event_source": "system" if kind == "unfollow" else "eventsub",
+            "event_source": "eventsub",
         }
         self._events[event_id] = event
         return event
@@ -523,8 +563,22 @@ class MockRepository:
         history = [
             event for event in self._events.values()
             if (event["user_id"], event["broadcaster_id"]) in relations
-            and event["event_type"] in ("follow", "unfollow")
+            and event["event_type"] == "follow"
         ]
+        for row in self.follower_daily_changes:
+            if (
+                (row["follower_user_id"], row["broadcaster_id"]) in relations
+                and row["change_type"] in ("followed", "unfollowed")
+            ):
+                history.append({
+                    "event_id": f"fchg:{row['sync_date']}:{row['follower_user_id']}:{row['change_type']}",
+                    "user_id": row["follower_user_id"],
+                    "broadcaster_id": row["broadcaster_id"],
+                    "event_type": "follow" if row["change_type"] == "followed" else "unfollow",
+                    "occurred_at": (row["followed_at"] or row["detected_at"])
+                    if row["change_type"] == "followed"
+                    else row["detected_at"],
+                })
         subs = sum(item["event_type"] == "sub" for item in items)
         statistics = {
             "follow_days": follow_days(history, utcnow(), start, end),
@@ -751,7 +805,7 @@ class MockRepository:
         non_message_events = [event for event in events if event["event_type"] != "message"]
         by_type = {
             kind: self._activity([event for event in events if event["event_type"] == kind], start, days)
-            for kind in ("message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer")
+            for kind in ("message", "follow", "sub", "sub_end", "gifting_sub", "cheer")
         }
         return {
             "broadcaster_id": broadcaster_id, "period": period,
@@ -763,11 +817,87 @@ class MockRepository:
 
     @locked
     def follower_changes(self, broadcaster_id, period="7d"):
-        events, _, _, _ = self._period_events(broadcaster_id, period)
-        new = self._newest([event for event in events if event["event_type"] == "follow"])
-        lost = self._newest([event for event in events if event["event_type"] == "unfollow"])
-        return {"broadcaster_id": broadcaster_id, "period": period,
-                "new_followers": new, "lost_followers": lost, "net_change": len(new) - len(lost)}
+        self._require_user(broadcaster_id, broadcaster=True)
+        days = int(period[:-1])
+        today = utcnow().date()
+        start_date = today - timedelta(days=days - 1)
+        matching = [
+            row for row in self.follower_daily_changes
+            if row["broadcaster_id"] == broadcaster_id
+            and start_date <= date.fromisoformat(row["sync_date"]) <= today
+        ]
+        matching.sort(
+            key=lambda row: (row["sync_date"], row["detected_at"], row["follower_user_id"]),
+            reverse=True,
+        )
+
+        def to_entry(row):
+            uid = row["follower_user_id"]
+            user = self._users.get(uid)
+            return {
+                "event_id": f"fchg:{row['sync_date']}:{uid}:{row['change_type']}",
+                "user_id": uid,
+                "user_name": user["user_name"] if user else uid,
+                "occurred_at": (row["followed_at"] or row["detected_at"])
+                if row["change_type"] == "followed"
+                else row["detected_at"],
+            }
+
+        new = [to_entry(row) for row in matching if row["change_type"] == "followed"]
+        lost = [to_entry(row) for row in matching if row["change_type"] == "unfollowed"]
+        return {
+            "broadcaster_id": broadcaster_id,
+            "period": period,
+            "new_followers": new,
+            "lost_followers": lost,
+            "net_change": len(new) - len(lost),
+        }
+
+    @locked
+    def sync_followers(self, broadcaster_id: str | None = None):
+        today_str = utcnow().date().isoformat()
+        if broadcaster_id is not None:
+            user = self._users.get(broadcaster_id)
+            broadcaster_ids = [broadcaster_id] if (user and user.get("is_broadcaster")) else []
+        else:
+            broadcaster_ids = sorted(
+                uid for uid, user in self._users.items() if user.get("is_broadcaster")
+            )
+
+        results = []
+        for bid in broadcaster_ids:
+            changes = [row for row in self.follower_daily_changes if row["broadcaster_id"] == bid]
+            gained_today = sum(
+                1 for row in changes
+                if row["sync_date"] == today_str and row["change_type"] == "followed"
+            )
+            lost_today = sum(
+                1 for row in changes
+                if row["sync_date"] == today_str and row["change_type"] == "unfollowed"
+            )
+            active_followers = {
+                row["follower_user_id"] for row in changes if row["change_type"] == "followed"
+            }
+            for row in changes:
+                if row["change_type"] == "unfollowed":
+                    active_followers.discard(row["follower_user_id"])
+            results.append({
+                "broadcaster_id": bid,
+                "status": "completed",
+                "is_baseline": False,
+                "follower_count": len(active_followers),
+                "gained_count": gained_today,
+                "lost_count": lost_today,
+                "error": None,
+            })
+
+        return {
+            "sync_date": today_str,
+            "total_broadcasters": len(results),
+            "succeeded": len(results),
+            "failed": 0,
+            "results": results,
+        }
 
     @locked
     def overview(self, broadcaster_id, period="7d"):

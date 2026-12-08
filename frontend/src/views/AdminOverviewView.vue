@@ -4,6 +4,7 @@ import {
   Shield,
   Search,
   RefreshCw,
+  Users,
   CheckCircle2,
   AlertTriangle,
   XCircle,
@@ -22,6 +23,8 @@ const { t } = useI18n()
 
 const broadcasters = ref([])
 const loading = ref(false)
+const syncingFollowers = ref(false)
+const syncingBroadcasterId = ref('')
 const error = ref('')
 const searchQuery = ref('')
 const healthFilter = ref('all') // 'all' | 'healthy' | 'attention'
@@ -118,6 +121,33 @@ async function load() {
   }
 }
 
+async function handleSyncFollowers(broadcasterId = null) {
+  if (syncingFollowers.value || syncingBroadcasterId.value) return
+  if (broadcasterId) {
+    syncingBroadcasterId.value = broadcasterId
+  } else {
+    syncingFollowers.value = true
+  }
+  try {
+    const res = await api.syncFollowers(broadcasterId)
+    const succeeded = res?.succeeded ?? res?.total_broadcasters ?? (broadcasterId ? 1 : 0)
+    const failed = res?.failed ?? 0
+    if (failed > 0 && succeeded === 0) {
+      notify(t('admin.toastSyncAllFailed', { failed }), 'error')
+    } else if (failed > 0) {
+      notify(t('admin.toastSyncPartial', { count: succeeded, failed }), 'info')
+    } else {
+      notify(t('admin.toastSyncSuccess', { count: succeeded }), 'success')
+    }
+    await load()
+  } catch (err) {
+    notify(err.message || t('admin.toastSyncError'), 'error')
+  } finally {
+    syncingFollowers.value = false
+    syncingBroadcasterId.value = ''
+  }
+}
+
 watch(() => state.refreshTick, load)
 onMounted(load)
 </script>
@@ -137,15 +167,28 @@ onMounted(load)
         </p>
       </div>
 
-      <button
-        type="button"
-        :disabled="loading"
-        class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1C1C24] hover:bg-[#252530] border border-zinc-800 text-sm font-medium text-zinc-200 transition cursor-pointer disabled:opacity-60"
-        @click="load"
-      >
-        <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
-        <span>{{ t('common.refresh') }}</span>
-      </button>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          :disabled="syncingFollowers || Boolean(syncingBroadcasterId) || loading"
+          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white shadow-sm shadow-purple-600/20 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          @click="handleSyncFollowers()"
+        >
+          <RefreshCw v-if="syncingFollowers" class="w-4 h-4 animate-spin" />
+          <Users v-else class="w-4 h-4" />
+          <span>{{ syncingFollowers ? t('admin.syncingFollowers') : t('admin.syncFollowers') }}</span>
+        </button>
+
+        <button
+          type="button"
+          :disabled="loading || syncingFollowers"
+          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1C1C24] hover:bg-[#252530] border border-zinc-800 text-sm font-medium text-zinc-200 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          @click="load"
+        >
+          <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
+          <span>{{ t('common.refresh') }}</span>
+        </button>
+      </div>
     </div>
 
     <!-- Summary KPI Cards -->
@@ -281,6 +324,20 @@ onMounted(load)
                 {{ t('admin.expires') }} {{ formatTime(bc.token_expires_at) }}
               </div>
             </div>
+
+            <button
+              type="button"
+              :disabled="syncingFollowers || Boolean(syncingBroadcasterId)"
+              :title="t('admin.syncBroadcasterTitle', { name: bc.user_name })"
+              :aria-label="t('admin.syncBroadcasterTitle', { name: bc.user_name })"
+              class="inline-flex items-center justify-center p-2.5 rounded-xl bg-[#13131A] hover:bg-[#252530] border border-zinc-700/80 text-zinc-300 hover:text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="handleSyncFollowers(bc.user_id)"
+            >
+              <RefreshCw
+                class="w-4 h-4"
+                :class="{ 'animate-spin text-[#A970FF]': syncingBroadcasterId === bc.user_id }"
+              />
+            </button>
 
             <button
               type="button"
