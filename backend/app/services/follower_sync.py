@@ -338,6 +338,37 @@ def _upsert_changed_users(pg_conn, changed_users: dict[str, dict]) -> None:
         )
 
 
+def _try_acquire_sync_lock(pg_conn, broadcaster_id: str) -> bool | None:
+    """Acquire a per-broadcaster session advisory lock on real PostgreSQL connections.
+
+    Returns True if acquired, False if already held by another concurrent sync, or
+    None when running against an in-memory test double that does not implement PG locks.
+    """
+    if not hasattr(pg_conn, "info"):
+        return None
+    row = pg_conn.execute(
+        "SELECT pg_try_advisory_lock(hashtext('follower_sync:' || %s)) AS acquired",
+        (broadcaster_id,),
+    ).fetchone()
+    pg_conn.commit()
+    return bool(row["acquired"]) if isinstance(row, dict) else bool(row[0])
+
+
+def _release_sync_lock(pg_conn, broadcaster_id: str) -> None:
+    try:
+        pg_conn.rollback()
+    except Exception:
+        pass
+    try:
+        pg_conn.execute(
+            "SELECT pg_advisory_unlock(hashtext('follower_sync:' || %s))",
+            (broadcaster_id,),
+        )
+        pg_conn.commit()
+    except Exception:
+        pass
+
+
 def sync_broadcaster_followers(
     pg_conn,
     mongo_db,
@@ -351,6 +382,43 @@ def sync_broadcaster_followers(
     """Run crash-safe two-phase follower sync for one broadcaster."""
     resolved_date = sync_date or datetime.now(timezone.utc).date()
 
+    lock_acquired = _try_acquire_sync_lock(pg_conn, broadcaster_id)
+    if lock_acquired is False:
+        return {
+            "broadcaster_id": broadcaster_id,
+            "status": "failed",
+            "is_baseline": False,
+            "follower_count": 0,
+            "gained_count": 0,
+            "lost_count": 0,
+            "error": "Follower sync already in progress for this broadcaster",
+        }
+
+    try:
+        return _run_broadcaster_follower_sync(
+            pg_conn,
+            mongo_db,
+            broadcaster_id,
+            settings,
+            resolved_date=resolved_date,
+            fetch_fn=fetch_fn,
+            token_fn=token_fn,
+        )
+    finally:
+        if lock_acquired is True:
+            _release_sync_lock(pg_conn, broadcaster_id)
+
+
+def _run_broadcaster_follower_sync(
+    pg_conn,
+    mongo_db,
+    broadcaster_id: str,
+    settings: Settings,
+    *,
+    resolved_date: date,
+    fetch_fn=None,
+    token_fn=None,
+) -> dict[str, Any]:
     try:
         if token_fn is not None:
             access_token = token_fn(pg_conn, broadcaster_id, settings)

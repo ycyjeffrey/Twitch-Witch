@@ -575,7 +575,9 @@ class MockRepository:
                     "user_id": row["follower_user_id"],
                     "broadcaster_id": row["broadcaster_id"],
                     "event_type": "follow" if row["change_type"] == "followed" else "unfollow",
-                    "occurred_at": row["followed_at"] or row["detected_at"],
+                    "occurred_at": (row["followed_at"] or row["detected_at"])
+                    if row["change_type"] == "followed"
+                    else row["detected_at"],
                 })
         subs = sum(item["event_type"] == "sub" for item in items)
         statistics = {
@@ -836,7 +838,9 @@ class MockRepository:
                 "event_id": f"fchg:{row['sync_date']}:{uid}:{row['change_type']}",
                 "user_id": uid,
                 "user_name": user["user_name"] if user else uid,
-                "occurred_at": row["followed_at"] or row["detected_at"],
+                "occurred_at": (row["followed_at"] or row["detected_at"])
+                if row["change_type"] == "followed"
+                else row["detected_at"],
             }
 
         new = [to_entry(row) for row in matching if row["change_type"] == "followed"]

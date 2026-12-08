@@ -534,7 +534,10 @@ class DatabaseRepository:
                         WHEN 'followed' THEN 'follow'
                         ELSE 'unfollow'
                     END AS event_type,
-                    COALESCE(f.followed_at, f.detected_at) AS occurred_at
+                    CASE f.change_type
+                        WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)
+                        ELSE f.detected_at
+                    END AS occurred_at
                 FROM follower_daily_change f JOIN relations r
                   ON f.follower_user_id = r.user_id AND f.broadcaster_id = r.broadcaster_id
                 WHERE f.change_type IN ('followed', 'unfollowed')
@@ -813,7 +816,10 @@ class DatabaseRepository:
                 'fchg:' || f.sync_date::text || ':' || f.follower_user_id || ':' || f.change_type AS event_id,
                 f.follower_user_id AS user_id,
                 COALESCE(u.display_name, f.follower_user_id) AS user_name,
-                COALESCE(f.followed_at, f.detected_at) AS occurred_at,
+                CASE f.change_type
+                    WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)
+                    ELSE f.detected_at
+                END AS occurred_at,
                 f.change_type
             FROM follower_daily_change f
             LEFT JOIN users u ON u.user_id = f.follower_user_id
