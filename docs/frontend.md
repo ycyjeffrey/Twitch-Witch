@@ -68,7 +68,7 @@ frontend/src/
   - **Viewer (User) 視角（預設首頁：`Message Search`）**：唯讀顯示 `Your Account: <user_name>`（不可冒用其他使用者），顯示 `Message Search`（跨頻道查詢）、`Event Search`（本人發起事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕。
 - **Admin 角色（站台管理員，`is_admin = true`）**：
   - 僅當後端 `GET /api/auth/me` 回傳 `is_admin: true`（由環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 控管）時，側邊欄角色切換器才會顯示 `Admin` 選項（即使該管理員尚未授權為實況主亦可使用）。
-  - **Admin Overview（`AdminOverviewView.vue`）**：顯示全站已授權實況主總數、OAuth Token 健康狀態分佈、搜尋與健康狀態篩選器，以及可一鍵點擊 **Inspect** 進入任一實況主工作區的目錄表格。
+  - **Admin Overview（`AdminOverviewView.vue`）**：顯示全站已授權實況主總數、OAuth Token 健康狀態分佈、分開統計之 **Events Indexed**（非聊天事件）與 **Messages Indexed**（聊天訊息）、搜尋與健康狀態篩選器，以及可一鍵點擊 **Inspect** 進入任一實況主工作區的目錄表格。
   - **Admin Inspection Mode（唯讀檢視）**：點選 **Inspect** 後，`App.vue` 頂部顯示琥珀色 **Admin Inspection Banner**（附帶快速切換其他實況主的下拉選單與 **Back to All Broadcasters** 按鈕），側邊欄展開該實況主之 5 個分頁（`Dashboard`、`Message Search`、`Event Search`、`Analytics`、`Stream Management`）；其中 `StreamManagementView.vue` 於檢視他人頻道時自動隱藏 Tag 新增／刪除與場次標籤變更按鈕，並與後端 `403` 寫入保護雙重確保唯讀安全。
 - **完整撤銷、登出與切換角色自動導向**：
   - 點擊 **Revoke Broadcaster**（`POST /api/auth/broadcaster/revoke`）：後端呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷實況主 OAuth Token、刪除 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，保留基本登入退回 Tier 2 User 層級（若原本停留在實況主頁面則自動導回 `Message Search`）。

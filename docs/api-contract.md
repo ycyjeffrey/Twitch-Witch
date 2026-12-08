@@ -57,7 +57,7 @@
     ```
 - **`GET /api/admin/broadcasters`**（Admin 專屬）
   - 需已登入且符合環境變數 `ADMIN_TWITCH_LOGINS` 或 `ADMIN_USER_IDS` 白名單（未登入回傳 `401`，非管理員回傳 `403`）。
-  - 回傳所有已授權實況主（`users.is_broadcaster = TRUE`）之清單，包含 OAuth Token 健康狀態（`token_status`: `"active" | "missing" | "refresh_failed" | "revoked"`、`missing_scopes`、`token_expires_at`、`token_updated_at`）與活動統計（`total_events`、`total_streams`、`last_event_at`）。
+  - 回傳所有已授權實況主（`users.is_broadcaster = TRUE`）之清單，包含 OAuth Token 健康狀態（`token_status`: `"active" | "missing" | "refresh_failed" | "revoked"`、`missing_scopes`、`token_expires_at`、`token_updated_at`）與活動統計（`total_events` 僅計算非聊天事件 `event_type <> 'message'`、`total_messages` 獨立計算聊天訊息 `event_type = 'message'`、`total_streams`、`last_event_at`）。
   - **跨頻道唯讀檢視（Backend-Enforced Read-Only Inspection）**：Admin 呼叫實況主唯讀端點（`GET /api/dashboard`、`GET /api/events?role=broadcaster`、`GET /api/events/initiators`、`GET /api/users/search?scope=initiator`、`GET /api/analytics/*` 含 `stream-timeline/{stream_id}`、`GET /api/streams`、`GET /api/tags`）時，可傳入任意實況主之 `broadcaster_id` 檢視該頻道資料；所有寫入端點（Tag CRUD、Stream Tag 綁定、`POST /api/auth/eventsub/sync`、`POST /api/auth/broadcaster/revoke`）仍嚴格限制 `broadcaster_id == self`，確保跨頻道檢視於後端強制唯讀。
 - **`GET /api/auth/twitch/login`**（Tier 2 基本登入）
   - 產生簽章防偽 `state`（`intent = "login"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`。預設使用 `TWITCH_LOGIN_SCOPES`（預設為空字串 `""`，**不請求任何 EventSub 權限**）。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
@@ -101,9 +101,10 @@
     - `scope=chatter`：查詢曾發送聊天訊息（`event_type = 'message'`）之使用者；若提供 `broadcaster_id` 則限定該頻道。
     - `scope=initiator`：嚴格要求登入且為已授權實況主本人（`401`／`403`），限定查詢本人頻道非聊天事件（`event_type <> 'message'`）之發起者。
 
-### 2.2 Dashboard（總覽儀表板 — Tier 3 Broadcaster 專屬）
+### 2.2 Dashboard（總覽儀表板 — Tier 3 Broadcaster 專屬，Admin 可跨頻道唯讀檢視）
 - **`GET /api/dashboard?broadcaster_id={id}&period=7d|15d|30d`**
-  - **權限**：需已登入（`401`）且 `is_broadcaster = TRUE`，且 `broadcaster_id` 若有提供須等於本人 `user_id`（否則回傳 `403`）。
+  - **權限**：需已登入（`401`）且 `is_broadcaster = TRUE`（或 `is_admin = TRUE`），一般實況主之 `broadcaster_id` 須等於本人 `user_id`（否則回傳 `403`）。
+  - **統計口徑**：`metrics.total_events`、`event_activity` 與 `recent_events` 皆**排除聊天訊息**（`event_type <> 'message'`，與 `Event Search` 語意一致）；聊天訊息另行獨立統計於 `metrics.messages`。
   - 回傳：
     ```json
     {

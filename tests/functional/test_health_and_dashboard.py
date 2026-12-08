@@ -32,6 +32,7 @@ def test_dashboard_period_and_shape(client, login_as, period, days):
     assert len(body["event_activity"]) == days
     assert sum(day["count"] for day in body["event_activity"]) == body["metrics"]["total_events"]["value"]
     assert all(event["broadcaster_id"] == "u_shroud" for event in body["recent_events"])
+    assert all(event["event_type"] != "message" for event in body["recent_events"])
 
 
 def test_dashboard_reflects_ingestion_and_channel_scope(client, login_as, emit):
@@ -40,9 +41,14 @@ def test_dashboard_reflects_ingestion_and_channel_scope(client, login_as, emit):
         return client.get("/api/dashboard", params={"broadcaster_id": broadcaster}).json()["metrics"]
     before, other = metrics("u_shroud"), metrics("u_pokimane")
     emit("message")
-    after = metrics("u_shroud")
-    assert after["messages"]["value"] == before["messages"]["value"] + 1
-    assert after["total_events"]["value"] == before["total_events"]["value"] + 1
+    after_msg = metrics("u_shroud")
+    assert after_msg["messages"]["value"] == before["messages"]["value"] + 1
+    assert after_msg["total_events"]["value"] == before["total_events"]["value"]
+    emit("follow")
+    after_follow = metrics("u_shroud")
+    assert after_follow["messages"]["value"] == after_msg["messages"]["value"]
+    assert after_follow["total_events"]["value"] == after_msg["total_events"]["value"] + 1
+    assert after_follow["followers"]["value"] == after_msg["followers"]["value"] + 1
     assert metrics("u_pokimane") == other
 
 
