@@ -41,6 +41,8 @@ class Settings(BaseModel):
     eventsub_callback_url: str = ""
     auth_secret: str = Field(default=DEFAULT_AUTH_SECRET, repr=False)
     token_encryption_key: str = Field(default="", repr=False)
+    admin_twitch_logins: list[str] = Field(default_factory=list)
+    admin_user_ids: list[str] = Field(default_factory=list)
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
 
     @property
@@ -95,6 +97,16 @@ def get_settings() -> Settings:
         or os.getenv("TWITCH_OAUTH_SCOPES", "").strip()
         or DEFAULT_BROADCASTER_SCOPES
     )
+    admin_twitch_logins = [
+        login.strip().lower()
+        for login in os.getenv("ADMIN_TWITCH_LOGINS", "").split(",")
+        if login.strip()
+    ]
+    admin_user_ids = [
+        uid.strip()
+        for uid in os.getenv("ADMIN_USER_IDS", "").split(",")
+        if uid.strip()
+    ]
 
     return Settings(
         data_backend=os.getenv("DATA_BACKEND", "database").strip().lower(),
@@ -113,5 +125,7 @@ def get_settings() -> Settings:
         eventsub_callback_url=os.getenv("EVENTSUB_CALLBACK_URL", "").strip(),
         auth_secret=os.getenv("AUTH_SECRET") or DEFAULT_AUTH_SECRET,
         token_encryption_key=os.getenv("TOKEN_ENCRYPTION_KEY", "").strip(),
+        admin_twitch_logins=admin_twitch_logins,
+        admin_user_ids=admin_user_ids,
         cors_origins=cors_origins,
     )

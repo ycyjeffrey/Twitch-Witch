@@ -18,6 +18,7 @@ from ..deps import (
     CurrentUser,
     OptionalUser,
     Repo,
+    is_admin_user,
     sign_token,
     verify_token,
 )
@@ -168,6 +169,7 @@ def auth_me(user: OptionalUser, repo: Repo):
         payload: dict[str, Any] = {
             "authenticated": True,
             "user": user,
+            "is_admin": is_admin_user(user, settings),
             "twitch_configured": settings.twitch_configured,
         }
         if user.get("is_broadcaster"):
@@ -185,6 +187,7 @@ def auth_me(user: OptionalUser, repo: Repo):
     return {
         "authenticated": False,
         "user": None,
+        "is_admin": False,
         "twitch_configured": settings.twitch_configured,
     }
 
@@ -459,6 +462,7 @@ def broadcaster_revoke(request: Request, response: Response, repo: Repo, user: C
     return {
         "authenticated": True,
         "user": updated,
+        "is_admin": is_admin_user(updated, settings),
         "twitch_configured": settings.twitch_configured,
         "twitch_connections_url": TWITCH_CONNECTIONS_URL,
     }
@@ -505,6 +509,7 @@ def auth_revoke(request: Request, response: Response, repo: Repo, user: CurrentU
     return {
         "authenticated": False,
         "user": None,
+        "is_admin": False,
         "twitch_configured": settings.twitch_configured,
         "twitch_connections_url": TWITCH_CONNECTIONS_URL,
     }
@@ -529,5 +534,6 @@ def logout(request: Request, response: Response):
     return {
         "authenticated": False,
         "user": None,
+        "is_admin": False,
         "twitch_configured": settings.twitch_configured,
     }
