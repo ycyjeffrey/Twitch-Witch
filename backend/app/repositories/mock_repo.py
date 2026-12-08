@@ -749,10 +749,15 @@ class MockRepository:
     def dashboard(self, broadcaster_id, period="7d"):
         events, previous, start, days = self._period_events(broadcaster_id, period)
         non_message_events = [event for event in events if event["event_type"] != "message"]
+        by_type = {
+            kind: self._activity([event for event in events if event["event_type"] == kind], start, days)
+            for kind in ("message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer")
+        }
         return {
             "broadcaster_id": broadcaster_id, "period": period,
             "metrics": self._metrics(events, previous),
             "event_activity": self._activity(non_message_events, start, days),
+            "event_activity_by_type": by_type,
             "recent_events": self._newest(non_message_events)[:10],
         }
 

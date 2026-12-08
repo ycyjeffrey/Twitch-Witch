@@ -104,7 +104,7 @@
 ### 2.2 Dashboard（總覽儀表板 — Tier 3 Broadcaster 專屬，Admin 可跨頻道唯讀檢視）
 - **`GET /api/dashboard?broadcaster_id={id}&period=7d|15d|30d`**
   - **權限**：需已登入（`401`）且 `is_broadcaster = TRUE`（或 `is_admin = TRUE`），一般實況主之 `broadcaster_id` 須等於本人 `user_id`（否則回傳 `403`）。
-  - **統計口徑**：`metrics.total_events`、`event_activity` 與 `recent_events` 皆**排除聊天訊息**（`event_type <> 'message'`，與 `Event Search` 語意一致）；聊天訊息另行獨立統計於 `metrics.messages`。
+  - **統計口徑**：`metrics.total_events`、`event_activity` 與 `recent_events` 皆**排除聊天訊息**（`event_type <> 'message'`，與 `Event Search` 語意一致）；聊天訊息另行獨立統計於 `metrics.messages`。另回傳 `event_activity_by_type`（涵蓋 `follow`、`unfollow`、`sub`、`sub_end`、`gifting_sub`、`cheer`、`message` 七類事件之每日序列），供前端 Dashboard 依使用者選擇的單一事件類型繪製趨勢圖。
   - 回傳：
     ```json
     {

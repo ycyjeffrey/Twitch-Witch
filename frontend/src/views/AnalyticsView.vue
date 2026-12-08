@@ -12,7 +12,7 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js'
-import { Flame, Trophy, Sparkles, Database } from 'lucide-vue-next'
+import { Flame, Trophy, Sparkles } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import StatCard from '../components/StatCard.vue'
@@ -42,7 +42,6 @@ const overview = ref({
 const interactions = ref({
   tag_effectiveness: [],
   top_viewers: [],
-  nosql_behavior: { trending_searches: [], hot_threads: [] },
 })
 
 const streams = ref([])
@@ -70,7 +69,6 @@ async function loadInteractions() {
     api.getAnalyticsInteractions({ broadcaster_id: state.broadcasterId }),
     api.getStreams({ broadcaster_id: state.broadcasterId }),
   ])
-  const nb = interRes.nosql_behavior || interRes.behavior_insights || {}
   interactions.value = {
     tag_effectiveness: (interRes.tag_effectiveness || interRes.tag_comparison || []).map((t) => ({
       ...t,
@@ -84,16 +82,6 @@ async function loadInteractions() {
       replies_sent: v.replies_sent ?? v.replies_sparked ?? 0,
       bits_cheered: v.bits_cheered ?? v.total_bits ?? 0,
     })),
-    nosql_behavior: {
-      trending_searches: (interRes.trending_searches || nb.trending_searches || nb.top_searched_keywords || []).map((s) => ({
-        keyword: s.keyword,
-        search_count: s.search_count ?? s.count ?? 0,
-      })),
-      hot_threads: (interRes.hot_threads || nb.hot_threads || nb.most_viewed_threads || []).map((th) => ({
-        ...th,
-        author_name: th.author_name || th.author || 'chatter',
-      })),
-    },
   }
   streams.value = streamRes.items || []
   if (streams.value.length > 0) {
@@ -418,72 +406,31 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
         </div>
       </div>
 
-      <!-- 3. Top Engaged Viewers + 4. MongoDB Behavior Insights -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-7 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white flex items-center gap-2 mb-4">
-            <Trophy class="w-5 h-5 text-amber-400" /> Top Engaged Viewers Leaderboard
-          </h2>
-          <div class="space-y-2.5">
-            <div
-              v-for="v in interactions.top_viewers"
-              :key="v.user_id"
-              class="p-3.5 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-4"
-            >
-              <div class="flex items-center gap-3">
-                <span class="w-7 h-7 rounded-full bg-[#9146FF]/25 text-[#A970FF] font-bold text-xs flex items-center justify-center">
-                  #{{ v.rank }}
-                </span>
-                <div>
-                  <div class="font-semibold text-sm text-white">{{ v.user_name }}</div>
-                  <div class="text-xs text-zinc-400">
-                    {{ v.messages }} msgs · {{ v.replies_sent }} replies · {{ v.bits_cheered }} bits · {{ v.gifted_subs }} gifts
-                  </div>
-                </div>
-              </div>
-              <div class="text-right">
-                <div class="text-lg font-bold text-emerald-400">{{ v.interaction_score }}</div>
-                <div class="text-[10px] uppercase tracking-wider text-zinc-500">Score</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-5">
-          <div>
-            <h2 class="text-lg font-bold text-white flex items-center gap-2">
-              <Database class="w-4 h-4 text-emerald-400" /> NoSQL Recall Behavior (MongoDB)
-            </h2>
-            <p class="text-xs text-zinc-400 mt-0.5">Aggregated from search_logs & thread_view_logs</p>
-          </div>
-
-          <div>
-            <h3 class="text-xs uppercase tracking-wider text-zinc-400 mb-2">Trending Search Keywords</h3>
-            <div class="flex flex-wrap gap-2">
-              <span
-                v-for="s in interactions.nosql_behavior.trending_searches"
-                :key="s.keyword"
-                class="px-3 py-1.5 rounded-xl bg-[#252530] border border-zinc-700/70 text-xs text-zinc-100"
-              >
-                "{{ s.keyword }}" <strong class="text-[#A970FF] ml-1">{{ s.search_count }}</strong>
+      <!-- 3. Top Engaged Viewers -->
+      <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
+        <h2 class="text-lg font-bold text-white flex items-center gap-2 mb-4">
+          <Trophy class="w-5 h-5 text-amber-400" /> Top Engaged Viewers Leaderboard
+        </h2>
+        <div class="space-y-2.5">
+          <div
+            v-for="v in interactions.top_viewers"
+            :key="v.user_id"
+            class="p-3.5 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-4"
+          >
+            <div class="flex items-center gap-3">
+              <span class="w-7 h-7 rounded-full bg-[#9146FF]/25 text-[#A970FF] font-bold text-xs flex items-center justify-center">
+                #{{ v.rank }}
               </span>
-            </div>
-          </div>
-
-          <div>
-            <h3 class="text-xs uppercase tracking-wider text-zinc-400 mb-2">Most Viewed Conversation Threads</h3>
-            <div class="space-y-2">
-              <div
-                v-for="th in interactions.nosql_behavior.hot_threads"
-                :key="th.root_event_id"
-                class="p-3 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-2"
-              >
-                <div class="min-w-0">
-                  <div class="text-xs font-semibold text-[#A970FF]">{{ th.author_name }}</div>
-                  <p class="text-xs text-zinc-200 truncate">{{ th.preview }}</p>
+              <div>
+                <div class="font-semibold text-sm text-white">{{ v.user_name }}</div>
+                <div class="text-xs text-zinc-400">
+                  {{ v.messages }} msgs · {{ v.replies_sent }} replies · {{ v.bits_cheered }} bits · {{ v.gifted_subs }} gifts
                 </div>
-                <span class="text-xs font-bold text-emerald-400 shrink-0">{{ th.view_count }} views</span>
               </div>
+            </div>
+            <div class="text-right">
+              <div class="text-lg font-bold text-emerald-400">{{ v.interaction_score }}</div>
+              <div class="text-[10px] uppercase tracking-wider text-zinc-500">Score</div>
             </div>
           </div>
         </div>

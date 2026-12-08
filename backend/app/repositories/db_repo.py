@@ -809,6 +809,22 @@ class DatabaseRepository:
         return {"broadcaster_id": broadcaster_id, "period": period,
                 "new_followers": new, "lost_followers": lost, "net_change": len(new) - len(lost)}
 
+    @staticmethod
+    def _activity_by_type(conn, broadcaster_id, start, as_of, days):
+        rows = conn.execute("""
+            SELECT (occurred_at AT TIME ZONE 'UTC')::date AS date, event_type, COUNT(*) AS count
+            FROM event WHERE broadcaster_id = %s AND occurred_at >= %s AND occurred_at <= %s
+            GROUP BY 1, 2
+        """, (broadcaster_id, start, as_of)).fetchall()
+        counts = {(row["event_type"], row["date"]): row["count"] for row in rows}
+        dates = [(start + timedelta(days=i)).date() for i in range(days)]
+        labels = [(start + timedelta(days=i)).strftime("%a") for i in range(days)]
+        return {
+            kind: [{"date": day, "label": label, "count": counts.get((kind, day), 0)}
+                   for day, label in zip(dates, labels)]
+            for kind in ("message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer")
+        }
+
     @transaction
     def dashboard(self, conn, broadcaster_id, period="7d"):
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -818,9 +834,20 @@ class DatabaseRepository:
               AND e.event_type <> 'message'
             ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT 10
         """, (None, broadcaster_id, start, as_of)).fetchall()
+        by_type = self._activity_by_type(conn, broadcaster_id, start, as_of, days)
+        non_message_kinds = ("follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer")
+        event_activity = [
+            {
+                "date": by_type["follow"][i]["date"],
+                "label": by_type["follow"][i]["label"],
+                "count": sum(by_type[kind][i]["count"] for kind in non_message_kinds),
+            }
+            for i in range(days)
+        ]
         return {"broadcaster_id": broadcaster_id, "period": period,
                 "metrics": self._metrics(conn, broadcaster_id, start, as_of, days),
-                "event_activity": self._activity(conn, broadcaster_id, start, as_of, days),
+                "event_activity": event_activity,
+                "event_activity_by_type": by_type,
                 "recent_events": recent}
 
     @transaction
