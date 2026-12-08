@@ -3,12 +3,14 @@ import { ref, watch, onMounted, toRefs } from 'vue'
 import { BookmarkMinus } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import { formatUtc8DateTime as formatTime } from '../utils/time'
 import { useCollectionActions } from '../composables/useCollectionActions'
 import EventBadge from '../components/EventBadge.vue'
 import ThreadModal from '../components/ThreadModal.vue'
 
 const { state, notify, usePageDraft } = useSession()
+const { t } = useI18n()
 
 const { activeTab, sortBy } = toRefs(usePageDraft('collections', { activeTab: 'all', sortBy: 'collected_at' }).value)
 const data = ref({ total: 0, items: [] })
@@ -23,12 +25,12 @@ const { toggleCollect: changeCollection } = useCollectionActions({
 })
 
 const tabs = [
-  { id: 'all', label: 'All Items' },
-  { id: 'message', label: 'Messages' },
-  { id: 'follow', label: 'Follow' },
-  { id: 'sub', label: 'Subscription' },
-  { id: 'cheer', label: 'Bits Cheer' },
-  { id: 'gifting_sub', label: 'Gift Subs' },
+  { id: 'all', labelKey: 'collections.tabs.all' },
+  { id: 'message', labelKey: 'collections.tabs.message' },
+  { id: 'follow', labelKey: 'collections.tabs.follow' },
+  { id: 'sub', labelKey: 'collections.tabs.sub' },
+  { id: 'cheer', labelKey: 'collections.tabs.cheer' },
+  { id: 'gifting_sub', labelKey: 'collections.tabs.gifting_sub' },
 ]
 
 async function load() {
@@ -51,7 +53,7 @@ async function toggleCollect(item, collected = !item.is_collected) {
   try {
     await load()
   } catch (err) {
-    notify(`Collections changed, but refresh failed: ${err.message || 'Please try again'}`, 'error')
+    notify(t('collections.toastRefreshFailed', { error: err.message || t('collections.tryAgain') }), 'error')
   }
 }
 
@@ -67,38 +69,38 @@ onMounted(load)
 <template>
   <div class="space-y-6">
     <div>
-      <h1 class="text-3xl font-bold text-white">Collections</h1>
-      <p class="text-sm text-zinc-400 mt-1">Manage your saved messages and events ({{ state.viewerUserId.replace('u_', '') }})</p>
+      <h1 class="text-3xl font-bold text-white">{{ t('collections.title') }}</h1>
+      <p class="text-sm text-zinc-400 mt-1">{{ t('collections.subtitle', { user: state.viewerUserId.replace('u_', '') }) }}</p>
     </div>
 
     <!-- Filter Tabs + Sort Dropdown (Figma Page 14, fixed 'Gift Subs' typo) -->
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div class="flex flex-wrap gap-2">
         <button
-          v-for="t in tabs"
-          :key="t.id"
+          v-for="tab in tabs"
+          :key="tab.id"
           type="button"
           class="px-4 py-2 rounded-xl text-xs font-semibold transition"
           :class="
-            activeTab === t.id
+            activeTab === tab.id
               ? 'bg-[#9146FF] text-white shadow-lg shadow-purple-600/20'
               : 'bg-[#1C1C24] text-zinc-400 hover:text-white border border-zinc-800'
           "
-          @click="activeTab = t.id"
+          @click="activeTab = tab.id"
         >
-          {{ t.label }}
+          {{ t(tab.labelKey) }}
         </button>
       </div>
 
       <div>
-        <label class="block text-xs text-zinc-400 mb-1">Sort</label>
+        <label class="block text-xs text-zinc-400 mb-1">{{ t('collections.sortLabel') }}</label>
         <select
           v-model="sortBy"
           class="bg-[#1C1C24] border border-zinc-700/80 rounded-xl px-4 py-2 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
         >
-          <option value="collected_at">Saved Time</option>
-          <option value="occurred_at">Event Time</option>
-          <option value="broadcaster">Broadcaster</option>
+          <option value="collected_at">{{ t('collections.sortOptions.collected_at') }}</option>
+          <option value="occurred_at">{{ t('collections.sortOptions.occurred_at') }}</option>
+          <option value="broadcaster">{{ t('collections.sortOptions.broadcaster') }}</option>
         </select>
       </div>
     </div>
@@ -106,12 +108,12 @@ onMounted(load)
     <!-- Saved Items List -->
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-lg font-bold text-white">Saved Items</h2>
-        <span class="text-sm text-zinc-400">{{ data.total }} saved items</span>
+        <h2 class="text-lg font-bold text-white">{{ t('collections.savedItemsTitle') }}</h2>
+        <span class="text-sm text-zinc-400">{{ t('collections.savedItemsCount', { count: data.total }) }}</span>
       </div>
 
       <div v-if="data.items.length === 0" class="text-sm text-zinc-400 py-8 text-center">
-        No saved items in this category yet. Bookmark messages or events to collect them!
+        {{ t('collections.empty') }}
       </div>
 
       <div class="space-y-3">
@@ -127,7 +129,7 @@ onMounted(load)
             </div>
             <p class="text-sm text-zinc-100">{{ item.summary }}</p>
             <div class="text-xs text-zinc-500">
-              Channel: {{ item.broadcaster_name }} · {{ formatTime(item.occurred_at) }}
+              {{ t('common.channelPrefix', { name: item.broadcaster_name }) }} · {{ formatTime(item.occurred_at) }}
             </div>
           </div>
 
@@ -135,7 +137,7 @@ onMounted(load)
             <button
               type="button"
               class="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-700/50 transition"
-              title="Remove from Collections"
+              :title="t('collections.removeTitle')"
               @click="uncollect(item)"
             >
               <BookmarkMinus class="w-4 h-4" />
@@ -146,7 +148,7 @@ onMounted(load)
               class="text-xs font-semibold text-[#A970FF] hover:underline"
               @click="openThread(item.event_id)"
             >
-              View Thread
+              {{ t('common.viewThread') }}
             </button>
           </div>
         </div>

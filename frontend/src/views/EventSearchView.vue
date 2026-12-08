@@ -4,6 +4,7 @@ import { Search, Bookmark, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
 import { formatUtc8DateTime as formatTime } from '../utils/time'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
 import DateFilterInput from '../components/DateFilterInput.vue'
@@ -11,6 +12,7 @@ import EventBadge from '../components/EventBadge.vue'
 import UserLookupInput from '../components/UserLookupInput.vue'
 
 const { state, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
+const { t } = useI18n()
 
 const filters = usePageDraft('events', {
   query: '',
@@ -63,17 +65,17 @@ function runSearch() {
 
 async function toggleCollect(ev) {
   if (!state.authenticated) {
-    notify('Please login with Twitch to collect events.', 'info')
+    notify(t('events.toastLoginToCollect'), 'info')
     return
   }
   if (ev.is_collected) {
     await api.removeCollection(ev.event_id, { user_id: state.viewerUserId })
     ev.is_collected = false
-    notify('Removed event from Collections', 'info')
+    notify(t('events.toastRemovedCollection'), 'info')
   } else {
     await api.addCollection({ user_id: state.viewerUserId, event_id: ev.event_id })
     ev.is_collected = true
-    notify('Saved event to Collections!', 'success')
+    notify(t('events.toastSavedCollection'), 'success')
   }
 }
 
@@ -95,12 +97,12 @@ onMounted(runSearch)
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h1 class="text-3xl font-bold text-white">Event Search</h1>
+        <h1 class="text-3xl font-bold text-white">{{ t('events.title') }}</h1>
         <p class="text-sm text-zinc-400 mt-1">
           {{
             (state.role === 'broadcaster' || state.role === 'admin')
-              ? `Search and analyze events occurring in ${activeBroadcaster?.user_name || state.authUser?.user_name || state.broadcasterId}'s channel`
-              : `Viewing events initiated by ${activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId}`
+              ? t('events.subtitleBroadcaster', { name: activeBroadcaster?.user_name || state.authUser?.user_name || state.broadcasterId })
+              : t('events.subtitleViewer', { name: activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId })
           }}
         </p>
       </div>
@@ -109,13 +111,13 @@ onMounted(runSearch)
     <!-- Filter Form (Figma Page 13, delete button intentionally removed per TA feedback) -->
     <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="runSearch">
       <div>
-        <label class="block text-xs text-zinc-400 mb-1.5">Search Events</label>
+        <label class="block text-xs text-zinc-400 mb-1.5">{{ t('events.searchLabel') }}</label>
         <div class="relative">
           <Search class="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             v-model="filters.query"
             type="text"
-            placeholder="Search events by username or note..."
+            :placeholder="t('events.searchPlaceholder')"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#9146FF]"
           />
         </div>
@@ -127,10 +129,10 @@ onMounted(runSearch)
           id="event-filter-initiator"
           v-model="filters.user_id"
           v-model:selected-user="filters.selected_initiator"
-          label="Event Initiator"
+          :label="t('events.initiatorLabel')"
           scope="initiator"
           :broadcaster-id="state.broadcasterId"
-          placeholder="Search initiator login or name..."
+          :placeholder="t('events.initiatorPlaceholder')"
         />
 
         <UserLookupInput
@@ -138,45 +140,45 @@ onMounted(runSearch)
           id="event-filter-broadcaster"
           v-model="filters.broadcaster_id"
           v-model:selected-user="filters.selected_broadcaster"
-          label="Broadcaster"
+          :label="t('events.broadcasterLabel')"
           scope="broadcaster"
-          placeholder="Search broadcaster login or name..."
+          :placeholder="t('events.broadcasterPlaceholder')"
         />
 
         <div>
-          <label for="event-filter-type" class="block text-xs text-zinc-400 mb-1.5">Event Type</label>
+          <label for="event-filter-type" class="block text-xs text-zinc-400 mb-1.5">{{ t('events.eventTypeLabel') }}</label>
           <select
             id="event-filter-type"
             v-model="filters.event_type"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
-            <option value="">All Events</option>
-            <option value="follow">Follow</option>
-            <option value="unfollow">Unfollow</option>
-            <option value="sub">Subscription</option>
-            <option value="sub_end">Subscription End</option>
-            <option value="gifting_sub">Gift Subscription</option>
-            <option value="cheer">Bits Cheer</option>
+            <option value="">{{ t('events.types.all') }}</option>
+            <option value="follow">{{ t('events.types.follow') }}</option>
+            <option value="unfollow">{{ t('events.types.unfollow') }}</option>
+            <option value="sub">{{ t('events.types.sub') }}</option>
+            <option value="sub_end">{{ t('events.types.sub_end') }}</option>
+            <option value="gifting_sub">{{ t('events.types.gifting_sub') }}</option>
+            <option value="cheer">{{ t('events.types.cheer') }}</option>
           </select>
         </div>
 
         <DateFilterInput
           id="event-start-date"
           v-model="filters.start_date"
-          label="Start Date"
+          :label="t('common.startDate')"
         />
 
         <DateFilterInput
           id="event-end-date"
           v-model="filters.end_date"
-          label="End Date"
+          :label="t('common.endDate')"
         />
 
         <button
           type="submit"
           class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition cursor-pointer"
         >
-          Search
+          {{ t('common.search') }}
         </button>
       </div>
     </form>
@@ -185,14 +187,14 @@ onMounted(runSearch)
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <div ref="resultsSectionEl" class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
         <div class="flex items-center justify-between">
-          <h2 class="text-lg font-bold text-white">Event Results</h2>
+          <h2 class="text-lg font-bold text-white">{{ t('events.resultsTitle') }}</h2>
           <div class="flex items-center gap-3">
-            <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ data.total }} results</span>
+            <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ t('common.resultsCount', { count: data.total }) }}</span>
             <button
               type="button"
               :disabled="loading"
-              aria-label="Refresh event search results"
-              title="Refresh results"
+              :aria-label="t('events.refreshAria')"
+              :title="t('common.refreshResults')"
               class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
               @click="refreshResults"
             >
@@ -224,7 +226,7 @@ onMounted(runSearch)
                 <EventBadge :type="ev.event_type" />
               </div>
               <p class="text-sm text-zinc-100">{{ ev.summary }}</p>
-              <div class="text-xs text-zinc-500">Channel: {{ ev.broadcaster_name }}</div>
+              <div class="text-xs text-zinc-500">{{ t('common.channelPrefix', { name: ev.broadcaster_name }) }}</div>
             </div>
 
             <div class="flex flex-col items-end justify-between gap-2 shrink-0">
@@ -234,7 +236,7 @@ onMounted(runSearch)
                 type="button"
                 class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
                 :class="ev.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"
-                title="Save to Collections"
+                :title="t('common.saveToCollections')"
                 @click="toggleCollect(ev)"
               >
                 <Bookmark class="w-4 h-4" :fill="ev.is_collected ? 'currentColor' : 'none'" />
@@ -258,29 +260,29 @@ onMounted(runSearch)
 
       <!-- Right Statistics Summary (Figma Page 13) -->
       <div v-if="!loading && !error" class="lg:col-span-7 space-y-4">
-        <h2 class="text-lg font-bold text-white px-1">Statistic</h2>
+        <h2 class="text-lg font-bold text-white px-1">{{ t('events.statsTitle') }}</h2>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
-            <div class="text-xs text-zinc-400 mb-2">Follow Length (Days)</div>
+            <div class="text-xs text-zinc-400 mb-2">{{ t('events.followLengthDays') }}</div>
             <div class="text-3xl font-bold text-white">{{ data.statistics.follow_days.toLocaleString() }}</div>
           </div>
           <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
-            <div class="text-xs text-zinc-400 mb-2">Subscription Months (Est.)</div>
+            <div class="text-xs text-zinc-400 mb-2">{{ t('events.subMonthsEst') }}</div>
             <div class="text-3xl font-bold text-white">{{ data.statistics.sub_months_est.toLocaleString() }}</div>
           </div>
           <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
-            <div class="text-xs text-zinc-400 mb-2">Total Subscriptions</div>
+            <div class="text-xs text-zinc-400 mb-2">{{ t('events.totalSubscriptions') }}</div>
             <div class="text-3xl font-bold text-white">{{ data.statistics.total_subscriptions.toLocaleString() }}</div>
           </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-            <div class="text-xs text-zinc-400 mb-2">Total Bits</div>
+            <div class="text-xs text-zinc-400 mb-2">{{ t('events.totalBits') }}</div>
             <div class="text-3xl font-bold text-amber-300">{{ data.statistics.total_bits.toLocaleString() }}</div>
           </div>
           <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-            <div class="text-xs text-zinc-400 mb-2">Total Gifted Subs</div>
+            <div class="text-xs text-zinc-400 mb-2">{{ t('events.totalGiftedSubs') }}</div>
             <div class="text-3xl font-bold text-fuchsia-300">{{ data.statistics.total_gifted_subs.toLocaleString() }}</div>
           </div>
         </div>

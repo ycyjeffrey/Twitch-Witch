@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import { api } from '../api'
 import {
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   ShieldOff,
   Unlink,
+  Globe,
 } from 'lucide-vue-next'
 
 const {
@@ -32,6 +34,8 @@ const {
   triggerRefresh,
 } = useSession()
 
+const { isZh, toggleLocale, t } = useI18n()
+
 const authBusy = ref(false)
 const eventsubBusy = ref(false)
 const avatarLoadError = ref(false)
@@ -44,14 +48,14 @@ watch(
 )
 
 const navItems = [
-  { id: 'admin', label: 'Admin Overview', icon: Shield },
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'messages', label: 'Message Search', icon: MessageSquare },
-  { id: 'events', label: 'Event Search', icon: Sparkles },
-  { id: 'collections', label: 'Collections', icon: Bookmark },
-  { id: 'keywords', label: 'Keyword Tracking', icon: Hash },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'streams', label: 'Stream Management', icon: Radio },
+  { id: 'admin', labelKey: 'nav.admin', icon: Shield },
+  { id: 'dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
+  { id: 'messages', labelKey: 'nav.messages', icon: MessageSquare },
+  { id: 'events', labelKey: 'nav.events', icon: Sparkles },
+  { id: 'collections', labelKey: 'nav.collections', icon: Bookmark },
+  { id: 'keywords', labelKey: 'nav.keywords', icon: Hash },
+  { id: 'analytics', labelKey: 'nav.analytics', icon: BarChart3 },
+  { id: 'streams', labelKey: 'nav.streams', icon: Radio },
 ]
 
 const effectiveRole = computed(() =>
@@ -86,14 +90,14 @@ async function handleTwitchLogin() {
       const authData = await api.loginMockTwitch()
       const isBc = Boolean(authData.user?.is_broadcaster)
       setAuth(authData, { switchToBroadcaster: isBc })
-      const name = authData.user?.user_name || authData.user?.user_login || 'User'
+      const name = authData.user?.user_name || authData.user?.user_login || t('sidebar.twitchUser')
       if (isBc) {
-        notify(`Welcome back, ${name}! Broadcaster tools are unlocked.`, 'success')
+        notify(t('sidebar.toast.welcomeBroadcaster', { name }), 'success')
       } else {
-        notify(`Welcome, ${name}! Collections & Keyword Tracking unlocked.`, 'success')
+        notify(t('sidebar.toast.welcomeUser', { name }), 'success')
       }
     } catch (err) {
-      notify(err.message || 'Twitch login failed', 'error')
+      notify(err.message || t('sidebar.toast.loginFailed'), 'error')
     } finally {
       authBusy.value = false
     }
@@ -109,10 +113,10 @@ async function handleAuthorizeBroadcaster() {
     try {
       const authData = await api.authorizeMockBroadcaster()
       setAuth(authData, { switchToBroadcaster: true })
-      const name = authData.user?.user_name || authData.user?.user_login || 'Broadcaster'
-      notify(`Broadcaster authorized for ${name}!`, 'success')
+      const name = authData.user?.user_name || authData.user?.user_login || t('common.broadcaster')
+      notify(t('sidebar.toast.broadcasterAuthSuccess', { name }), 'success')
     } catch (err) {
-      notify(err.message || 'Broadcaster authorization failed', 'error')
+      notify(err.message || t('sidebar.toast.broadcasterAuthFailed'), 'error')
     } finally {
       authBusy.value = false
     }
@@ -127,9 +131,9 @@ async function handleRevokeBroadcaster() {
   try {
     const res = await api.revokeBroadcaster()
     setAuth(res)
-    notify('Broadcaster authorization revoked. Broadcaster tools locked.', 'info')
+    notify(t('sidebar.toast.broadcasterRevoked'), 'info')
   } catch (err) {
-    notify(err.message || 'Failed to revoke Broadcaster authorization', 'error')
+    notify(err.message || t('sidebar.toast.broadcasterRevokeFailed'), 'error')
   } finally {
     authBusy.value = false
   }
@@ -141,9 +145,9 @@ async function handleRevokeAll() {
   try {
     const res = await api.revokeAllAuth()
     setAuth(res)
-    notify('All Twitch permissions revoked & disconnected.', 'info')
+    notify(t('sidebar.toast.revokeAllSuccess'), 'info')
   } catch (err) {
-    notify(err.message || 'Failed to revoke Twitch permissions', 'error')
+    notify(err.message || t('sidebar.toast.revokeAllFailed'), 'error')
   } finally {
     authBusy.value = false
   }
@@ -157,21 +161,24 @@ async function handleSyncEventSub() {
     const status = res?.status || ''
     state.eventsubStatus = status
     const activeCount = (res?.subscribed?.length || 0) + (res?.already_subscribed?.length || 0)
-    const topicLabel = activeCount === 1 ? 'topic' : 'topics'
+    const topicLabel = activeCount === 1 ? t('sidebar.toast.topicSingular') : t('sidebar.toast.topicPlural')
 
     if (status === 'skipped_non_https') {
-      notify('EventSub sync skipped: HTTPS public URL is required (local dev).', 'info')
+      notify(t('sidebar.toast.eventsubSkipped'), 'info')
     } else if (status === 'partial') {
       const errCount = res?.errors?.length || 0
-      notify(`EventSub synced: ${activeCount} ${topicLabel} active (${errCount} failed).`, 'info')
+      notify(
+        t('sidebar.toast.eventsubPartial', { active: activeCount, topic: topicLabel, failed: errCount }),
+        'info',
+      )
     } else if (status === 'failed') {
-      notify(res?.errors?.[0] || 'EventSub sync failed.', 'error')
+      notify(res?.errors?.[0] || t('sidebar.toast.eventsubFailed'), 'error')
     } else {
-      notify(`EventSub synced: ${activeCount} ${topicLabel} active.`, 'success')
+      notify(t('sidebar.toast.eventsubSuccess', { active: activeCount, topic: topicLabel }), 'success')
     }
   } catch (err) {
     state.eventsubStatus = 'failed'
-    notify(err.message || 'EventSub sync failed.', 'error')
+    notify(err.message || t('sidebar.toast.eventsubFailed'), 'error')
   } finally {
     eventsubBusy.value = false
   }
@@ -191,7 +198,7 @@ async function handleLogout() {
       twitch_configured: state.twitchConfigured,
     })
     authBusy.value = false
-    notify('Logged out of Twitch. Broadcaster and User features locked.', 'info')
+    notify(t('sidebar.toast.loggedOut'), 'info')
   }
 }
 </script>
@@ -200,35 +207,45 @@ async function handleLogout() {
   <aside class="w-64 shrink-0 bg-[#13131A] border-r border-zinc-800/80 flex flex-col justify-between min-h-screen select-none">
     <div>
       <!-- Brand Header -->
-      <div class="px-6 pt-7 pb-5 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-lg bg-[#9146FF] flex items-center justify-center font-black text-white shadow-lg shadow-purple-600/25">
+      <div class="px-4 pt-7 pb-5 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-[#9146FF] flex items-center justify-center font-black text-white shadow-lg shadow-purple-600/25 shrink-0">
             W
           </div>
-          <span class="text-xl font-bold tracking-tight text-white">Twitch Witch</span>
+          <span class="text-lg font-bold tracking-tight text-white truncate">Twitch Witch</span>
         </div>
+        <button
+          type="button"
+          :title="t('common.switchLanguage')"
+          :aria-label="t('common.switchLanguage')"
+          class="px-2.5 py-1 rounded-lg bg-[#1B1B24] hover:bg-[#252530] border border-zinc-700/80 hover:border-[#9146FF]/70 text-xs font-semibold text-zinc-200 hover:text-white transition cursor-pointer flex items-center gap-1.5 shrink-0"
+          @click="toggleLocale"
+        >
+          <Globe class="w-3.5 h-3.5 text-[#A970FF]" />
+          <span>{{ isZh ? 'EN' : '中文' }}</span>
+        </button>
       </div>
 
       <!-- Read-Only Identity Status & Broadcaster Role Switcher -->
       <div class="mx-4 mb-5 p-3 rounded-xl bg-[#1B1B24] border border-zinc-800/80 space-y-2.5">
         <template v-if="!state.authenticated">
           <div class="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
-            Guest Mode (Read-Only)
+            {{ t('sidebar.guestModeTitle') }}
           </div>
           <p class="text-[11px] leading-snug text-zinc-500">
-            Search all public chat messages. Login with Twitch below to view your own Events, Collections &amp; Keyword Tracking.
+            {{ t('sidebar.guestModeDesc') }}
           </p>
         </template>
 
         <template v-else-if="!isBroadcasterAuthorized && !isAdmin">
           <div class="space-y-1">
-            <div class="text-[11px] uppercase tracking-wider text-zinc-400">Signed in as</div>
+            <div class="text-[11px] uppercase tracking-wider text-zinc-400">{{ t('sidebar.signedInAs') }}</div>
             <div class="text-xs font-semibold text-zinc-100 truncate">
               @{{ state.authUser?.user_login || state.authUser?.user_id }}
             </div>
           </div>
           <p class="text-[11px] leading-snug text-zinc-500">
-            Viewing your own Events, Collections &amp; Keywords. Authorize Broadcaster below to unlock channel tools.
+            {{ t('sidebar.userModeDesc') }}
           </p>
         </template>
 
@@ -241,7 +258,7 @@ async function handleLogout() {
               :class="effectiveRole === 'admin' ? 'bg-amber-500 text-zinc-950 font-semibold shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('admin')"
             >
-              Admin
+              {{ t('sidebar.roleAdmin') }}
             </button>
             <button
               v-if="isBroadcasterAuthorized"
@@ -250,7 +267,7 @@ async function handleLogout() {
               :class="effectiveRole === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('broadcaster')"
             >
-              Broadcaster
+              {{ t('sidebar.roleBroadcaster') }}
             </button>
             <button
               type="button"
@@ -258,14 +275,14 @@ async function handleLogout() {
               :class="effectiveRole === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('viewer')"
             >
-              {{ isAdmin && isBroadcasterAuthorized ? 'Viewer' : 'Viewer (User)' }}
+              {{ isAdmin && isBroadcasterAuthorized ? t('sidebar.roleViewer') : t('sidebar.roleViewerUser') }}
             </button>
           </div>
 
           <div class="text-xs text-zinc-300 truncate">
             <template v-if="effectiveRole === 'admin'">
               <span class="text-amber-300/90">
-                {{ state.broadcasterId ? 'Inspecting:' : 'Site Admin:' }}
+                {{ state.broadcasterId ? t('sidebar.inspectingLabel') : t('sidebar.siteAdminLabel') }}
               </span>
               <span class="font-semibold text-white ml-1">
                 {{ state.broadcasterId
@@ -275,7 +292,7 @@ async function handleLogout() {
             </template>
             <template v-else>
               <span class="text-zinc-400">
-                {{ effectiveRole === 'broadcaster' ? 'Your Channel:' : 'Your Account:' }}
+                {{ effectiveRole === 'broadcaster' ? t('sidebar.yourChannelLabel') : t('sidebar.yourAccountLabel') }}
               </span>
               <span class="font-semibold text-white ml-1">
                 {{ state.authUser?.user_name || state.authUser?.user_login }}
@@ -300,7 +317,7 @@ async function handleLogout() {
           @click="navigate(item.id)"
         >
           <component :is="item.icon" class="w-4 h-4 shrink-0" :class="state.currentPage === item.id ? 'text-[#A970FF]' : ''" />
-          <span>{{ item.label }}</span>
+          <span>{{ t(item.labelKey) }}</span>
         </button>
       </nav>
     </div>
@@ -308,14 +325,14 @@ async function handleLogout() {
     <!-- Twitch Auth & Multi-Tab Sync Footer -->
     <div class="p-4 border-t border-zinc-800/80 space-y-2.5">
       <div class="flex items-center justify-between text-[11px] text-zinc-500">
-        <span>Data Sync</span>
+        <span>{{ t('sidebar.dataSync') }}</span>
         <button
           type="button"
-          title="Sync data from server"
-          class="text-zinc-400 hover:text-white transition flex items-center gap-1"
+          :title="t('sidebar.syncTitle')"
+          class="text-zinc-400 hover:text-white transition flex items-center gap-1 cursor-pointer"
           @click="triggerRefresh()"
         >
-          <RefreshCw class="w-3 h-3" /> Sync
+          <RefreshCw class="w-3 h-3" /> {{ t('sidebar.sync') }}
         </button>
       </div>
 
@@ -324,13 +341,13 @@ async function handleLogout() {
         v-if="!state.authenticated"
         type="button"
         :disabled="authBusy"
-        class="w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition"
+        class="w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition cursor-pointer"
         @click="handleTwitchLogin"
       >
         <svg class="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 28" aria-hidden="true">
           <path d="M2.149 0L0 4.656v19.442h6.749V28l4.656-3.902h3.724L24 15.226V0H2.149zm19.609 14.3l-3.725 3.724h-4.656l-3.902 3.902v-3.902H4.39V2.241h17.368V14.3zM17.28 6.55h-2.24v6.72h2.24V6.55zm-6.16 0H8.88v6.72h2.24V6.55z" />
         </svg>
-        <span>Login with Twitch</span>
+        <span>{{ t('sidebar.loginWithTwitch') }}</span>
       </button>
 
       <!-- Tier 2 (Twitch User) & Tier 3 (Broadcaster Authorized) -->
@@ -342,7 +359,7 @@ async function handleLogout() {
           <img
             v-if="state.authUser?.profile_image_url && !avatarLoadError"
             :src="state.authUser.profile_image_url"
-            :alt="state.authUser.user_name || 'Twitch Avatar'"
+            :alt="state.authUser.user_name || t('sidebar.twitchAvatarAlt')"
             class="w-9 h-9 rounded-full object-cover border border-purple-500/40 shrink-0"
             @error="avatarLoadError = true"
           />
@@ -355,7 +372,7 @@ async function handleLogout() {
 
           <div class="min-w-0 flex-1">
             <div class="text-xs font-semibold text-white truncate">
-              {{ state.authUser?.user_name || 'Twitch User' }}
+              {{ state.authUser?.user_name || t('sidebar.twitchUser') }}
             </div>
             <div class="text-[11px] text-zinc-400 truncate">
               @{{ state.authUser?.user_login || state.authUser?.user_id }}
@@ -365,14 +382,14 @@ async function handleLogout() {
               class="mt-0.5 flex items-center gap-1.5 text-[10px] text-emerald-400 font-medium"
             >
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-              <span>Broadcaster Authorized</span>
+              <span>{{ t('sidebar.broadcasterAuthorized') }}</span>
             </div>
             <div
               v-else
               class="mt-0.5 flex items-center gap-1.5 text-[10px] text-purple-300 font-medium"
             >
               <span class="w-1.5 h-1.5 rounded-full bg-purple-400 inline-block"></span>
-              <span>Twitch User</span>
+              <span>{{ t('sidebar.twitchUser') }}</span>
             </div>
           </div>
         </div>
@@ -383,11 +400,11 @@ async function handleLogout() {
             v-if="!isBroadcasterAuthorized"
             type="button"
             :disabled="authBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-xs font-semibold text-white shadow-sm shadow-purple-600/20 transition"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-xs font-semibold text-white shadow-sm shadow-purple-600/20 transition cursor-pointer"
             @click="handleAuthorizeBroadcaster"
           >
             <ShieldCheck class="w-3.5 h-3.5" />
-            <span>Authorize Broadcaster</span>
+            <span>{{ t('sidebar.authorizeBroadcaster') }}</span>
           </button>
 
           <!-- Tier 3: EventSub Sync & Revoke Broadcaster -->
@@ -395,42 +412,42 @@ async function handleLogout() {
             <button
               type="button"
               :disabled="eventsubBusy || authBusy"
-              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition"
+              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2C2541] hover:bg-[#372E52] disabled:opacity-60 border border-purple-500/30 text-xs font-medium text-purple-100 hover:text-white transition cursor-pointer"
               @click="handleSyncEventSub"
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': eventsubBusy }" />
-              <span>{{ eventsubBusy ? 'Syncing EventSub...' : 'Sync EventSub' }}</span>
+              <span>{{ eventsubBusy ? t('sidebar.syncingEventSub') : t('sidebar.syncEventSub') }}</span>
             </button>
 
             <button
               type="button"
               :disabled="authBusy || eventsubBusy"
-              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/30 text-xs font-medium text-rose-200 hover:text-white transition"
+              class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/30 text-xs font-medium text-rose-200 hover:text-white transition cursor-pointer"
               @click="handleRevokeBroadcaster"
             >
               <ShieldOff class="w-3.5 h-3.5" />
-              <span>Revoke Broadcaster</span>
+              <span>{{ t('sidebar.revokeBroadcaster') }}</span>
             </button>
           </template>
 
           <button
             type="button"
             :disabled="authBusy || eventsubBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/30 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/25 text-xs font-medium text-rose-300 hover:text-white transition"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950/30 hover:bg-rose-900/50 disabled:opacity-60 border border-rose-500/25 text-xs font-medium text-rose-300 hover:text-white transition cursor-pointer"
             @click="handleRevokeAll"
           >
             <Unlink class="w-3.5 h-3.5" />
-            <span>Revoke All &amp; Disconnect</span>
+            <span>{{ t('sidebar.revokeAll') }}</span>
           </button>
 
           <button
             type="button"
             :disabled="authBusy"
-            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 disabled:opacity-60 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/90 disabled:opacity-60 border border-zinc-700/70 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
             @click="handleLogout"
           >
             <LogOut class="w-3.5 h-3.5" />
-            <span>Logout</span>
+            <span>{{ t('sidebar.logout') }}</span>
           </button>
 
           <a
@@ -439,7 +456,7 @@ async function handleLogout() {
             rel="noopener noreferrer"
             class="block text-center text-[11px] text-zinc-400 hover:text-purple-300 transition pt-0.5"
           >
-            Manage on Twitch ↗
+            {{ t('sidebar.manageOnTwitch') }}
           </a>
         </div>
       </div>

@@ -4,6 +4,7 @@ import { Search, Bookmark, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
 import { formatUtc8DateTime as formatTime } from '../utils/time'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import { useCollectionActions } from '../composables/useCollectionActions'
 import { useSearchPagination } from '../composables/useSearchPagination'
 import SearchPagination from '../components/SearchPagination.vue'
@@ -12,6 +13,7 @@ import ThreadModal from '../components/ThreadModal.vue'
 import UserLookupInput from '../components/UserLookupInput.vue'
 
 const { state, activeBroadcaster, activeViewer, notify, usePageDraft } = useSession()
+const { t } = useI18n()
 
 const filters = usePageDraft('messages', {
   keyword: '',
@@ -45,7 +47,7 @@ const { toggleCollect: rawToggleCollect } = useCollectionActions({
 
 function toggleCollect(item) {
   if (!state.authenticated) {
-    notify('Please login with Twitch to collect messages.', 'info')
+    notify(t('messages.toastLoginToCollect'), 'info')
     return
   }
   return rawToggleCollect(item)
@@ -89,14 +91,14 @@ onMounted(() => {
 <template>
   <div class="space-y-6">
     <div>
-      <h1 class="text-3xl font-bold text-white">Message Search</h1>
+      <h1 class="text-3xl font-bold text-white">{{ t('messages.title') }}</h1>
       <p class="text-sm text-zinc-400 mt-1">
         {{
           (state.role === 'broadcaster' || state.role === 'admin')
-            ? `Search chat messages and conversation threads in ${activeBroadcaster?.user_name || state.broadcasterId}'s channel`
+            ? t('messages.subtitleBroadcaster', { name: activeBroadcaster?.user_name || state.broadcasterId })
             : state.authenticated
-              ? `Search historical Twitch chat messages across channels as ${activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId}`
-              : 'Search historical Twitch chat messages across all public channels'
+              ? t('messages.subtitleViewer', { name: activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId })
+              : t('messages.subtitleGuest')
         }}
       </p>
     </div>
@@ -104,13 +106,13 @@ onMounted(() => {
     <!-- Filter Panel (Figma Page 11) -->
     <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="runSearch">
       <div>
-        <label class="block text-xs text-zinc-400 mb-1.5">Search Messages</label>
+        <label class="block text-xs text-zinc-400 mb-1.5">{{ t('messages.searchLabel') }}</label>
         <div class="relative">
           <Search class="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             v-model="filters.keyword"
             type="text"
-            placeholder="Enter keywords to search messages (e.g. play, clutch, GG)..."
+            :placeholder="t('messages.searchPlaceholder')"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#9146FF]"
           />
         </div>
@@ -118,7 +120,7 @@ onMounted(() => {
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
         <div v-if="state.role === 'broadcaster' || state.role === 'admin'">
-          <label class="block text-xs text-zinc-400 mb-1.5">Active Channel</label>
+          <label class="block text-xs text-zinc-400 mb-1.5">{{ t('messages.activeChannel') }}</label>
           <div class="w-full bg-[#13131A]/70 border border-zinc-800 rounded-xl px-3 py-2.5 text-sm font-medium text-purple-300 truncate">
             {{ activeBroadcaster?.user_name || state.broadcasterId }}
           </div>
@@ -129,38 +131,38 @@ onMounted(() => {
           id="message-filter-broadcaster"
           v-model="filters.broadcaster_id"
           v-model:selected-user="filters.selected_broadcaster"
-          label="Broadcaster"
+          :label="t('messages.broadcasterLabel')"
           scope="broadcaster"
-          placeholder="Search broadcaster login or name..."
+          :placeholder="t('messages.broadcasterPlaceholder')"
         />
 
         <UserLookupInput
           id="message-filter-chatter"
           v-model="filters.chatter_id"
           v-model:selected-user="filters.selected_chatter"
-          label="Chatter"
+          :label="t('messages.chatterLabel')"
           scope="chatter"
           :broadcaster-id="(state.role === 'broadcaster' || state.role === 'admin') ? state.broadcasterId : filters.broadcaster_id"
-          placeholder="Search chatter login or name..."
+          :placeholder="t('messages.chatterPlaceholder')"
         />
 
         <DateFilterInput
           id="message-start-date"
           v-model="filters.start_date"
-          label="Start Date"
+          :label="t('common.startDate')"
         />
 
         <DateFilterInput
           id="message-end-date"
           v-model="filters.end_date"
-          label="End Date"
+          :label="t('common.endDate')"
         />
 
         <button
           type="submit"
           class="w-full py-2.5 px-5 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition shadow-lg shadow-purple-600/20 cursor-pointer"
         >
-          Search
+          {{ t('common.search') }}
         </button>
       </div>
     </form>
@@ -168,14 +170,14 @@ onMounted(() => {
     <!-- Results List -->
     <div ref="resultsSectionEl" class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-lg font-bold text-white">Search Results</h2>
+        <h2 class="text-lg font-bold text-white">{{ t('messages.resultsTitle') }}</h2>
         <div class="flex items-center gap-3">
-          <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ results.total }} results</span>
+          <span v-if="!loading && !error" class="text-sm text-zinc-400">{{ t('common.resultsCount', { count: results.total }) }}</span>
           <button
             type="button"
             :disabled="loading"
-            aria-label="Refresh message search results"
-            title="Refresh results"
+            :aria-label="t('messages.refreshAria')"
+            :title="t('common.refreshResults')"
             class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
             @click="runSearch"
           >
@@ -207,11 +209,11 @@ onMounted(() => {
                 {{ msg.user_name }}
               </span>
               <span v-if="msg.reply_to_event_id" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
-                Reply
+                {{ t('messages.replyBadge') }}
               </span>
             </div>
             <p class="text-sm text-zinc-100">{{ msg.message }}</p>
-            <div class="text-xs text-zinc-500">Channel: {{ msg.broadcaster_name }}</div>
+            <div class="text-xs text-zinc-500">{{ t('common.channelPrefix', { name: msg.broadcaster_name }) }}</div>
           </div>
 
           <div class="flex flex-col items-end justify-between gap-3 shrink-0">
@@ -222,7 +224,7 @@ onMounted(() => {
                 type="button"
                 class="p-1.5 rounded-lg hover:bg-zinc-700/60 transition"
                 :class="msg.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"
-                title="Save to Collections"
+                :title="t('common.saveToCollections')"
                 @click="toggleCollect(msg)"
               >
                 <Bookmark class="w-4 h-4" :fill="msg.is_collected ? 'currentColor' : 'none'" />
@@ -233,7 +235,7 @@ onMounted(() => {
               class="text-xs font-semibold text-[#A970FF] hover:underline"
               @click="openThread(msg.event_id)"
             >
-              View Thread
+              {{ t('common.viewThread') }}
             </button>
           </div>
         </div>

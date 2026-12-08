@@ -3,9 +3,11 @@ import { ref, computed, watch, onMounted, toRefs } from 'vue'
 import { Tag, X, Trash2, Filter } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import { formatUtc8DateTime as formatTime } from '../utils/time'
 
 const { state, isAdminInspectingOther, notify, usePageDraft } = useSession()
+const { t } = useI18n()
 
 const streams = ref([])
 const tags = ref([])
@@ -52,7 +54,7 @@ async function createTag() {
     })
     tagForm.value.tag_name = ''
     tagForm.value.description = ''
-    notify('Created custom channel tag!', 'success')
+    notify(t('streams.toastTagCreated'), 'success')
     await load()
   } catch (err) {
     notify(err.message, 'error')
@@ -66,7 +68,7 @@ async function removeTagDef(tag) {
     if (wasFiltered) {
       filterTagId.value = ''
     }
-    notify(`Deleted tag "${tag.tag_name}"`, 'info')
+    notify(t('streams.toastTagDeleted', { name: tag.tag_name }), 'info')
     if (!wasFiltered) {
       await load()
     }
@@ -81,7 +83,7 @@ async function attachTag(st) {
   try {
     await api.addStreamTag(st.stream_id, { broadcaster_id: state.broadcasterId, tag_id: tagId })
     selectedTagByStream.value[st.stream_id] = ''
-    notify('Attached tag to stream!', 'success')
+    notify(t('streams.toastTagAttached'), 'success')
     await load()
   } catch (err) {
     notify(err.message, 'error')
@@ -91,7 +93,7 @@ async function attachTag(st) {
 async function detachTag(st, tagId) {
   try {
     await api.removeStreamTag(st.stream_id, tagId, { broadcaster_id: state.broadcasterId })
-    notify('Removed tag from stream', 'info')
+    notify(t('streams.toastTagDetached'), 'info')
     await load()
   } catch (err) {
     notify(err.message, 'error')
@@ -110,9 +112,9 @@ onMounted(load)
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h1 class="text-3xl font-bold text-white">Stream Management</h1>
+        <h1 class="text-3xl font-bold text-white">{{ t('streams.title') }}</h1>
         <p class="text-sm text-zinc-400 mt-1">
-          Stream sessions are automatically tracked via Twitch EventSub (stream.online, stream.offline, channel.update). Organize sessions with custom channel tags (tag + stream_tag M:N).
+          {{ t('streams.subtitle') }}
         </p>
       </div>
     </div>
@@ -121,31 +123,31 @@ onMounted(load)
     <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="createTag">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-lg font-bold text-white flex items-center gap-2">
-          <Tag class="w-4 h-4 text-[#A970FF]" /> Custom Channel Tags
+          <Tag class="w-4 h-4 text-[#A970FF]" /> {{ t('streams.customTagsTitle') }}
         </h2>
         <span
           v-if="isAdminInspectingOther"
           class="text-xs px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-200 font-medium"
         >
-          Read-only in Admin Inspection mode
+          {{ t('streams.readOnlyAdminBadge') }}
         </span>
       </div>
       <div v-if="!isAdminInspectingOther" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
         <div class="sm:col-span-4">
-          <label class="block text-xs text-zinc-400 mb-1">Tag Name</label>
+          <label class="block text-xs text-zinc-400 mb-1">{{ t('streams.tagNameLabel') }}</label>
           <input
             v-model="tagForm.tag_name"
             type="text"
-            placeholder="e.g. Tournament"
+            :placeholder="t('streams.tagNamePlaceholder')"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
           />
         </div>
         <div class="sm:col-span-5">
-          <label class="block text-xs text-zinc-400 mb-1">Description</label>
+          <label class="block text-xs text-zinc-400 mb-1">{{ t('streams.descriptionLabel') }}</label>
           <input
             v-model="tagForm.description"
             type="text"
-            placeholder="Optional description"
+            :placeholder="t('streams.descriptionPlaceholder')"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
           />
         </div>
@@ -154,7 +156,7 @@ onMounted(load)
             type="submit"
             class="w-full py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition cursor-pointer"
           >
-            + Add Tag
+            {{ t('streams.addTagBtn') }}
           </button>
         </div>
       </div>
@@ -173,7 +175,7 @@ onMounted(load)
           <button
             type="button"
             class="font-semibold text-[#A970FF] hover:text-white transition cursor-pointer"
-            :title="`Filter stream sessions by #${tg.tag_name}`"
+            :title="t('streams.filterByTagTitle', { name: tg.tag_name })"
             @click="toggleTagFilter(tg.tag_id)"
           >
             #{{ tg.tag_name }}
@@ -182,14 +184,14 @@ onMounted(load)
             v-if="!isAdminInspectingOther"
             type="button"
             class="text-zinc-400 hover:text-rose-400 cursor-pointer"
-            title="Delete tag"
+            :title="t('streams.deleteTagTitle')"
             @click="removeTagDef(tg)"
           >
             <Trash2 class="w-3 h-3" />
           </button>
         </div>
         <span v-if="!tags.length" class="text-xs text-zinc-500">
-          {{ isAdminInspectingOther ? 'This broadcaster has no custom tags yet.' : 'No custom tags yet — create one above to categorize streams.' }}
+          {{ isAdminInspectingOther ? t('streams.noTagsAdmin') : t('streams.noTagsSelf') }}
         </span>
       </div>
     </form>
@@ -198,22 +200,22 @@ onMounted(load)
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
-          <h2 class="text-lg font-bold text-white">Channel Stream Sessions</h2>
-          <span class="text-sm text-zinc-400">({{ streams.length }} sessions)</span>
+          <h2 class="text-lg font-bold text-white">{{ t('streams.sessionsTitle') }}</h2>
+          <span class="text-sm text-zinc-400">{{ t('streams.sessionsCount', { count: streams.length }) }}</span>
         </div>
 
         <!-- Direct Tag Filter Bar (B11) -->
         <div class="flex flex-wrap items-center gap-2">
           <label for="stream-filter-tag" class="inline-flex items-center gap-1.5 text-xs text-zinc-400">
             <Filter class="w-3.5 h-3.5 text-[#A970FF]" />
-            Filter by Tag
+            {{ t('streams.filterByTagLabel') }}
           </label>
           <select
             id="stream-filter-tag"
             v-model="filterTagId"
             class="bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#9146FF]"
           >
-            <option value="">All Tags</option>
+            <option value="">{{ t('streams.allTagsOption') }}</option>
             <option v-for="tg in tags" :key="tg.tag_id" :value="String(tg.tag_id)">
               #{{ tg.tag_name }}
             </option>
@@ -224,7 +226,7 @@ onMounted(load)
             class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 transition cursor-pointer"
             @click="filterTagId = ''"
           >
-            Clear
+            {{ t('common.clear') }}
           </button>
         </div>
       </div>
@@ -234,24 +236,24 @@ onMounted(load)
         class="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#9146FF]/10 border border-[#9146FF]/30 text-xs text-purple-200"
       >
         <span>
-          Showing stream sessions tagged with <strong class="text-white">#{{ activeFilterTag.tag_name }}</strong>
+          {{ t('streams.filteringBanner') }} <strong class="text-white">#{{ activeFilterTag.tag_name }}</strong>
           <span v-if="activeFilterTag.description" class="text-zinc-400"> — {{ activeFilterTag.description }}</span>
         </span>
         <button type="button" class="text-[#A970FF] hover:text-white font-semibold cursor-pointer" @click="filterTagId = ''">
-          Show all
+          {{ t('streams.showAll') }}
         </button>
       </div>
 
       <div v-if="!streams.length" class="py-8 text-center text-sm text-zinc-400 space-y-2">
-        <p v-if="activeFilterTag">No stream sessions match tag <strong class="text-zinc-200">#{{ activeFilterTag.tag_name }}</strong>.</p>
-        <p v-else>No stream sessions recorded yet. Sessions appear automatically once the broadcaster goes live on Twitch with EventSub enabled.</p>
+        <p v-if="activeFilterTag">{{ t('streams.emptyFiltered') }} <strong class="text-zinc-200">#{{ activeFilterTag.tag_name }}</strong>.</p>
+        <p v-else>{{ t('streams.emptyAll') }}</p>
         <button
           v-if="filterTagId"
           type="button"
           class="px-3.5 py-1.5 rounded-xl bg-[#9146FF]/20 hover:bg-[#9146FF]/30 text-xs font-semibold text-purple-200 transition cursor-pointer"
           @click="filterTagId = ''"
         >
-          Reset Tag Filter
+          {{ t('streams.resetTagFilter') }}
         </button>
       </div>
 
@@ -267,10 +269,10 @@ onMounted(load)
                 v-if="!st.ended_at"
                 class="px-2 py-0.5 rounded-md bg-rose-500 text-white text-[11px] font-bold uppercase tracking-wide animate-pulse"
               >
-                LIVE
+                {{ t('streams.liveBadge') }}
               </span>
               <span v-else class="px-2 py-0.5 rounded-md bg-zinc-700 text-zinc-300 text-[11px] font-semibold">
-                VOD
+                {{ t('streams.vodBadge') }}
               </span>
               <h3 class="text-base font-bold text-white">{{ st.title }}</h3>
               <span class="text-xs px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30">
@@ -279,12 +281,12 @@ onMounted(load)
             </div>
 
             <div class="text-xs text-zinc-400">
-              Started: {{ formatTime(st.started_at) }}
-              <span v-if="st.ended_at"> · Ended: {{ formatTime(st.ended_at) }}</span>
-              · <strong class="text-zinc-200">{{ st.message_count ?? 0 }}</strong> msgs ·
-              <strong class="text-zinc-200">{{ st.new_follows ?? 0 }}</strong> follows ·
-              <strong class="text-zinc-200">{{ st.new_subs ?? 0 }}</strong> subs ·
-              <strong class="text-amber-300">{{ (st.cheer_bits ?? 0).toLocaleString() }}</strong> bits
+              {{ t('streams.startedLabel') }} {{ formatTime(st.started_at) }}
+              <span v-if="st.ended_at"> · {{ t('streams.endedLabel') }} {{ formatTime(st.ended_at) }}</span>
+              · <strong class="text-zinc-200">{{ st.message_count ?? 0 }}</strong> {{ t('streams.statMsgs') }} ·
+              <strong class="text-zinc-200">{{ st.new_follows ?? 0 }}</strong> {{ t('streams.statFollows') }} ·
+              <strong class="text-zinc-200">{{ st.new_subs ?? 0 }}</strong> {{ t('streams.statSubs') }} ·
+              <strong class="text-amber-300">{{ (st.cheer_bits ?? 0).toLocaleString() }}</strong> {{ t('streams.statBits') }}
             </div>
 
             <!-- Attached Tags -->
@@ -302,7 +304,7 @@ onMounted(load)
                 <button
                   type="button"
                   class="hover:text-white cursor-pointer"
-                  :title="`Filter sessions by #${tg.tag_name}`"
+                  :title="t('streams.filterByTagTitle', { name: tg.tag_name })"
                   @click="toggleTagFilter(tg.tag_id)"
                 >
                   #{{ tg.tag_name }}
@@ -322,7 +324,7 @@ onMounted(load)
                   v-model="selectedTagByStream[st.stream_id]"
                   class="bg-[#13131A] border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 focus:outline-none focus:border-[#9146FF]"
                 >
-                  <option value="">+ Attach Tag...</option>
+                  <option value="">{{ t('streams.attachTagPlaceholder') }}</option>
                   <option
                     v-for="tg in tags.filter((cand) => !st.tags.some((existing) => existing.tag_id === cand.tag_id))"
                     :key="tg.tag_id"
@@ -337,7 +339,7 @@ onMounted(load)
                   class="px-2.5 py-1 rounded-lg bg-[#9146FF] text-xs font-semibold text-white"
                   @click="attachTag(st)"
                 >
-                  Save
+                  {{ t('common.save') }}
                 </button>
               </div>
             </div>
