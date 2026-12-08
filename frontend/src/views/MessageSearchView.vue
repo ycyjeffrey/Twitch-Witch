@@ -52,23 +52,19 @@ function toggleCollect(item) {
 }
 
 function runSearch() {
-  const isBroadcaster = state.role === 'broadcaster'
+  const isBroadcaster = state.role === 'broadcaster' || state.role === 'admin'
   return search({
     keyword: filters.value.keyword,
     broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id,
     chatter_id: filters.value.chatter_id,
     start_date: filters.value.start_date,
     end_date: filters.value.end_date,
-    viewer_user_id: state.authenticated
-      ? (isBroadcaster ? state.broadcasterId : state.viewerUserId)
-      : undefined,
+    viewer_user_id: state.authenticated ? state.viewerUserId : undefined,
   })
 }
 
 async function openThread(eventId) {
-  const actorUserId = state.authenticated
-    ? (state.role === 'broadcaster' ? state.broadcasterId : state.viewerUserId)
-    : undefined
+  const actorUserId = state.authenticated ? state.viewerUserId : undefined
   activeThread.value = await api.getMessageThread(eventId, {
     viewer_user_id: actorUserId,
   })
@@ -96,7 +92,7 @@ onMounted(() => {
       <h1 class="text-3xl font-bold text-white">Message Search</h1>
       <p class="text-sm text-zinc-400 mt-1">
         {{
-          state.role === 'broadcaster'
+          (state.role === 'broadcaster' || state.role === 'admin')
             ? `Search chat messages and conversation threads in ${activeBroadcaster?.user_name || state.broadcasterId}'s channel`
             : state.authenticated
               ? `Search historical Twitch chat messages across channels as ${activeViewer?.user_name || state.authUser?.user_name || state.viewerUserId}`
@@ -121,7 +117,7 @@ onMounted(() => {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
-        <div v-if="state.role === 'broadcaster'">
+        <div v-if="state.role === 'broadcaster' || state.role === 'admin'">
           <label class="block text-xs text-zinc-400 mb-1.5">Active Channel</label>
           <div class="w-full bg-[#13131A]/70 border border-zinc-800 rounded-xl px-3 py-2.5 text-sm font-medium text-purple-300 truncate">
             {{ activeBroadcaster?.user_name || state.broadcasterId }}
@@ -144,7 +140,7 @@ onMounted(() => {
           v-model:selected-user="filters.selected_chatter"
           label="Chatter"
           scope="chatter"
-          :broadcaster-id="state.role === 'broadcaster' ? state.broadcasterId : filters.broadcaster_id"
+          :broadcaster-id="(state.role === 'broadcaster' || state.role === 'admin') ? state.broadcasterId : filters.broadcaster_id"
           placeholder="Search chatter login or name..."
         />
 

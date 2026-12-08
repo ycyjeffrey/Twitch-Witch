@@ -43,6 +43,8 @@ export const api = {
 
   getHealth: () => (API_MODE === 'mock' ? mockApi.getHealth() : http('/health')),
   getUsers: () => (API_MODE === 'mock' ? mockApi.getUsers() : http('/users')),
+  getAdminBroadcasters: () =>
+    API_MODE === 'mock' ? mockApi.getAdminBroadcasters() : http('/admin/broadcasters'),
   getAuthMe: () => (API_MODE === 'mock' ? mockApi.getAuthMe() : http('/auth/me')),
   getTwitchLoginUrl: () => `${API_BASE}/auth/twitch/login`,
   getBroadcasterAuthorizeUrl: () => `${API_BASE}/auth/twitch/authorize-broadcaster`,

@@ -38,7 +38,7 @@
   - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
   - DB 模式分別 ping 真實資料庫；任一不可用時 `status: "degraded"`，對應旗標為 `false`。`DATA_BACKEND` 預設 `database`，亦接受 `db`；離線展示須明確設為 `mock`。
 - **`GET /api/auth/me`**
-  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
+  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；`is_admin` 依環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 於伺服器端計算；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
     ```json
     {
       "authenticated": true,
@@ -51,9 +51,14 @@
         "collection_status": "active"
       },
       "twitch_configured": true,
-      "missing_broadcaster_scopes": []
+      "missing_broadcaster_scopes": [],
+      "is_admin": false
     }
     ```
+- **`GET /api/admin/broadcasters`**（Admin 專屬）
+  - 需已登入且符合環境變數 `ADMIN_TWITCH_LOGINS` 或 `ADMIN_USER_IDS` 白名單（未登入回傳 `401`，非管理員回傳 `403`）。
+  - 回傳所有已授權實況主（`users.is_broadcaster = TRUE`）之清單，包含 OAuth Token 健康狀態（`token_status`: `"active" | "missing" | "refresh_failed" | "revoked"`、`missing_scopes`、`token_expires_at`、`token_updated_at`）與活動統計（`total_events`、`total_streams`、`last_event_at`）。
+  - **跨頻道唯讀檢視（Backend-Enforced Read-Only Inspection）**：Admin 呼叫實況主唯讀端點（`GET /api/dashboard`、`GET /api/events?role=broadcaster`、`GET /api/events/initiators`、`GET /api/users/search?scope=initiator`、`GET /api/analytics/*` 含 `stream-timeline/{stream_id}`、`GET /api/streams`、`GET /api/tags`）時，可傳入任意實況主之 `broadcaster_id` 檢視該頻道資料；所有寫入端點（Tag CRUD、Stream Tag 綁定、`POST /api/auth/eventsub/sync`、`POST /api/auth/broadcaster/revoke`）仍嚴格限制 `broadcaster_id == self`，確保跨頻道檢視於後端強制唯讀。
 - **`GET /api/auth/twitch/login`**（Tier 2 基本登入）
   - 產生簽章防偽 `state`（`intent = "login"`）並寫入 `tw_oauth_state` HttpOnly Cookie，回傳 `302` 重導向至 `https://id.twitch.tv/oauth2/authorize`。預設使用 `TWITCH_LOGIN_SCOPES`（預設為空字串 `""`，**不請求任何 EventSub 權限**）。若尚未設定 `TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET`，則重導向至 `${FRONTEND_URL}/?auth_error=twitch_not_configured`。
   - **站台維運者 vs. 造訪使用者／實況主模型**：僅由站台維運者註冊一個 Twitch OAuth App，任何造訪本站的使用者與實況主皆無須設定環境變數即可直接登入與授權。

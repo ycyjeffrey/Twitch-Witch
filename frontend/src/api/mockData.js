@@ -331,8 +331,33 @@ export const mockApi = {
     return {
       authenticated: Boolean(mockAuthUser),
       user: mockAuthUser ? { ...mockAuthUser } : null,
+      is_admin: Boolean(mockAuthUser),
       twitch_configured: true,
     }
+  },
+
+  async getAdminBroadcasters() {
+    const items = mockUsers
+      .filter((u) => u.is_broadcaster)
+      .map((u, idx) => ({
+        user_id: u.user_id,
+        user_login: u.user_login,
+        user_name: u.user_name,
+        profile_image_url: u.profile_image_url || null,
+        token_status: idx === 0 ? 'active' : 'missing',
+        token_expires_at: idx === 0 ? new Date(Date.now() + 3 * 3600 * 1000).toISOString() : null,
+        granted_scopes: idx === 0
+          ? ['user:read:chat', 'user:bot', 'channel:bot', 'moderator:read:followers', 'channel:read:subscriptions', 'bits:read']
+          : [],
+        missing_scopes: idx === 0
+          ? []
+          : ['user:read:chat', 'user:bot', 'channel:bot', 'moderator:read:followers', 'channel:read:subscriptions', 'bits:read'],
+        total_events: 0,
+        total_messages: 0,
+        total_streams: 0,
+        last_event_at: null,
+      }))
+    return { total: items.length, items }
   },
 
   async loginMockTwitch() {
@@ -349,6 +374,7 @@ export const mockApi = {
       authenticated: true,
       user: { ...mockAuthUser },
       twitch_configured: true,
+      is_admin: true,
     }
   },
 
@@ -369,6 +395,7 @@ export const mockApi = {
       authenticated: true,
       user: { ...mockAuthUser },
       twitch_configured: true,
+      is_admin: true,
     }
   },
 
@@ -384,6 +411,7 @@ export const mockApi = {
       authenticated: Boolean(mockAuthUser),
       user: mockAuthUser ? { ...mockAuthUser } : null,
       twitch_configured: true,
+      is_admin: Boolean(mockAuthUser),
       twitch_connections_url: 'https://www.twitch.tv/settings/connections',
     }
   },
@@ -401,6 +429,7 @@ export const mockApi = {
       authenticated: false,
       user: null,
       twitch_configured: true,
+      is_admin: false,
       twitch_connections_url: 'https://www.twitch.tv/settings/connections',
     }
   },

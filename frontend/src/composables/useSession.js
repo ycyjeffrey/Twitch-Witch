@@ -6,27 +6,35 @@ export const ROLE_PAGES = Object.freeze({
   guest: GUEST_PAGES,
   broadcaster: Object.freeze(['dashboard', 'messages', 'events', 'analytics', 'streams']),
   viewer: Object.freeze(['messages', 'events', 'collections', 'keywords']),
+  admin: Object.freeze(['admin', 'dashboard', 'messages', 'events', 'analytics', 'streams']),
 })
 
 export const DEFAULT_ROLE_PAGE = Object.freeze({
   guest: 'messages',
   broadcaster: 'dashboard',
   viewer: 'messages',
+  admin: 'admin',
 })
 
-export function isRoleAllowed(role, authenticated, isBroadcaster = false) {
+export function isRoleAllowed(role, authenticated, isBroadcaster = false, isAdmin = false) {
   if (role === 'viewer') return true
   if (role === 'broadcaster') return Boolean(authenticated && isBroadcaster)
+  if (role === 'admin') return Boolean(authenticated && isAdmin)
   return false
 }
 
-export function resolveRoleForAuth(role, authenticated, isBroadcaster = false) {
-  return role === 'broadcaster' && Boolean(authenticated && isBroadcaster) ? 'broadcaster' : 'viewer'
+export function resolveRoleForAuth(role, authenticated, isBroadcaster = false, isAdmin = false) {
+  if (role === 'admin' && Boolean(authenticated && isAdmin)) return 'admin'
+  if (role === 'broadcaster' && Boolean(authenticated && isBroadcaster)) return 'broadcaster'
+  return 'viewer'
 }
 
-export function isPageAllowed(role, page, authenticated = true, isBroadcaster = false) {
+export function isPageAllowed(role, page, authenticated = true, isBroadcaster = false, isAdmin = false) {
   if (!authenticated) {
     return GUEST_PAGES.includes(page)
+  }
+  if (role === 'admin' && isAdmin) {
+    return ROLE_PAGES.admin.includes(page)
   }
   if (role === 'broadcaster' && isBroadcaster) {
     return ROLE_PAGES.broadcaster.includes(page)
@@ -34,8 +42,11 @@ export function isPageAllowed(role, page, authenticated = true, isBroadcaster = 
   return ROLE_PAGES.viewer.includes(page)
 }
 
-export function resolvePageForRole(role, page, authenticated = true, isBroadcaster = false) {
-  if (isPageAllowed(role, page, authenticated, isBroadcaster)) return page
+export function resolvePageForRole(role, page, authenticated = true, isBroadcaster = false, isAdmin = false) {
+  if (isPageAllowed(role, page, authenticated, isBroadcaster, isAdmin)) return page
+  if (role === 'admin' && authenticated && isAdmin) {
+    return DEFAULT_ROLE_PAGE.admin
+  }
   if (role === 'broadcaster' && authenticated && isBroadcaster) {
     return DEFAULT_ROLE_PAGE.broadcaster
   }
@@ -44,9 +55,10 @@ export function resolvePageForRole(role, page, authenticated = true, isBroadcast
 
 const state = reactive({
   currentPage: 'messages',
-  role: 'viewer', // 'broadcaster' | 'viewer'
+  role: 'viewer', // 'broadcaster' | 'viewer' | 'admin'
   authenticated: false,
   authUser: null,
+  isAdmin: false,
   twitchConfigured: false,
   twitchConnectionsUrl: 'https://www.twitch.tv/settings/connections',
   eventsubStatus: '',
@@ -71,12 +83,13 @@ watch(
   () => state.role,
   (role) => {
     const isBc = Boolean(state.authUser?.is_broadcaster)
-    const effectiveRole = resolveRoleForAuth(role, state.authenticated, isBc)
+    const isAdm = Boolean(state.authenticated && state.isAdmin)
+    const effectiveRole = resolveRoleForAuth(role, state.authenticated, isBc, isAdm)
     if (state.role !== effectiveRole) {
       state.role = effectiveRole
       return
     }
-    const nextPage = resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc)
+    const nextPage = resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc, isAdm)
     if (state.currentPage !== nextPage) {
       state.currentPage = nextPage
     }
@@ -84,16 +97,17 @@ watch(
   { flush: 'sync' },
 )
 watch(
-  () => [state.authenticated, Boolean(state.authUser?.is_broadcaster)],
-  ([authenticated, isBc]) => {
+  () => [state.authenticated, Boolean(state.authUser?.is_broadcaster), Boolean(state.isAdmin)],
+  ([authenticated, isBc, isAdm]) => {
     if (!authenticated || !isBc) {
       state.eventsubStatus = ''
     }
-    const effectiveRole = resolveRoleForAuth(state.role, authenticated, isBc)
+    const effectiveAdmin = Boolean(authenticated && isAdm)
+    const effectiveRole = resolveRoleForAuth(state.role, authenticated, isBc, effectiveAdmin)
     if (state.role !== effectiveRole) {
       state.role = effectiveRole
     }
-    const nextPage = resolvePageForRole(effectiveRole, state.currentPage, authenticated, isBc)
+    const nextPage = resolvePageForRole(effectiveRole, state.currentPage, authenticated, isBc, effectiveAdmin)
     if (state.currentPage !== nextPage) {
       state.currentPage = nextPage
     }
@@ -111,6 +125,13 @@ export function useSession() {
     () => state.users.find((u) => u.user_id === state.viewerUserId)
   )
   const isBroadcasterAuthorized = computed(() => Boolean(state.authenticated && state.authUser?.is_broadcaster))
+  const isAdmin = computed(() => Boolean(state.authenticated && state.isAdmin))
+  const isAdminInspecting = computed(
+    () => isAdmin.value && state.role === 'admin' && Boolean(state.broadcasterId),
+  )
+  const isAdminInspectingOther = computed(
+    () => isAdminInspecting.value && state.broadcasterId !== state.authUser?.user_id,
+  )
   const sessionReady = computed(() => state.identityStatus === 'ready')
 
   function usePageDraft(page, defaults) {
@@ -139,8 +160,10 @@ export function useSession() {
   }
 
   function setAuth(authData, { switchToBroadcaster = false } = {}) {
+    const previousRole = state.role
     state.authenticated = Boolean(authData?.authenticated && authData?.user)
     state.authUser = state.authenticated ? authData.user : null
+    state.isAdmin = Boolean(state.authenticated && authData?.is_admin)
     state.twitchConfigured = Boolean(authData?.twitch_configured)
     if (authData?.twitch_connections_url) {
       state.twitchConnectionsUrl = authData.twitch_connections_url
@@ -148,9 +171,17 @@ export function useSession() {
 
     if (state.authenticated && state.authUser) {
       const isBc = Boolean(state.authUser.is_broadcaster)
+      const isAdm = state.isAdmin
       const uid = typeof state.authUser.user_id === 'string' ? state.authUser.user_id.trim() : ''
       state.viewerUserId = uid
-      state.broadcasterId = isBc ? uid : ''
+      if (isAdm && state.role === 'admin' && state.broadcasterId) {
+        if (!isBc && state.broadcasterId === uid) {
+          state.broadcasterId = ''
+          state.currentPage = 'admin'
+        }
+      } else {
+        state.broadcasterId = isBc ? uid : ''
+      }
 
       if (uid) {
         const idx = state.users.findIndex((u) => u.user_id === uid)
@@ -176,19 +207,24 @@ export function useSession() {
       }
 
       if (isBc && switchToBroadcaster) {
+        state.broadcasterId = uid
         state.role = 'broadcaster'
         state.currentPage = 'dashboard'
-      } else if (!isBc) {
-        state.role = 'viewer'
+      } else if (!isBc && previousRole === 'broadcaster') {
+        state.role = isAdm ? 'admin' : 'viewer'
+        if (isAdm) {
+          state.broadcasterId = ''
+        }
         state.eventsubStatus = ''
-        state.currentPage = resolvePageForRole('viewer', state.currentPage, true, false)
+        state.currentPage = resolvePageForRole(state.role, state.currentPage, true, false, isAdm)
       }
     } else {
+      state.isAdmin = false
       state.viewerUserId = ''
       state.broadcasterId = ''
       state.eventsubStatus = ''
       state.role = 'viewer'
-      state.currentPage = resolvePageForRole('viewer', state.currentPage, false, false)
+      state.currentPage = resolvePageForRole('viewer', state.currentPage, false, false, false)
     }
   }
 
@@ -220,6 +256,7 @@ export function useSession() {
         setAuth({
           authenticated: state.authenticated,
           user: state.authUser,
+          is_admin: state.isAdmin,
           twitch_configured: state.twitchConfigured,
         })
       }
@@ -306,23 +343,52 @@ export function useSession() {
   }
 
   function setRole(nextRole) {
-    if (nextRole !== 'broadcaster' && nextRole !== 'viewer') return
+    if (nextRole !== 'broadcaster' && nextRole !== 'viewer' && nextRole !== 'admin') return
     const isBc = isBroadcasterAuthorized.value
-    const effectiveRole = isRoleAllowed(nextRole, state.authenticated, isBc) ? nextRole : 'viewer'
+    const isAdm = isAdmin.value
+    const effectiveRole = isRoleAllowed(nextRole, state.authenticated, isBc, isAdm) ? nextRole : 'viewer'
+    if (effectiveRole === 'broadcaster' && state.authUser?.user_id) {
+      state.broadcasterId = state.authUser.user_id
+    }
     state.role = effectiveRole
-    const allowedPage = resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc)
+    if (effectiveRole === 'admin') {
+      state.broadcasterId = ''
+      state.currentPage = 'admin'
+      return
+    }
+    const allowedPage = resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc, isAdm)
     if (state.currentPage !== allowedPage) {
       state.currentPage = allowedPage
     }
   }
 
+  function inspectBroadcaster(broadcasterId, page = 'dashboard') {
+    if (!isAdmin.value || !broadcasterId) return
+    state.broadcasterId = String(broadcasterId)
+    state.role = 'admin'
+    const targetPage = ROLE_PAGES.broadcaster.includes(page) ? page : 'dashboard'
+    state.currentPage = targetPage
+  }
+
+  function exitAdminInspection() {
+    if (!isAdmin.value) return
+    state.broadcasterId = ''
+    state.role = 'admin'
+    state.currentPage = 'admin'
+  }
+
   function navigate(page, opts = {}) {
     const isBc = isBroadcasterAuthorized.value
-    const effectiveRole = resolveRoleForAuth(state.role, state.authenticated, isBc)
+    const isAdm = isAdmin.value
+    const effectiveRole = resolveRoleForAuth(state.role, state.authenticated, isBc, isAdm)
     if (state.role !== effectiveRole) {
       state.role = effectiveRole
     }
-    const targetPage = resolvePageForRole(effectiveRole, page, state.authenticated, isBc)
+    if (effectiveRole === 'admin' && page !== 'admin' && !state.broadcasterId) {
+      state.currentPage = 'admin'
+      return
+    }
+    const targetPage = resolvePageForRole(effectiveRole, page, state.authenticated, isBc, isAdm)
     state.currentPage = targetPage
     if (targetPage !== page) return
     if (opts.streamId) {
@@ -358,6 +424,9 @@ export function useSession() {
     activeBroadcaster,
     activeViewer,
     isBroadcasterAuthorized,
+    isAdmin,
+    isAdminInspecting,
+    isAdminInspectingOther,
     sessionReady,
     isPageAllowed,
     resolvePageForRole,
@@ -369,6 +438,8 @@ export function useSession() {
     initializeUsers,
     initializeSession,
     setRole,
+    inspectBroadcaster,
+    exitAdminInspection,
     navigate,
     notify,
     triggerRefresh,

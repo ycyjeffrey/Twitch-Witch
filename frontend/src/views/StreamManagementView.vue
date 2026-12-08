@@ -5,7 +5,7 @@ import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { formatUtc8DateTime as formatTime } from '../utils/time'
 
-const { state, notify, usePageDraft } = useSession()
+const { state, isAdminInspectingOther, notify, usePageDraft } = useSession()
 
 const streams = ref([])
 const tags = ref([])
@@ -119,10 +119,18 @@ onMounted(load)
 
     <!-- Custom Channel Tags -->
     <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="createTag">
-      <h2 class="text-lg font-bold text-white flex items-center gap-2">
-        <Tag class="w-4 h-4 text-[#A970FF]" /> Custom Channel Tags
-      </h2>
-      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-lg font-bold text-white flex items-center gap-2">
+          <Tag class="w-4 h-4 text-[#A970FF]" /> Custom Channel Tags
+        </h2>
+        <span
+          v-if="isAdminInspectingOther"
+          class="text-xs px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-200 font-medium"
+        >
+          Read-only in Admin Inspection mode
+        </span>
+      </div>
+      <div v-if="!isAdminInspectingOther" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
         <div class="sm:col-span-4">
           <label class="block text-xs text-zinc-400 mb-1">Tag Name</label>
           <input
@@ -144,7 +152,7 @@ onMounted(load)
         <div class="sm:col-span-3">
           <button
             type="submit"
-            class="w-full py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition"
+            class="w-full py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] text-sm font-semibold text-white transition cursor-pointer"
           >
             + Add Tag
           </button>
@@ -171,6 +179,7 @@ onMounted(load)
             #{{ tg.tag_name }}
           </button>
           <button
+            v-if="!isAdminInspectingOther"
             type="button"
             class="text-zinc-400 hover:text-rose-400 cursor-pointer"
             title="Delete tag"
@@ -179,7 +188,9 @@ onMounted(load)
             <Trash2 class="w-3 h-3" />
           </button>
         </div>
-        <span v-if="!tags.length" class="text-xs text-zinc-500">No custom tags yet — create one above to categorize streams.</span>
+        <span v-if="!tags.length" class="text-xs text-zinc-500">
+          {{ isAdminInspectingOther ? 'This broadcaster has no custom tags yet.' : 'No custom tags yet — create one above to categorize streams.' }}
+        </span>
       </div>
     </form>
 
@@ -296,12 +307,17 @@ onMounted(load)
                 >
                   #{{ tg.tag_name }}
                 </button>
-                <button type="button" class="hover:text-rose-400 cursor-pointer" @click="detachTag(st, tg.tag_id)">
+                <button
+                  v-if="!isAdminInspectingOther"
+                  type="button"
+                  class="hover:text-rose-400 cursor-pointer"
+                  @click="detachTag(st, tg.tag_id)"
+                >
                   <X class="w-3 h-3" />
                 </button>
               </span>
 
-              <div class="inline-flex items-center gap-1.5">
+              <div v-if="!isAdminInspectingOther" class="inline-flex items-center gap-1.5">
                 <select
                   v-model="selectedTagByStream[st.stream_id]"
                   class="bg-[#13131A] border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 focus:outline-none focus:border-[#9146FF]"

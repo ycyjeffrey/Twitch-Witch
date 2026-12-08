@@ -12,6 +12,7 @@ import {
   Radio,
   RefreshCw,
   LogOut,
+  Shield,
   ShieldCheck,
   ShieldOff,
   Unlink,
@@ -19,7 +20,9 @@ import {
 
 const {
   state,
+  activeBroadcaster,
   isBroadcasterAuthorized,
+  isAdmin,
   isPageAllowed,
   resolveRoleForAuth,
   setAuth,
@@ -41,6 +44,7 @@ watch(
 )
 
 const navItems = [
+  { id: 'admin', label: 'Admin Overview', icon: Shield },
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'messages', label: 'Message Search', icon: MessageSquare },
   { id: 'events', label: 'Event Search', icon: Sparkles },
@@ -51,13 +55,22 @@ const navItems = [
 ]
 
 const effectiveRole = computed(() =>
-  resolveRoleForAuth(state.role, state.authenticated, isBroadcasterAuthorized.value),
+  resolveRoleForAuth(state.role, state.authenticated, isBroadcasterAuthorized.value, isAdmin.value),
 )
 
 const visibleNavItems = computed(() =>
-  navItems.filter((item) =>
-    isPageAllowed(effectiveRole.value, item.id, state.authenticated, isBroadcasterAuthorized.value),
-  ),
+  navItems.filter((item) => {
+    if (effectiveRole.value === 'admin' && item.id !== 'admin' && !state.broadcasterId) {
+      return false
+    }
+    return isPageAllowed(
+      effectiveRole.value,
+      item.id,
+      state.authenticated,
+      isBroadcasterAuthorized.value,
+      isAdmin.value,
+    )
+  }),
 )
 
 const userInitial = computed(() => {
@@ -207,7 +220,7 @@ async function handleLogout() {
           </p>
         </template>
 
-        <template v-else-if="!isBroadcasterAuthorized">
+        <template v-else-if="!isBroadcasterAuthorized && !isAdmin">
           <div class="space-y-1">
             <div class="text-[11px] uppercase tracking-wider text-zinc-400">Signed in as</div>
             <div class="text-xs font-semibold text-zinc-100 truncate">
@@ -220,10 +233,20 @@ async function handleLogout() {
         </template>
 
         <template v-else>
-          <div class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium">
+          <div class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium gap-0.5">
             <button
+              v-if="isAdmin"
               type="button"
-              class="flex-1 py-1.5 rounded-md transition"
+              class="flex-1 py-1.5 rounded-md transition cursor-pointer"
+              :class="effectiveRole === 'admin' ? 'bg-amber-500 text-zinc-950 font-semibold shadow' : 'text-zinc-400 hover:text-zinc-200'"
+              @click="setRole('admin')"
+            >
+              Admin
+            </button>
+            <button
+              v-if="isBroadcasterAuthorized"
+              type="button"
+              class="flex-1 py-1.5 rounded-md transition cursor-pointer"
               :class="effectiveRole === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('broadcaster')"
             >
@@ -231,21 +254,33 @@ async function handleLogout() {
             </button>
             <button
               type="button"
-              class="flex-1 py-1.5 rounded-md transition"
+              class="flex-1 py-1.5 rounded-md transition cursor-pointer"
               :class="effectiveRole === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('viewer')"
             >
-              Viewer (User)
+              {{ isAdmin && isBroadcasterAuthorized ? 'Viewer' : 'Viewer (User)' }}
             </button>
           </div>
 
           <div class="text-xs text-zinc-300 truncate">
-            <span class="text-zinc-400">
-              {{ effectiveRole === 'broadcaster' ? 'Your Channel:' : 'Your Account:' }}
-            </span>
-            <span class="font-semibold text-white ml-1">
-              {{ state.authUser?.user_name || state.authUser?.user_login }}
-            </span>
+            <template v-if="effectiveRole === 'admin'">
+              <span class="text-amber-300/90">
+                {{ state.broadcasterId ? 'Inspecting:' : 'Site Admin:' }}
+              </span>
+              <span class="font-semibold text-white ml-1">
+                {{ state.broadcasterId
+                  ? (activeBroadcaster?.user_name || activeBroadcaster?.user_login || state.broadcasterId)
+                  : (state.authUser?.user_name || state.authUser?.user_login) }}
+              </span>
+            </template>
+            <template v-else>
+              <span class="text-zinc-400">
+                {{ effectiveRole === 'broadcaster' ? 'Your Channel:' : 'Your Account:' }}
+              </span>
+              <span class="font-semibold text-white ml-1">
+                {{ state.authUser?.user_name || state.authUser?.user_login }}
+              </span>
+            </template>
           </div>
         </template>
       </div>
@@ -256,7 +291,7 @@ async function handleLogout() {
           v-for="item in visibleNavItems"
           :key="item.id"
           type="button"
-          class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition"
+          class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer"
           :class="
             state.currentPage === item.id
               ? 'bg-[#2C2541] text-white border border-purple-500/30'

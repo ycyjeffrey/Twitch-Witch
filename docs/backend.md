@@ -11,7 +11,7 @@ backend/
     ├── main.py                 # FastAPI、CORS、健康檢查及統一錯誤回應
     ├── config.py               # 環境變數設定（支援 .env 與程序環境變數覆寫）
     ├── db.py                   # Thread-safe PG pool／Mongo client 與 shutdown
-    ├── deps.py                 # get_repo() 與三層身分／所有權依賴（OptionalUser、CurrentUser、CurrentBroadcaster、ensure_self_user、ensure_self_broadcaster）
+    ├── deps.py                 # get_repo() 與三層身分／Admin 唯讀檢視依賴（OptionalUser、CurrentUser、CurrentBroadcaster、CurrentAdmin、CurrentBroadcasterOrAdmin、ensure_self_user、ensure_self_broadcaster、ensure_broadcaster_read_access）
     ├── schemas.py              # 請求／回應型別與 OpenAPI 規格
     ├── repositories/
     │   ├── base.py             # Repository Protocol 與領域錯誤
@@ -19,6 +19,7 @@ backend/
     │   └── db_repo.py          # Native SQL、Mongo aggregation、交易與 row lock
     └── routers/
         ├── auth.py             # Twitch OAuth 2.0 登入與 signed HttpOnly cookie session
+        ├── admin.py            # Admin 專屬端點（GET /api/admin/broadcasters）
         ├── users.py
         ├── dashboard.py
         ├── messages.py
@@ -71,6 +72,8 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | `TWITCH_WEBHOOK_SECRET` | EventSub Webhook HMAC-SHA256 驗證金鑰；只要設定 `TWITCH_WEBHOOK_SECRET`、`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET` 或 `PUBLIC_BASE_URL` 任一項，即自動強制驗證 EventSub HMAC-SHA256 簽章（未手動指定時自動退回使用由 `AUTH_SECRET` 衍生之金鑰） |
 | `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰；正式環境務必設為高強度隨機字串） |
 | `TOKEN_ENCRYPTION_KEY` | 空字串；加密儲存於 `broadcaster_oauth_token` 之 Twitch `access_token`／`refresh_token` 的 Fernet 金鑰（接受標準 32-byte urlsafe base64 Fernet key 或任意高強度密語；未設定時自動由 `AUTH_SECRET` 透過 SHA-256 衍生） |
+| `ADMIN_TWITCH_LOGINS` | 空字串；逗號分隔之站台管理員 Twitch 帳號 login 白名單（不分大小寫），符合者 `GET /api/auth/me` 回傳 `is_admin: true` 並解鎖 Admin 唯讀檢視介面 |
+| `ADMIN_USER_IDS` | 空字串；逗號分隔之站台管理員 Twitch `user_id` 白名單，與 `ADMIN_TWITCH_LOGINS` 採聯集判定 |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`；攜帶 Cookie 憑證的跨來源請求必須明確指定允許 Origin，若設為萬用字元 `*` 則自動停用 `allow_credentials`） |
 
 ### 單容器 SPA 靜態檔案託管與 Railway 部署
@@ -127,7 +130,8 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | 方法 | 路徑 | 功能／主要參數 |
 |---|---|---|
 | GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
-| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured}`；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
+| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured, is_admin}`；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
+| GET | `/admin/broadcasters` | Admin 白名單專屬（`401`/`403`）；列出所有已授權實況主、OAuth Token 健康狀態、缺漏 Scopes 與事件／場次統計；Admin 並可唯讀跨頻道存取所有實況主 GET 端點（寫入端點仍嚴格限定本人） |
 | GET | `/auth/twitch/login` | Tier 2 基本登入：設定 `tw_oauth_state`（`intent=login`）並 `302` 導向 Twitch OAuth（使用 `TWITCH_LOGIN_SCOPES`，預設空字串） |
 | GET | `/auth/twitch/authorize-broadcaster` | Tier 3 實況主授權：須已登入（否則導向 `?auth_error=login_required`），設定 `tw_oauth_state`（`intent=broadcaster_authorize`），固定帶入 `force_verify=true` 並請求 `TWITCH_BROADCASTER_SCOPES` |
 | GET | `/auth/twitch/callback` | 交換 code（取得 `access_token`、`refresh_token`、`expires_in`、`scope`）、查詢 Helix 使用者、簽發簽章 `HttpOnly` `tw_session` Cookie：`login` 保留既有 `is_broadcaster`（新使用者 `FALSE`）；`broadcaster_authorize` 設 `is_broadcaster = TRUE`、將 Fernet 加密後之 access/refresh token 與 `granted_scopes` 寫入 `broadcaster_oauth_token`（供 v2 背景排程自動換發），並於 HTTPS 自動註冊 9 類 EventSub 訂閱 |
