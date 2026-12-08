@@ -1,4 +1,8 @@
 <script setup>
+import { useI18n } from '../composables/useI18n'
+
+const { t } = useI18n()
+
 defineProps({
   title: { type: String, required: true },
   value: { type: [Number, String], required: true },
@@ -19,7 +23,7 @@ function formatVal(val) {
       {{ formatVal(value) }}
     </div>
     <div v-if="changePct !== null && changePct !== undefined" class="text-xs font-medium" :class="changePct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-      {{ changePct >= 0 ? `+${changePct.toFixed(1)}%` : `${changePct.toFixed(1)}%` }} vs previous period
+      {{ changePct >= 0 ? `+${changePct.toFixed(1)}%` : `${changePct.toFixed(1)}%` }} {{ t('components.statCard.vsPreviousPeriod') }}
     </div>
     <div v-else-if="subtitle" class="text-xs text-zinc-500">
       {{ subtitle }}

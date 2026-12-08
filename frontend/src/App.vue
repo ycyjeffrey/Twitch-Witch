@@ -3,6 +3,7 @@ import { onMounted, computed } from 'vue'
 import { Shield, ArrowLeft, Eye } from 'lucide-vue-next'
 import { api } from './api'
 import { useSession } from './composables/useSession'
+import { useI18n } from './composables/useI18n'
 import SidebarNav from './components/SidebarNav.vue'
 
 import AdminOverviewView from './views/AdminOverviewView.vue'
@@ -29,6 +30,8 @@ const {
   resolvePageForRole,
   resolveRoleForAuth,
 } = useSession()
+
+const { t } = useI18n()
 
 const views = {
   admin: AdminOverviewView,
@@ -93,10 +96,10 @@ onMounted(loadIdentities)
           <div class="flex flex-wrap items-center gap-2.5 min-w-0">
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-semibold">
               <Shield class="w-3.5 h-3.5" />
-              Admin Inspection
+              {{ t('app.adminInspection') }}
             </span>
             <span class="text-sm text-zinc-200 truncate">
-              Viewing
+              {{ t('app.viewing') }}
               <strong class="text-white">
                 {{ activeBroadcaster?.user_name || activeBroadcaster?.user_login || state.broadcasterId }}
               </strong>
@@ -108,14 +111,14 @@ onMounted(loadIdentities)
               v-if="isAdminInspectingOther"
               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-amber-200"
             >
-              <Eye class="w-3 h-3" /> Read-Only
+              <Eye class="w-3 h-3" /> {{ t('app.readOnly') }}
             </span>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
             <select
               :value="state.broadcasterId"
-              aria-label="Switch inspected broadcaster"
+              :aria-label="t('app.switchBroadcasterAria')"
               class="bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-amber-400 cursor-pointer"
               @change="handleQuickSwitchBroadcaster"
             >
@@ -130,7 +133,7 @@ onMounted(loadIdentities)
               @click="exitAdminInspection"
             >
               <ArrowLeft class="w-3.5 h-3.5" />
-              <span>All Broadcasters</span>
+              <span>{{ t('app.allBroadcasters') }}</span>
             </button>
           </div>
         </div>
@@ -138,18 +141,18 @@ onMounted(loadIdentities)
         <component v-if="sessionReady" :is="currentViewComponent" :key="identityKey" />
         <section v-else class="rounded-xl border border-zinc-800 bg-[#13131A] p-6" aria-live="polite">
           <p v-if="state.identityStatus === 'idle' || state.identityStatus === 'loading'" role="status">
-            Loading identities…
+            {{ t('app.loadingIdentities') }}
           </p>
           <template v-else>
             <p role="alert" class="text-rose-200">
-              {{ state.identityError || 'Please select a valid channel and user before loading page data.' }}
+              {{ state.identityError || t('app.selectIdentityFallback') }}
             </p>
             <button
               type="button"
-              class="mt-4 rounded-lg bg-[#9146FF] px-4 py-2 text-sm font-medium"
+              class="mt-4 rounded-lg bg-[#9146FF] px-4 py-2 text-sm font-medium cursor-pointer"
               @click="loadIdentities"
             >
-              Retry
+              {{ t('common.retry') }}
             </button>
           </template>
         </section>

@@ -22,15 +22,19 @@ frontend/src/
 ├── App.vue                         # 左側導覽列 + 右側動態主畫面 + 全局通知 Toast
 ├── composables/
 │   ├── useSession.js               # 共用狀態（Twitch OAuth 登入狀態、角色選單邊界與自動跳轉、當前頻道／使用者、頁面搜尋草稿保留、跨分頁 Sync）
+│   ├── useI18n.js                  # 零依賴 Vue 3 雙語切換（en / zh-TW，持久化於 localStorage['tw_locale'] 並同步 html lang）
 │   ├── useSearchPagination.js      # 通用搜尋分頁、競態防護與錯誤重試狀態管理
 │   └── useCollectionActions.js     # 書籤收藏／取消收藏同步工具（同步更新清單與對話樹節點）
+├── i18n/
+│   ├── en.js                       # 英文介面語系字典（328 組鍵值）
+│   └── zhTW.js                     # 繁體中文介面語系字典（與 en.js 1:1 完整對應）
 ├── utils/
 │   └── time.js                     # 統一 UTC+8（Asia/Taipei）日期時間格式化工具（供所有頁面與對話樹共用）
 ├── api/
 │   ├── index.js                    # 統一 API 呼叫介面（支援 mock / http 無縫切換）
 │   └── mockData.js                 # 前端獨立開發與展示用互動式假資料
 ├── components/
-│   ├── SidebarNav.vue              # 依三層權限（Guest / User / Broadcaster）過濾之側邊欄導覽 + 唯讀帳號身分卡（無「Active Channel」或「Viewing As」冒用下拉選單）+ Broadcaster 授權後解鎖之角色視角切換器 + 底部 Login with Twitch／Authorize Broadcaster／Sync EventSub／Revoke Broadcaster／Revoke All & Disconnect／Logout／Manage on Twitch 控制區塊（已移除前端 EventSub 模擬器）
+│   ├── SidebarNav.vue              # 頂部品牌列含醒目中／英雙語切換鈕（Globe + 中文/EN）+ 依三層權限（Guest / User / Broadcaster）與 Admin 過濾之側邊欄導覽 + 唯讀帳號身分卡 + 角色視角切換器 + 底部 Twitch OAuth／EventSub 控制區塊
 │   ├── StatCard.vue                # KPI 統計卡片（含漲跌幅百分比）
 │   ├── EventBadge.vue              # 事件類型標籤（Follow / Sub / Bits / Gift Subs / Reply）
 │   ├── DateFilterInput.vue         # 深色主題日期篩選元件（支援原生鍵盤區段輸入、行事曆彈窗觸發與一鍵清除）

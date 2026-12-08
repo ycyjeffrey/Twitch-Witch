@@ -3,10 +3,12 @@ import { ref, watch, onMounted, toRefs } from 'vue'
 import { Plus, Trash2, Pause, Play, ExternalLink } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import { formatUtc8Date } from '../utils/time'
 import UserLookupInput from '../components/UserLookupInput.vue'
 
 const { state, navigate, notify, usePageDraft } = useSession()
+const { t } = useI18n()
 
 const { newKeyword, scopeBroadcasterId, selectedBroadcaster } = toRefs(usePageDraft('keywords', {
   newKeyword: '',
@@ -36,23 +38,29 @@ async function addKeyword() {
       keyword: kw,
     })
     newKeyword.value = ''
-    notify(`Tracking keyword "${kw}"`, 'success')
+    notify(t('keywords.toastTracking', { keyword: kw }), 'success')
     await load()
   } catch (err) {
-    notify(err.message || 'Failed to add keyword', 'error')
+    notify(err.message || t('keywords.toastAddFailed'), 'error')
   }
 }
 
 async function toggleStatus(item) {
   const next = item.status === 'active' ? 'paused' : 'active'
   await api.updateKeyword(item.keyword_id, { user_id: state.viewerUserId, status: next })
-  notify(`Keyword "${item.keyword}" ${next}`, 'info')
+  notify(
+    t('keywords.toastStatusChanged', {
+      keyword: item.keyword,
+      status: next === 'active' ? t('keywords.toastStatusActive') : t('keywords.toastStatusPaused'),
+    }),
+    'info',
+  )
   await load()
 }
 
 async function removeKw(item) {
   await api.deleteKeyword(item.keyword_id, { user_id: state.viewerUserId })
-  notify(`Removed keyword "${item.keyword}"`, 'info')
+  notify(t('keywords.toastRemoved', { keyword: item.keyword }), 'info')
   await load()
 }
 
@@ -66,27 +74,27 @@ watch(() => [state.viewerUserId, state.refreshTick], load)
 onMounted(load)
 
 function formatDate(iso) {
-  return formatUtc8Date(iso, 'Unknown')
+  return formatUtc8Date(iso, t('common.unknown'))
 }
 </script>
 
 <template>
   <div class="space-y-6">
     <div>
-      <h1 class="text-3xl font-bold text-white">Keyword Tracking</h1>
-      <p class="text-sm text-zinc-400 mt-1">Track specific keywords across Twitch chat archives ({{ state.viewerUserId.replace('u_', '') }})</p>
+      <h1 class="text-3xl font-bold text-white">{{ t('keywords.title') }}</h1>
+      <p class="text-sm text-zinc-400 mt-1">{{ t('keywords.subtitle', { user: state.viewerUserId.replace('u_', '') }) }}</p>
     </div>
 
     <!-- Add Keyword Form (Figma Page 15) -->
     <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="addKeyword">
-      <h2 class="text-lg font-bold text-white">Add Tracked Keyword</h2>
+      <h2 class="text-lg font-bold text-white">{{ t('keywords.addSectionTitle') }}</h2>
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
         <div class="md:col-span-6">
-          <label class="block text-xs text-zinc-400 mb-1.5">Keyword</label>
+          <label class="block text-xs text-zinc-400 mb-1.5">{{ t('keywords.keywordLabel') }}</label>
           <input
             v-model="newKeyword"
             type="text"
-            placeholder="e.g. clutch, giveaway, GG..."
+            :placeholder="t('keywords.keywordPlaceholder')"
             class="w-full bg-[#13131A] border border-zinc-700/80 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#9146FF]"
           />
         </div>
@@ -96,9 +104,9 @@ function formatDate(iso) {
             id="keyword-scope-broadcaster"
             v-model="scopeBroadcasterId"
             v-model:selected-user="selectedBroadcaster"
-            label="Channel Scope (Optional)"
+            :label="t('keywords.scopeLabel')"
             scope="broadcaster"
-            placeholder="All broadcasters (or search channel...)"
+            :placeholder="t('keywords.scopePlaceholder')"
           />
         </div>
 
@@ -107,7 +115,7 @@ function formatDate(iso) {
             type="submit"
             class="w-full py-2.5 px-4 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] font-semibold text-sm text-white transition flex items-center justify-center gap-1.5"
           >
-            <Plus class="w-4 h-4" /> Add
+            <Plus class="w-4 h-4" /> {{ t('common.add') }}
           </button>
         </div>
       </div>
@@ -116,12 +124,12 @@ function formatDate(iso) {
     <!-- Tracked Keywords List -->
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-lg font-bold text-white">Active & Paused Keywords</h2>
-        <span class="text-sm text-zinc-400">{{ data.items.length }} keywords</span>
+        <h2 class="text-lg font-bold text-white">{{ t('keywords.listTitle') }}</h2>
+        <span class="text-sm text-zinc-400">{{ t('keywords.keywordsCount', { count: data.items.length }) }}</span>
       </div>
 
       <div v-if="data.items.length === 0" class="text-sm text-zinc-400 py-8 text-center">
-        No tracked keywords yet. Add one above to monitor chat mentions!
+        {{ t('keywords.empty') }}
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -142,17 +150,17 @@ function formatDate(iso) {
                       : 'bg-zinc-600/20 text-zinc-300 border-zinc-500/30'
                   "
                 >
-                  {{ kw.status === 'active' ? 'Active' : 'Paused' }}
+                  {{ kw.status === 'active' ? t('keywords.statusActive') : t('keywords.statusPaused') }}
                 </span>
               </div>
               <p class="text-xs text-zinc-400 mt-1">
-                Scope: <strong class="text-zinc-200">{{ kw.broadcaster_id ? kw.broadcaster_name : 'All Broadcasters' }}</strong> · Added {{ formatDate(kw.created_at) }}
+                {{ t('keywords.scopePrefix') }} <strong class="text-zinc-200">{{ kw.broadcaster_id ? kw.broadcaster_name : t('keywords.allBroadcasters') }}</strong> · {{ t('keywords.addedOn', { date: formatDate(kw.created_at) }) }}
               </p>
             </div>
 
             <div class="text-right">
               <div class="text-2xl font-bold text-[#A970FF]">{{ kw.match_count }}</div>
-              <div class="text-[11px] text-zinc-400">matched msgs</div>
+              <div class="text-[11px] text-zinc-400">{{ t('keywords.matchedMsgs') }}</div>
             </div>
           </div>
 
@@ -162,7 +170,7 @@ function formatDate(iso) {
               class="text-xs font-semibold text-[#A970FF] hover:underline flex items-center gap-1"
               @click="jumpToMessages(kw)"
             >
-              View Matches <ExternalLink class="w-3.5 h-3.5" />
+              {{ t('keywords.viewMatches') }} <ExternalLink class="w-3.5 h-3.5" />
             </button>
 
             <div class="flex items-center gap-2">
@@ -173,12 +181,12 @@ function formatDate(iso) {
               >
                 <Pause v-if="kw.status === 'active'" class="w-3.5 h-3.5" />
                 <Play v-else class="w-3.5 h-3.5" />
-                {{ kw.status === 'active' ? 'Pause' : 'Resume' }}
+                {{ kw.status === 'active' ? t('keywords.pause') : t('keywords.resume') }}
               </button>
               <button
                 type="button"
                 class="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-800 transition"
-                title="Delete keyword"
+                :title="t('keywords.deleteTitle')"
                 @click="removeKw(kw)"
               >
                 <Trash2 class="w-4 h-4" />

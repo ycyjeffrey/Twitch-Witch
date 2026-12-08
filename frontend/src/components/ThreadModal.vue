@@ -2,6 +2,9 @@
 import { X, Bookmark } from 'lucide-vue-next'
 import EventBadge from './EventBadge.vue'
 import { formatUtc8DateTime as formatTime } from '../utils/time'
+import { useI18n } from '../composables/useI18n'
+
+const { t } = useI18n()
 
 defineProps({
   open: { type: Boolean, default: false },
@@ -21,12 +24,13 @@ const emit = defineEmits(['close', 'toggle-collect'])
     <div class="w-full max-w-xl bg-[#1C1C24] border border-zinc-700/80 rounded-2xl shadow-2xl overflow-hidden">
       <div class="px-6 py-4 border-b border-zinc-800 flex items-center justify-between">
         <div>
-          <h3 class="text-lg font-bold text-white">Message Thread</h3>
-          <p class="text-xs text-zinc-400">Recursive conversation context (WITH RECURSIVE)</p>
+          <h3 class="text-lg font-bold text-white">{{ t('components.threadModal.title') }}</h3>
+          <p class="text-xs text-zinc-400">{{ t('components.threadModal.subtitle') }}</p>
         </div>
         <button
           type="button"
-          class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition"
+          :aria-label="t('common.close')"
+          class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
           @click="emit('close')"
         >
           <X class="w-5 h-5" />
@@ -35,7 +39,7 @@ const emit = defineEmits(['close', 'toggle-collect'])
 
       <div class="p-6 max-h-[70vh] overflow-y-auto space-y-3">
         <div v-if="!thread.nodes || thread.nodes.length === 0" class="text-sm text-zinc-400 text-center py-6">
-          No thread messages found.
+          {{ t('components.threadModal.empty') }}
         </div>
 
         <div
@@ -59,9 +63,9 @@ const emit = defineEmits(['close', 'toggle-collect'])
               <button
                 v-if="showBookmark"
                 type="button"
-                class="p-1 rounded hover:bg-zinc-700/60 transition"
+                class="p-1 rounded hover:bg-zinc-700/60 transition cursor-pointer"
                 :class="node.is_collected ? 'text-[#A970FF]' : 'text-zinc-400'"
-                title="Toggle bookmark"
+                :title="t('components.threadModal.toggleBookmark')"
                 @click="emit('toggle-collect', node)"
               >
                 <Bookmark class="w-4 h-4" :fill="node.is_collected ? 'currentColor' : 'none'" />
@@ -69,7 +73,7 @@ const emit = defineEmits(['close', 'toggle-collect'])
             </div>
           </div>
           <p class="text-sm text-zinc-100 leading-relaxed">{{ node.message }}</p>
-          <div class="mt-2 text-xs text-zinc-500">Channel: {{ node.broadcaster_name }}</div>
+          <div class="mt-2 text-xs text-zinc-500">{{ t('common.channelPrefix', { name: node.broadcaster_name }) }}</div>
         </div>
       </div>
     </div>
