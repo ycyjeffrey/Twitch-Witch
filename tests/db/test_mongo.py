@@ -11,9 +11,15 @@ from db.mongo_queries import (
 
 def test_mongo_init_is_idempotent_and_matches_seeded_indexes(mongo, seeded_mongo):
     init_mongo(mongo)
-    assert set(mongo.list_collection_names()) == {"search_logs", "thread_view_logs"}
+    assert set(mongo.list_collection_names()) == {
+        "search_logs",
+        "thread_view_logs",
+        "follower_snapshot_meta",
+        "follower_snapshot_buckets",
+    }
     for name, indexes in INDEXES.items():
-        for index_name, keys in indexes:
+        for spec in indexes:
+            index_name, keys = spec[0], spec[1]
             assert mongo[name].index_information()[index_name]["key"] == keys
             assert seeded_mongo[name].index_information()[index_name]["key"] == keys
 

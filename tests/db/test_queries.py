@@ -44,10 +44,10 @@ def test_q2_focal_leaf_finds_root_and_sibling_branch(sample, queries):
 def test_q3_role_scope_anonymous_and_aggregate_totals(sample, queries):
     params = {**search_params(), "role": "viewer", "event_type": None, "query": None}
     rows = sample.execute(queries["Q3"], params).fetchall()
-    assert {r["event_id"] for r in rows} == {"t_cheer", "t_gift", "t_unfollow"}
+    assert {r["event_id"] for r in rows} == {"t_cheer", "t_gift"}
     assert rows[0]["total_bits"] == 200 and rows[0]["total_gifted_subs"] == 4
     rows = sample.execute(queries["Q3"], {**params, "role": "broadcaster"}).fetchall()
-    assert len(rows) == 7
+    assert len(rows) == 6
     assert rows[0]["total_bits"] == 700
     assert rows[0]["total_subscriptions"] == 1
     assert next(r for r in rows if r["event_id"] == "t_anon")["is_anonymous"] is True
@@ -90,11 +90,11 @@ def test_q6_daily_dashboard_zero_fill_and_no_double_counting(sample, queries):
         "broadcaster_id": "t_channel", "start_date": BASE.replace(hour=0),
         "end_date": BASE.replace(hour=0) + timedelta(days=2),
     }).fetchone()
-    assert row["total_events"] == 13
+    assert row["total_events"] == 12
     assert row["messages"] == 5 and row["total_subscriptions"] == 1
     assert row["new_follows"] == row["unfollows"] == 1 and row["net_follows"] == 0
     assert row["total_bits"] == 1700
-    assert [d["count"] for d in row["event_activity"]] == [13, 0]
+    assert [d["count"] for d in row["event_activity"]] == [12, 0]
     assert row["change_pct"] is None
     assert len(row["follower_changes"]) == 2
 

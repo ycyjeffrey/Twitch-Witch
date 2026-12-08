@@ -41,18 +41,18 @@ frontend/src/
 │   ├── SearchPagination.vue        # 上下雙端同步分頁導覽列與錯誤重試提示元件（支援 position="top" | "bottom"）
 │   ├── UserLookupInput.vue         # 隱私優先之使用者自動完成搜尋輸入框（250ms 防抖、支援中英文 login／display_name、圓形頭貼與 Display Name (@login) 清單，取代暴露完整名單之 <select>）
 │   ├── ThreadModal.vue             # 對話樹彈窗（視覺化 WITH RECURSIVE 多層縮排對話串；已登入 Viewer 角色顯示書籤收藏鈕）
-│   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜
+│   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜（讀取每日同步產生之 follower_daily_change；退追／unfollow 資訊統一於此呈現，不列入即時事件篩選器）
 └── views/
-    ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、依事件類型切換之每日趨勢折線圖、最新事件動態
+    ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、依事件類型切換之每日趨勢折線圖（涵蓋 6 類即時事件，不含 unfollow）、最新事件動態
     ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹；Broadcaster／Chatter 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
-    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與統計；Broadcaster／Event Initiator 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
+    ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與統計；事件類型篩選僅包含即時事件（不含 unfollow，退追紀錄見 Analytics 的 FollowerChangesDrawer）；Broadcaster／Event Initiator 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
     ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 本人書籤收藏夾（依類型分頁篩選、排序、軟移除）
     ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
     ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道（Admin 唯讀檢視模式可切換任意已授權頻道）
-    │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜
+    │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜（FollowerChangesDrawer 顯示每日新增／退追明細）
     │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜（NoSQL 相關卡片暫不在前端顯示）
     ├── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／編輯／刪除）、場次與 Tag 多對多標記及依標籤篩選場次；Admin 檢視他人頻道時自動切換唯讀模式並隱藏寫入控制項
-    └── AdminOverviewView.vue       # [Admin 專屬] 僅於 `is_admin = true` 時顯示；呈現全站已授權實況主目錄、OAuth Token 健康狀態（Active / Missing / Needs Re-auth / Revoked）、缺漏 Scopes、事件／場次統計與一鍵 Inspect Channel 進入實況主 5 大分頁唯讀檢視（搭配 App.vue 頂部 Admin Inspection Banner 快速切換頻道）
+    └── AdminOverviewView.vue       # [Admin 專屬] 僅於 `is_admin = true` 時顯示；呈現全站已授權實況主目錄、OAuth Token 健康狀態（Active / Missing / Needs Re-auth / Revoked）、缺漏 Scopes、事件／場次統計、手動觸發每日追隨者同步（Sync Followers，支援全站或單一實況主呼叫 POST /api/admin/sync-followers），以及一鍵 Inspect Channel 進入實況主 5 大分頁唯讀檢視（搭配 App.vue 頂部 Admin Inspection Banner 快速切換頻道）
 ```
 
 ### 2.1 三層權限控管、嚴格身分隔離與權限邊界（Guest / User / Broadcaster）
@@ -72,7 +72,7 @@ frontend/src/
   - **Viewer (User) 視角（預設首頁：`Message Search`）**：唯讀顯示 `Your Account: <user_name>`（不可冒用其他使用者），顯示 `Message Search`（跨頻道查詢）、`Event Search`（本人發起事件）、`Collections`、`Keyword Tracking` 與書籤收藏按鈕。
 - **Admin 角色（站台管理員，`is_admin = true`）**：
   - 僅當後端 `GET /api/auth/me` 回傳 `is_admin: true`（由環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 控管）時，側邊欄角色切換器才會顯示 `Admin` 選項（即使該管理員尚未授權為實況主亦可使用）。
-  - **Admin Overview（`AdminOverviewView.vue`）**：顯示全站已授權實況主總數、OAuth Token 健康狀態分佈、分開統計之 **Events Indexed**（非聊天事件）與 **Messages Indexed**（聊天訊息）、搜尋與健康狀態篩選器，以及可一鍵點擊 **Inspect** 進入任一實況主工作區的目錄表格。
+  - **Admin Overview（`AdminOverviewView.vue`）**：顯示全站已授權實況主總數、OAuth Token 健康狀態分佈、分開統計之 **Events Indexed**（非聊天事件）與 **Messages Indexed**（聊天訊息）、搜尋與健康狀態篩選器、頂部與單列 **Sync Followers** 按鈕（呼叫 `POST /api/admin/sync-followers` 手動觸發全站或單一實況主之每日追隨者同步並以 Toast 回報結果），以及可一鍵點擊 **Inspect** 進入任一實況主工作區的目錄表格。
   - **Admin Inspection Mode（唯讀檢視）**：點選 **Inspect** 後，`App.vue` 頂部顯示琥珀色 **Admin Inspection Banner**（附帶快速切換其他實況主的下拉選單與 **Back to All Broadcasters** 按鈕），側邊欄展開該實況主之 5 個分頁（`Dashboard`、`Message Search`、`Event Search`、`Analytics`、`Stream Management`）；其中 `StreamManagementView.vue` 於檢視他人頻道時自動隱藏 Tag 新增／刪除與場次標籤變更按鈕，並與後端 `403` 寫入保護雙重確保唯讀安全。
 - **完整撤銷、登出與切換角色自動導向**：
   - 點擊 **Revoke Broadcaster**（`POST /api/auth/broadcaster/revoke`）：後端呼叫 Twitch `POST https://id.twitch.tv/oauth2/revoke` 撤銷實況主 OAuth Token、刪除 EventSub 訂閱並將 `is_broadcaster` 設回 `FALSE`，保留基本登入退回 Tier 2 User 層級（若原本停留在實況主頁面則自動導回 `Message Search`）。

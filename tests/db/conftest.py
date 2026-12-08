@@ -131,9 +131,19 @@ def sample(pg):
     add_event(pg, "t_sub", "sub", actor="t_bob", minute=12, tier="1000", cumulative_months=3)
     add_event(pg, "t_gift", "gifting_sub", minute=13, tier="1000", total=4)
     add_event(pg, "t_follow", "follow", actor="t_bob", minute=14, followed_at=BASE + timedelta(minutes=14))
-    add_event(pg, "t_unfollow", "unfollow", minute=16, unfollowed_at=BASE + timedelta(minutes=16))
     add_event(pg, "t_sub_end", "sub_end", actor="t_bob", minute=17, tier="1000",
               ended_at=BASE + timedelta(minutes=17))
+    pg.execute(
+        """INSERT INTO follower_daily_change
+           (broadcaster_id, sync_date, follower_user_id, change_type, followed_at, detected_at)
+           VALUES
+           ('t_channel', %s, 't_bob', 'followed', %s, %s),
+           ('t_channel', %s, 't_alice', 'unfollowed', NULL, %s)""",
+        (
+            BASE.date(), BASE + timedelta(minutes=14), BASE + timedelta(minutes=15),
+            BASE.date(), BASE + timedelta(minutes=16),
+        ),
+    )
     add_event(pg, "t_boundary", "cheer", stream=None, minute=60, bits=1000)
     add_event(pg, "t_other_msg", "message", channel="t_other", stream=None, message="GG other")
     for user, event_id, status in (

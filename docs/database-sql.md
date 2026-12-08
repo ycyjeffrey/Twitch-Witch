@@ -2,7 +2,7 @@
 
 ## 1. 範圍與規格優先順序
 
-本文件說明 PostgreSQL 16 的 **15 張正規化資料表**、完整性觸發器、獨立效能索引、MongoDB 7 行為紀錄、可重複種子資料，以及 Q1–Q10 的可執行查詢與整合測試。本專案已於根目錄整合 `docker-compose.yml`，可直接啟動 PostgreSQL 16 與 MongoDB 7。
+本文件說明 PostgreSQL 16 的 **17 張正規化資料表**、完整性觸發器、獨立效能索引、MongoDB 7 行為紀錄與追隨者版本化快照桶、可重複種子資料，以及 Q1–Q10 的可執行查詢與整合測試。本專案已於根目錄整合 `docker-compose.yml`，可直接啟動 PostgreSQL 16 與 MongoDB 7。
 
 欄位與刪除規則以現行 `db/schema.sql` 的明確 DDL 要求為準，功能語意依 `docs/api-contract.md`，並參考原始 `data_dictionary.tex`、`EventSub-Webhook-Events.md`。原始資料字典的 `twitch_user`／`broadcaster` 在此合併為 `users`；數字型平台 ID 改為 `VARCHAR(64)`。使用者透過 Twitch OAuth 登入時，後端會透過 `upsert_twitch_user` 寫入或更新 `users`（填入 `profile_image_url` 並設 `is_broadcaster = TRUE`）；原始規格中其餘未實作的 VOD、Shared Chat、moderation 與事件來源欄位，不假裝已有保存。
 
@@ -15,7 +15,7 @@ API 邊界注意事項：
 - 資料庫不保存 `collection_status`、`vod_status`；不得將推定值當成來源資料。
 - `occurred_at`、`sub_end_event.ended_at` 在沒有來源精確時間時是專案採用的通知／觀測時間；`stream.ended_at` 亦不代表 Twitch 提供的精確下播時間。
 
-## 2. PostgreSQL：16 張資料表
+## 2. PostgreSQL：17 張資料表
 
 所有時間點使用 `TIMESTAMPTZ`，查詢／展示統一轉成 UTC ISO 8601。`users`、`tag`、`collects`、`broadcaster_oauth_token` 的 UPDATE 會由觸發器更新 `updated_at`；其餘預設時間僅在 INSERT 時產生。
 
@@ -26,17 +26,18 @@ API 邊界注意事項：
 | 3 | `stream` | `stream_id` → `users` | 標題、遊戲、開始／結束時間；結束不可早於開始；另有 `(stream_id,broadcaster_id)` 唯一鍵 |
 | 4 | `tag` | `tag_id` → `users` | 非空標籤名、說明及版本時間；同頻道名稱唯一；另有 `(tag_id,broadcaster_id)` 唯一鍵 |
 | 5 | `stream_tag` | `(stream_id,tag_id)` | 兩個含 `broadcaster_id` 的複合 FK，確保 M:N 標記不跨頻道 |
-| 6 | `event` | `event_id` → 頻道／發起者／場次／通知 | 七種事件 supertype；`user_id`、`stream_id`、通知可空；通知 ID 唯一 |
+| 6 | `event` | `event_id` → 頻道／發起者／場次／通知 | 六種事件 supertype（`message`, `follow`, `sub`, `sub_end`, `gifting_sub`, `cheer`）；`user_id`、`stream_id`、通知可空；通知 ID 唯一 |
 | 7 | `message_event` | `event_id` → `event` | 可空且唯一的 Twitch 聊天 UUID、非空文字、顏色；父訊息直接參照 `message_event(event_id)`，不可指向自己 |
 | 8 | `follow_event` | `event_id` → `event` | 必填 `followed_at`；允許同人重複追隨事件 |
-| 9 | `unfollow_event` | `event_id` → `event` | 必填 `unfollowed_at`，表示系統比對的觀測時間 |
-| 10 | `sub_event` | `event_id` → `event` | tier ∈ `1000/2000/3000`；是否受贈；累計及期間月數 ≥ 1，連續月數可空或 ≥ 0 |
-| 11 | `sub_end_event` | `event_id` → `event` | 合法 tier、必填到期觀測時間 |
-| 12 | `gifting_sub_event` | `event_id` → `event` | 本次份數 > 0，累計份數可空或 ≥ 本次；匿名旗標 |
-| 13 | `cheer_event` | `event_id` → `event` | Bits > 0、附帶文字可空字串、匿名旗標 |
-| 14 | `collects` | `(user_id,event_id)` | 收藏／更新時間，狀態為 `in_collection` 或 `removed` |
-| 15 | `tracked_keyword` | `keyword_id` → 使用者／可選頻道 | 非空關鍵字、active／paused；NULL 頻道代表全站 |
-| 16 | `broadcaster_oauth_token` | `broadcaster_id` → `users`（`ON DELETE CASCADE`） | 實況主 Fernet 加密之 `access_token_enc`、`refresh_token_enc`、`granted_scopes TEXT[]`、`expires_at` 與 `status`（`active`／`revoked`／`refresh_failed`），供 v2 背景排程自動換發 token（不需實況主手動重授權） |
+| 9 | `sub_event` | `event_id` → `event` | tier ∈ `1000/2000/3000`；是否受贈；累計及期間月數 ≥ 1，連續月數可空或 ≥ 0 |
+| 10 | `sub_end_event` | `event_id` → `event` | 合法 tier、必填到期觀測時間 |
+| 11 | `gifting_sub_event` | `event_id` → `event` | 本次份數 > 0，累計份數可空或 ≥ 本次；匿名旗標 |
+| 12 | `cheer_event` | `event_id` → `event` | Bits > 0、附帶文字可空字串、匿名旗標 |
+| 13 | `collects` | `(user_id,event_id)` | 收藏／更新時間，狀態為 `in_collection` 或 `removed` |
+| 14 | `tracked_keyword` | `keyword_id` → 使用者／可選頻道 | 非空關鍵字、active／paused；NULL 頻道代表全站 |
+| 15 | `broadcaster_oauth_token` | `broadcaster_id` → `users`（`ON DELETE CASCADE`） | 實況主 Fernet 加密之 `access_token_enc`、`refresh_token_enc`、`granted_scopes TEXT[]`、`expires_at` 與 `status`（`active`／`revoked`／`refresh_failed`），供 v2 背景排程自動換發 token（不需實況主手動重授權） |
+| 16 | `follower_sync_run` | `run_id`；`broadcaster_id` → `users`（`ON DELETE CASCADE`） | 每日追隨者同步作業執行紀錄（`sync_date`、`is_baseline`、`status` ∈ `running/completed/failed`、`follower_count`、`gained_count`、`lost_count`、`started_at`、`completed_at`、`error_message`） |
+| 17 | `follower_daily_change` | `(broadcaster_id, sync_date, follower_user_id, change_type)`；雙 FK → `users`（`ON DELETE CASCADE`） | 每日追隨快照差異明細（`change_type` ∈ `followed/unfollowed`、`followed_at`、`detected_at`）；複合主鍵配合 `ON CONFLICT DO NOTHING` 確保崩潰重試冪等不重複 |
 
 `tracked_keyword` 的唯一 expression index 為：
 
@@ -51,8 +52,8 @@ ON tracked_keyword (user_id, COALESCE(broadcaster_id, ''), lower(keyword));
 
 1. **Tag 與套用關聯分離**：`tag` 保存頻道自訂標籤，`stream_tag` 僅保存套用關係。兩組複合 FK 同時驗證場次及標籤的頻道。
 2. **訊息回覆 FK 修正**：直接參照 `message_event`，不能回覆 Cheer 等其他事件。觸發器拒絕跨頻道回覆、自指與可見的祖先循環；Q2 另有 path guard，避免異常循環讓遞迴不終止。
-3. **Subtype 與匿名檢查**：七張 subtype 的 INSERT／UPDATE 都檢查 supertype 的種類。一般 subtype 必須有發起者；Cheer／Gift 必須符合「匿名 ⇔ user_id 為 NULL」。
-4. **交易內完整事件**：延遲 constraint trigger 允許先插入 `event`、再插入正確 subtype，但禁止提交缺少 subtype 的事件，也禁止單獨刪除 subtype 而留下 supertype。七種互斥種類搭配 subtype 主鍵，確保每筆事件恰有一個正確 subtype。
+3. **Subtype 與匿名檢查**：六張 subtype 的 INSERT／UPDATE 都檢查 supertype 的種類。一般 subtype 必須有發起者；Cheer／Gift 必須符合「匿名 ⇔ user_id 為 NULL」。
+4. **交易內完整事件**：延遲 constraint trigger 允許先插入 `event`、再插入正確 subtype，但禁止提交缺少 subtype 的事件，也禁止單獨刪除 subtype 而留下 supertype。六種互斥種類搭配 subtype 主鍵，確保每筆事件恰有一個正確 subtype。
 5. **防止繞過子型驗證**：事件 ID、種類、頻道與發起者不允許事後任意更換；subtype ID 亦不可搬移。這可避免改寫父資料後破壞既有匿名／回覆關係。
 6. **收藏與標籤併行操作**：收藏以 `ON CONFLICT DO UPDATE` 取得 row lock，涵蓋第一次收藏的競爭；Tag 以 `expected_updated_at` 實作樂觀鎖。
 7. **不提供歷史事件硬刪除 API**：DDL 仍保留本次要求的 CASCADE／SET NULL 管理語意，不能將它當成一般使用者可操作的刪除權限。
@@ -74,7 +75,7 @@ COMMIT;
 - 刪除發起者會將歷史 `event.user_id` 設為 NULL，而不是刪除事件；刪除場次或 Webhook 紀錄，也只清空事件的對應 FK。
 - **原本非匿名但帳號已刪除**與**來源本來就匿名**不同：前者保留 subtype 的原匿名旗標，允許 FK 清理，不能從 `user_id IS NULL` 單獨推定來源匿名。此例外是指定 `ON DELETE SET NULL` 的必要結果；重新寫入 subtype 仍須通過其發起者規則，唯一維護例外是已刪除父訊息所觸發的純回覆 FK 清理。
 - 刪除父訊息時，直接子訊息的 `reply_to_event_id` 設為 NULL；刪除標籤只移除套用關聯，不刪除場次。
-- `unfollow` 不是官方 EventSub 事件，種子資料的該類事件沒有偽造通知 ID。
+- `unfollow` 不是官方 EventSub 事件，因此已自 `event` subtype 移除；每日新增與退追差異改由排程同步比對後寫入 `follower_daily_change`（並於 `follower_sync_run` 記錄執行狀態）。
 - Gift 份數、Bits 與 tier 不是金額。Gift 和受贈者 Subscribe 不可相加當作兩倍訂閱；`cumulative_total` 不可跨事件加總。
 - `sub_event` 的月數預設值是展示模型的起始值；分享續訂訊息不等於完整續費帳單。
 - `event.stream_id` 允許 NULL；事件可能在線下發生。場次配對與同頻道判定由接收端處理；只有 `stream_tag` 使用複合頻道 FK。
@@ -103,9 +104,9 @@ HTTP adapter 為符合既有 Mock 契約，另實作空頁總數、日期含尾�
 
 `uq_tag_broadcaster_lower_name` 是額外完整性保護，不是純效能索引；正式寫入 Tag 前應套用它，基準測試則使用不含大小寫碰撞的固定資料。腳本中的 `IF NOT EXISTS` 支援重複套用索引，但不會自動修改同名錯誤定義。
 
-## 4. MongoDB 行為紀錄
+## 4. MongoDB 行為紀錄與追隨者版本化快照（Versioned Bucket Pattern）
 
-MongoDB 不保存關聯式核心事件，只保存應用程式實際搜尋／點閱行為。`mongo_init.js` 使用目前選取的資料庫，建立兩個 collection 及索引；Python `init_mongo()` 使用相同設定。兩者可重複執行，不清空既有文件；目前不設定 TTL 或強制 JSON Schema validator。
+MongoDB 不保存關聯式核心事件，僅保存應用程式實際搜尋／點閱行為，以及每日追隨者全量比對用之版本化快照。`mongo_init.js` 使用目前選取的資料庫，建立四個 collection 及索引；Python `init_mongo()` 使用相同設定。兩者可重複執行，不清空既有文件；目前不設定 TTL 或強制 JSON Schema validator。
 
 ### `search_logs`
 
@@ -140,6 +141,39 @@ MongoDB 不保存關聯式核心事件，只保存應用程式實際搜尋／點
 ```
 
 索引：`(broadcaster_id, viewed_at DESC)`、`(root_event_id, viewed_at DESC)`、`(viewed_at DESC)`。
+
+### `follower_snapshot_meta`（Versioned Bucket Pattern 指標文件）
+
+```javascript
+{
+  _id: "u_shroud",                  // broadcaster_id
+  active_gen: 2,                    // 目前生效快照世代號（單一文件原子切換指標）
+  last_sync_date: "2026-11-05",     // 最近成功同步之 UTC 日期
+  total_followers: 12450,
+  updated_at: ISODate("2026-11-05T06:00:00Z")
+}
+```
+
+索引：`idx_follower_meta_sync_date`（`last_sync_date DESC`）。
+
+### `follower_snapshot_buckets`（Versioned Bucket Pattern 分桶資料）
+
+```javascript
+{
+  broadcaster_id: "u_shroud",
+  gen: 2,                           // 對應 active_gen 之世代號
+  bucket: 0,                        // 每桶最多 5,000 筆追隨者，避免觸及 MongoDB 16MB 單文件上限
+  followers: {
+    "u_viewer1": {
+      login: "viewer1",
+      display_name: "Viewer1",
+      followed_at: "2026-11-01T00:00:00Z"
+    }
+  }
+}
+```
+
+唯一索引：`uq_follower_bucket_broadcaster_gen_idx`（`(broadcaster_id, gen, bucket)`）。兩階段崩潰安全同步流程：先寫入 `gen = active_gen + 1` 新世代分桶 → 於單一 PostgreSQL ACID 交易寫入 `follower_daily_change`（`ON CONFLICT DO NOTHING`）與 `follower_sync_run` → 最後原子更新 `follower_snapshot_meta.active_gen` 並清除舊世代分桶。
 
 後端需寫入 BSON Date，而不是日期字串；thread 必須先透過 Q2 得到 canonical root。MongoDB 不提供跨 PostgreSQL 的 FK，寫入端須檢查事件／頻道存在並遵守存取權限。使用者行為不是觀看時長或同時在線人數。
 
@@ -260,7 +294,7 @@ hot_threads(database, start_date, end_date, broadcaster_id=None, limit=10)
 | 場次 | `st_101`、`st_102`、`st_103` |
 | 標籤 | `tag_1` Ranked、`tag_2` Collab、`tag_3` Community、`tag_4` Variety |
 | 回覆鏈 | `ev_msg_1 → ev_msg_2 → ev_msg_3 → ev_msg_4`；箭頭表示後者回覆前者 |
-| 其他事件 | 另一頻道訊息、Follow、Unfollow、Sub、Sub End、具名／匿名 Cheer 與 Gift |
+| 其他事件 | 另一頻道訊息、Follow、Sub、Sub End、具名／匿名 Cheer 與 Gift（另有 `follower_sync_run` 與 `follower_daily_change` 示範每日追隨差異資料） |
 | 收藏／追蹤 | 有效及 removed 收藏；頻道／全站及 active／paused 關鍵字 |
 | 合成資料 | 固定 random seed、120 位合成使用者、90 場歷史直播、七種事件及回覆 |
 
