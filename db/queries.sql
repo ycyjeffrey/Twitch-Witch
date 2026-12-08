@@ -153,11 +153,18 @@ WITH current_events AS (
     SELECT e.*, c.bits FROM event e LEFT JOIN cheer_event c USING (event_id)
     WHERE e.broadcaster_id = %(broadcaster_id)s
       AND e.occurred_at >= %(start_date)s AND e.occurred_at < %(end_date)s
+), current_follower_changes AS (
+    SELECT fdc.broadcaster_id, fdc.sync_date, fdc.follower_user_id,
+           fdc.change_type, fdc.followed_at, fdc.detected_at
+    FROM follower_daily_change fdc
+    WHERE fdc.broadcaster_id = %(broadcaster_id)s
+      AND fdc.sync_date >= (%(start_date)s::TIMESTAMPTZ AT TIME ZONE 'UTC')::DATE
+      AND fdc.sync_date < (%(end_date)s::TIMESTAMPTZ AT TIME ZONE 'UTC')::DATE
 ), totals AS (
     SELECT COUNT(*) AS total_events,
            COUNT(*) FILTER (WHERE event_type = 'message') AS messages,
            COUNT(*) FILTER (WHERE event_type = 'follow') AS new_follows,
-           COUNT(*) FILTER (WHERE event_type = 'unfollow') AS unfollows,
+           (SELECT COUNT(*) FROM current_follower_changes WHERE change_type = 'unfollowed') AS unfollows,
            COUNT(*) FILTER (WHERE event_type = 'sub') AS total_subscriptions,
            COALESCE(SUM(bits), 0) AS total_bits
     FROM current_events
@@ -184,9 +191,11 @@ SELECT t.*, t.new_follows - t.unfollows AS net_follows,
        COALESCE((SELECT jsonb_agg(to_jsonb(distribution) ORDER BY event_type)
                  FROM distribution), '[]'::JSONB) AS event_distribution,
        COALESCE((SELECT jsonb_agg(jsonb_build_object(
-           'event_id', event_id, 'user_id', user_id, 'event_type', event_type,
-           'occurred_at', occurred_at) ORDER BY occurred_at, event_id)
-           FROM current_events WHERE event_type IN ('follow', 'unfollow')), '[]'::JSONB) AS follower_changes
+           'broadcaster_id', broadcaster_id, 'sync_date', sync_date,
+           'user_id', follower_user_id, 'change_type', change_type,
+           'followed_at', followed_at, 'detected_at', detected_at)
+           ORDER BY sync_date, detected_at, follower_user_id, change_type)
+           FROM current_follower_changes), '[]'::JSONB) AS follower_changes
 FROM totals t CROSS JOIN previous p;
 
 -- name: Q7

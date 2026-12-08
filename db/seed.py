@@ -31,13 +31,19 @@ COLUMNS = {
     "event": ("event_id", "broadcaster_id", "user_id", "stream_id", "event_type", "occurred_at", "twitch_message_id"),
     "message_event": ("event_id", "message", "color", "reply_to_event_id", "twitch_chat_message_id"),
     "follow_event": ("event_id", "followed_at"),
-    "unfollow_event": ("event_id", "unfollowed_at"),
     "sub_event": ("event_id", "tier", "is_gift", "cumulative_months", "streak_months", "duration_months"),
     "sub_end_event": ("event_id", "tier", "ended_at"),
     "gifting_sub_event": ("event_id", "tier", "total", "cumulative_total", "is_anonymous"),
     "cheer_event": ("event_id", "bits", "message", "is_anonymous"),
     "collects": ("user_id", "event_id", "collected_at", "updated_at", "status"),
     "tracked_keyword": ("keyword_id", "user_id", "broadcaster_id", "keyword", "status", "created_at"),
+    "follower_sync_run": (
+        "run_id", "broadcaster_id", "sync_date", "is_baseline", "status",
+        "follower_count", "gained_count", "lost_count", "started_at", "completed_at", "error_message",
+    ),
+    "follower_daily_change": (
+        "broadcaster_id", "sync_date", "follower_user_id", "change_type", "followed_at", "detected_at",
+    ),
 }
 SUBSCRIPTIONS = {
     "message": "channel.chat.message", "follow": "channel.follow", "sub": "channel.subscribe",
@@ -70,11 +76,10 @@ def copy_rows(conn, table, rows):
 
 
 def append_event(data, event_id, broadcaster, actor, stream_id, kind, occurred_at, detail):
-    notification = None if kind == "unfollow" else f"wh_{event_id}"
-    if notification:
-        data["webhook_message"].append(
-            (notification, "notification", SUBSCRIPTIONS[kind], occurred_at, None)
-        )
+    notification = f"wh_{event_id}"
+    data["webhook_message"].append(
+        (notification, "notification", SUBSCRIPTIONS[kind], occurred_at, None)
+    )
     data["event"].append((event_id, broadcaster, actor, stream_id, kind, occurred_at, notification))
     data[f"{kind}_event"].append(
         (event_id, *detail, f"chat_{event_id}") if kind == "message" else (event_id, *detail)
@@ -117,7 +122,6 @@ def anchor_data():
                  BASE + timedelta(days=2, minutes=30), ("PogChamp community hype!", "#00FF7F", None))
     examples = [
         ("ev_follow_1", "follow", "u_viewer1", (BASE + timedelta(minutes=10),)),
-        ("ev_unfollow_1", "unfollow", "u_chatfan", (BASE + timedelta(minutes=55),)),
         ("ev_sub_1", "sub", "u_subking", ("1000", False, 6, 3, 1)),
         ("ev_sub_end_1", "sub_end", "u_nightowl", ("1000", BASE + timedelta(minutes=50))),
         ("ev_gift_1", "gifting_sub", "u_subking", ("1000", 5, 50, False)),
@@ -126,7 +130,7 @@ def anchor_data():
         ("ev_cheer_anon", "cheer", None, (500, "Anonymous hype!", True)),
     ]
     for i, (event_id, kind, actor, detail) in enumerate(examples):
-        occurred_at = detail[-1] if kind in ("follow", "unfollow", "sub_end") else BASE + timedelta(minutes=40 + i)
+        occurred_at = detail[-1] if kind in ("follow", "sub_end") else BASE + timedelta(minutes=40 + i)
         append_event(data, event_id, "u_shroud", actor, "st_101", kind, occurred_at, detail)
     for event_id, status in (
         ("ev_msg_1", "in_collection"), ("ev_msg_3", "in_collection"),
@@ -139,6 +143,39 @@ def anchor_data():
         ("PogChamp", "u_pokimane", "active"), ("hype", None, "paused"),
     ), 1):
         data["tracked_keyword"].append((f"kw_{i}", "u_viewer1", broadcaster, keyword, status, BASE))
+    day_minus_2 = (BASE - timedelta(days=2)).date()
+    day_minus_1 = (BASE - timedelta(days=1)).date()
+    day_0 = BASE.date()
+    sync_runs = (
+        ("fsr_shroud_0", "u_shroud", day_minus_2, True, "completed", 4, 0, 0,
+         BASE - timedelta(days=2), BASE - timedelta(days=2) + timedelta(seconds=12), None),
+        ("fsr_shroud_1", "u_shroud", day_minus_1, False, "completed", 5, 2, 1,
+         BASE - timedelta(days=1), BASE - timedelta(days=1) + timedelta(seconds=15), None),
+        ("fsr_shroud_2", "u_shroud", day_0, False, "completed", 5, 1, 1,
+         BASE, BASE + timedelta(seconds=14), None),
+        ("fsr_poki_0", "u_pokimane", day_minus_1, True, "completed", 3, 0, 0,
+         BASE - timedelta(days=1, minutes=5), BASE - timedelta(days=1, minutes=4), None),
+        ("fsr_poki_1", "u_pokimane", day_0, False, "completed", 3, 1, 1,
+         BASE + timedelta(minutes=5), BASE + timedelta(minutes=5, seconds=10), None),
+        ("fsr_xqc_0", "u_xqc", day_minus_1, True, "completed", 3, 0, 0,
+         BASE - timedelta(days=1, minutes=10), BASE - timedelta(days=1, minutes=9), None),
+        ("fsr_xqc_1", "u_xqc", day_0, False, "completed", 4, 2, 1,
+         BASE + timedelta(minutes=10), BASE + timedelta(minutes=10, seconds=11), None),
+    )
+    data["follower_sync_run"].extend(sync_runs)
+    daily_changes = (
+        ("u_shroud", day_minus_1, "u_viewer1", "followed", BASE - timedelta(days=1, hours=2), BASE - timedelta(days=1)),
+        ("u_shroud", day_minus_1, "u_gamer99", "followed", BASE - timedelta(days=1, hours=1), BASE - timedelta(days=1)),
+        ("u_shroud", day_minus_1, "u_nightowl", "unfollowed", BASE - timedelta(days=10), BASE - timedelta(days=1)),
+        ("u_shroud", day_0, "u_subking", "followed", BASE - timedelta(hours=3), BASE),
+        ("u_shroud", day_0, "u_chatfan", "unfollowed", BASE - timedelta(days=5), BASE),
+        ("u_pokimane", day_0, "u_viewer1", "followed", BASE - timedelta(hours=4), BASE + timedelta(minutes=5)),
+        ("u_pokimane", day_0, "u_gamer99", "unfollowed", BASE - timedelta(days=8), BASE + timedelta(minutes=5)),
+        ("u_xqc", day_0, "u_chatfan", "followed", BASE - timedelta(hours=2), BASE + timedelta(minutes=10)),
+        ("u_xqc", day_0, "u_nightowl", "followed", BASE - timedelta(hours=1), BASE + timedelta(minutes=10)),
+        ("u_xqc", day_0, "u_subking", "unfollowed", BASE - timedelta(days=12), BASE + timedelta(minutes=10)),
+    )
+    data["follower_daily_change"].extend(daily_changes)
     return data
 
 
@@ -162,7 +199,7 @@ def synthetic_dimensions():
 def synthetic_events(count):
     rng = random.Random(20261105)
     parents = {}
-    kinds = ["message"] * 14 + ["follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer"]
+    kinds = ["message"] * 14 + ["follow", "sub", "sub_end", "gifting_sub", "cheer"]
     for i in range(count):
         data = defaultdict(list)
         channel = rng.randrange(3)
@@ -178,7 +215,7 @@ def synthetic_events(count):
             detail = (f"{word}! Synthetic chat message {i}", "#9146FF",
                       parents.get(channel) if i % 5 == 0 else None)
             parents[channel] = event_id
-        elif kind in ("follow", "unfollow"):
+        elif kind == "follow":
             detail = (occurred_at,)
         elif kind == "sub":
             detail = (rng.choice(("1000", "2000", "3000")), i % 4 == 0, 1 + i % 24, i % 12, 1)

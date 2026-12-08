@@ -1,10 +1,12 @@
-"""Q10: reusable MongoDB 7 aggregation pipelines and initialization."""
+"""Q10 & follower sync: reusable MongoDB 7 aggregation pipelines, initialization, and versioned snapshot buckets."""
 
 from datetime import datetime
 
 from pymongo.database import Database
 from pymongo.errors import CollectionInvalid
 
+
+FOLLOWER_BUCKET_SIZE = 5000
 
 INDEXES = {
     "search_logs": [
@@ -16,6 +18,16 @@ INDEXES = {
         ("idx_thread_root_time", [("root_event_id", 1), ("viewed_at", -1)]),
         ("idx_thread_time", [("viewed_at", -1)]),
     ],
+    "follower_snapshot_meta": [
+        ("idx_follower_meta_sync_date", [("last_sync_date", -1)]),
+    ],
+    "follower_snapshot_buckets": [
+        (
+            "uq_follower_bucket_broadcaster_gen_idx",
+            [("broadcaster_id", 1), ("gen", 1), ("bucket", 1)],
+            {"unique": True},
+        ),
+    ],
 }
 
 
@@ -26,8 +38,20 @@ def init_mongo(database: Database) -> None:
             database.create_collection(collection)
         except CollectionInvalid:
             pass
-        for name, keys in indexes:
-            database[collection].create_index(keys, name=name)
+        for spec in indexes:
+            if len(spec) == 2:
+                name, keys = spec
+                options = {}
+            elif len(spec) == 3:
+                name, keys, raw_options = spec
+                options = (
+                    {"unique": raw_options}
+                    if isinstance(raw_options, bool)
+                    else dict(raw_options)
+                )
+            else:
+                raise ValueError(f"Invalid index specification for {collection}: {spec!r}")
+            database[collection].create_index(keys, name=name, **options)
 
 
 def _match(
@@ -114,3 +138,89 @@ def hot_threads(
     return list(database.thread_view_logs.aggregate(
         hot_threads_pipeline(start_date, end_date, broadcaster_id, limit)
     ))
+
+
+def get_follower_snapshot_meta(database: Database, broadcaster_id: str) -> dict | None:
+    """Return follower_snapshot_meta document for broadcaster_id, or None if never synced."""
+    return database.follower_snapshot_meta.find_one({"_id": broadcaster_id})
+
+
+def load_active_follower_snapshot(
+    database: Database, broadcaster_id: str,
+) -> tuple[dict | None, dict[str, dict]]:
+    """Load active generation metadata and merged follower map for broadcaster_id."""
+    meta = get_follower_snapshot_meta(database, broadcaster_id)
+    if meta is None:
+        return None, {}
+    followers_map: dict[str, dict] = {}
+    cursor = database.follower_snapshot_buckets.find(
+        {"broadcaster_id": broadcaster_id, "gen": meta["active_gen"]},
+        {"_id": 0, "followers": 1},
+    ).sort("bucket", 1)
+    for bucket_doc in cursor:
+        bucket_followers = bucket_doc.get("followers")
+        if isinstance(bucket_followers, dict):
+            followers_map.update(bucket_followers)
+    return meta, followers_map
+
+
+def stage_follower_snapshot(
+    database: Database,
+    broadcaster_id: str,
+    next_gen: int,
+    followers: dict[str, dict],
+    bucket_size: int = FOLLOWER_BUCKET_SIZE,
+) -> int:
+    """Clean stale buckets >= next_gen and write chunked follower buckets for next_gen."""
+    if isinstance(next_gen, bool) or not isinstance(next_gen, int) or next_gen < 1:
+        raise ValueError("next_gen must be a positive integer")
+    if isinstance(bucket_size, bool) or not isinstance(bucket_size, int) or bucket_size < 1:
+        raise ValueError("bucket_size must be a positive integer")
+    database.follower_snapshot_buckets.delete_many(
+        {"broadcaster_id": broadcaster_id, "gen": {"$gte": next_gen}}
+    )
+    if not followers:
+        return 0
+    items = list(followers.items())
+    docs = [
+        {
+            "broadcaster_id": broadcaster_id,
+            "gen": next_gen,
+            "bucket": idx,
+            "followers": dict(items[offset : offset + bucket_size]),
+        }
+        for idx, offset in enumerate(range(0, len(items), bucket_size))
+    ]
+    database.follower_snapshot_buckets.insert_many(docs, ordered=True)
+    return len(docs)
+
+
+def commit_follower_snapshot_meta(
+    database: Database,
+    broadcaster_id: str,
+    new_gen: int,
+    sync_date: str,
+    total_followers: int,
+    synced_at: datetime,
+) -> None:
+    """Atomically swap active_gen in follower_snapshot_meta, then delete older buckets."""
+    if isinstance(new_gen, bool) or not isinstance(new_gen, int) or new_gen < 1:
+        raise ValueError("new_gen must be a positive integer")
+    if isinstance(total_followers, bool) or not isinstance(total_followers, int) or total_followers < 0:
+        raise ValueError("total_followers must be a non-negative integer")
+    database.follower_snapshot_meta.update_one(
+        {"_id": broadcaster_id},
+        {
+            "$set": {
+                "active_gen": new_gen,
+                "last_sync_date": sync_date,
+                "total_followers": total_followers,
+                "updated_at": synced_at,
+            }
+        },
+        upsert=True,
+    )
+    database.follower_snapshot_buckets.delete_many(
+        {"broadcaster_id": broadcaster_id, "gen": {"$ne": new_gen}}
+    )
+
