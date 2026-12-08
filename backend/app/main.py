@@ -57,8 +57,8 @@ def health():
 
 
 for router in (
-    admin.router, auth.router, users.router, dashboard.router, messages.router, events.router, collections.router,
-    keywords.router, streams.router, analytics.router, webhooks.router,
+    admin.router, admin.cron_router, auth.router, users.router, dashboard.router, messages.router, events.router,
+    collections.router, keywords.router, streams.router, analytics.router, webhooks.router,
 ):
     app.include_router(router, prefix="/api")
 
