@@ -27,6 +27,29 @@ def instant(value: str | datetime) -> datetime:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
+TIER_LABELS = {"1000": "Tier 1", "2000": "Tier 2", "3000": "Tier 3"}
+
+
+def tier_label(code: str | None) -> str | None:
+    return TIER_LABELS.get(code) if code is not None else None
+
+
+def format_sub_summary(tier: str | None) -> str:
+    label = tier_label(tier)
+    return f"Subscribed at {label}" if label else (f"Subscribed at Tier {tier}" if tier else "Subscribed at Unknown tier")
+
+
+def format_sub_end_summary(tier: str | None) -> str:
+    label = tier_label(tier)
+    return f"Subscription ended ({label})" if label else "Subscription ended"
+
+
+def format_gift_summary(total: int | None, tier: str | None) -> str:
+    label = tier_label(tier)
+    noun = "subscription" if total == 1 else "subscriptions"
+    return f"Gifted {total} {label} {noun}" if label else f"Gifted {total} {noun}"
+
+
 def locked(method):
     @wraps(method)
     def wrapped(self, *args, **kwargs):
@@ -124,9 +147,9 @@ class MockRepository:
             summary = {
                 "follow": "Started following the channel",
                 "unfollow": "Stopped following the channel",
-                "sub": f"Subscribed at tier {details.get('tier')}",
-                "sub_end": "Subscription ended",
-                "gifting_sub": f"Gifted {details.get('gift_total')} subscriptions",
+                "sub": format_sub_summary(details.get("tier")),
+                "sub_end": format_sub_end_summary(details.get("tier")),
+                "gifting_sub": format_gift_summary(details.get("gift_total"), details.get("tier")),
                 "cheer": f"Cheered {details.get('bits')} Bits: Amazing play!",
             }[kind]
             event = self._new_event(event_id, kind, user, broadcaster, summary, occurred, stream)
@@ -1074,6 +1097,10 @@ class MockRepository:
             if tier not in ("1000", "2000", "3000"):
                 raise RepositoryError(400, "Invalid subscription tier")
             details["tier"] = tier
+            if kind == "sub":
+                summary = format_sub_summary(tier)
+            else:
+                summary = format_gift_summary(details["gift_total"], tier)
         # Validate the entire payload before mutating users, events, or the dedup index.
         if user_id and user_id not in self._users:
             self._users[user_id] = {
