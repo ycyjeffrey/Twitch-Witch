@@ -33,11 +33,13 @@ const summary = computed(() => {
   const healthy = list.filter(isTokenHealthy).length
   const attention = list.length - healthy
   const totalEvents = list.reduce((acc, item) => acc + (item.total_events || 0), 0)
+  const totalMessages = list.reduce((acc, item) => acc + (item.total_messages || 0), 0)
   return {
     totalBroadcasters: list.length,
     healthyTokens: healthy,
     needsAttention: attention,
     totalEvents,
+    totalMessages,
   }
 })
 
@@ -136,7 +138,7 @@ onMounted(load)
     </div>
 
     <!-- Summary KPI Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
       <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
         <div class="text-xs uppercase tracking-wider text-zinc-400 font-semibold">Authorized Broadcasters</div>
         <div class="text-3xl font-bold text-white mt-2">{{ summary.totalBroadcasters.toLocaleString() }}</div>
@@ -150,8 +152,12 @@ onMounted(load)
         <div class="text-3xl font-bold text-amber-300 mt-2">{{ summary.needsAttention.toLocaleString() }}</div>
       </div>
       <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
-        <div class="text-xs uppercase tracking-wider text-purple-300 font-semibold">Total Events Indexed</div>
+        <div class="text-xs uppercase tracking-wider text-purple-300 font-semibold">Events Indexed</div>
         <div class="text-3xl font-bold text-white mt-2">{{ summary.totalEvents.toLocaleString() }}</div>
+      </div>
+      <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-5">
+        <div class="text-xs uppercase tracking-wider text-sky-300 font-semibold">Messages Indexed</div>
+        <div class="text-3xl font-bold text-white mt-2">{{ summary.totalMessages.toLocaleString() }}</div>
       </div>
     </div>
 

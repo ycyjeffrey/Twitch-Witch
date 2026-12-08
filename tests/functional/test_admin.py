@@ -98,6 +98,26 @@ def test_admin_broadcasters_reports_token_health(client, login_as, admin_env):
             repo.delete_broadcaster_token("u_shroud")
 
 
+def test_admin_broadcasters_separates_events_and_messages(client, login_as, admin_env, emit):
+    admin_env(logins="viewer1")
+
+    def get_shroud_counts():
+        login_as("u_viewer1")
+        items = client.get("/api/admin/broadcasters").json()["items"]
+        return next(item for item in items if item["user_id"] == "u_shroud")
+
+    before = get_shroud_counts()
+    emit("message", broadcaster_id="u_shroud")
+    after_msg = get_shroud_counts()
+    assert after_msg["total_messages"] == before["total_messages"] + 1
+    assert after_msg["total_events"] == before["total_events"]
+
+    emit("follow", broadcaster_id="u_shroud")
+    after_ev = get_shroud_counts()
+    assert after_ev["total_messages"] == after_msg["total_messages"]
+    assert after_ev["total_events"] == after_msg["total_events"] + 1
+
+
 def test_admin_can_read_any_broadcaster_channel_including_non_broadcaster_admin(
     client, login_as, admin_env
 ):

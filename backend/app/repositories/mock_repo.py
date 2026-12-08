@@ -391,9 +391,10 @@ class MockRepository:
         last_event: dict[str, datetime] = {}
         for event in self._events.values():
             bc = event["broadcaster_id"]
-            event_counts[bc] += 1
             if event["event_type"] == "message":
                 message_counts[bc] += 1
+            else:
+                event_counts[bc] += 1
             ts = instant(event["occurred_at"])
             if bc not in last_event or ts > last_event[bc]:
                 last_event[bc] = ts
@@ -698,7 +699,7 @@ class MockRepository:
     def _metrics(events, previous):
         def counts(items):
             return {
-                "total_events": len(items),
+                "total_events": sum(item["event_type"] != "message" for item in items),
                 "messages": sum(item["event_type"] == "message" for item in items),
                 "followers": sum(item["event_type"] == "follow" for item in items),
                 "total_subscriptions": sum(item["event_type"] == "sub" for item in items),
@@ -724,11 +725,12 @@ class MockRepository:
     @locked
     def dashboard(self, broadcaster_id, period="7d"):
         events, previous, start, days = self._period_events(broadcaster_id, period)
+        non_message_events = [event for event in events if event["event_type"] != "message"]
         return {
             "broadcaster_id": broadcaster_id, "period": period,
             "metrics": self._metrics(events, previous),
-            "event_activity": self._activity(events, start, days),
-            "recent_events": self._newest(events)[:10],
+            "event_activity": self._activity(non_message_events, start, days),
+            "recent_events": self._newest(non_message_events)[:10],
         }
 
     @locked
@@ -787,7 +789,8 @@ class MockRepository:
             items = [event for event in events if instant(event["occurred_at"]).date() == day]
             return {
                 "messages": sum(item["event_type"] == "message" for item in items),
-                "events": len(items), "bits": sum(item["bits"] or 0 for item in items),
+                "events": sum(item["event_type"] != "message" for item in items),
+                "bits": sum(item["bits"] or 0 for item in items),
                 "subscriptions": sum(item["event_type"] == "sub" for item in items),
                 "follows": sum(item["event_type"] == "follow" for item in items),
             }

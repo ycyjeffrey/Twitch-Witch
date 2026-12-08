@@ -398,7 +398,7 @@ class DatabaseRepository:
         return conn.execute("""
             WITH event_stats AS (
                 SELECT broadcaster_id,
-                       COUNT(*) AS total_events,
+                       COUNT(*) FILTER (WHERE event_type <> 'message') AS total_events,
                        COUNT(*) FILTER (WHERE event_type = 'message') AS total_messages,
                        MAX(occurred_at) AS last_event_at
                 FROM event
@@ -749,7 +749,7 @@ class DatabaseRepository:
     def _metrics(conn, broadcaster_id, start, as_of, days):
         rows = conn.execute("""
             SELECT occurred_at >= %s AS current,
-                   COUNT(*) AS total_events,
+                   COUNT(*) FILTER (WHERE event_type <> 'message') AS total_events,
                    COUNT(*) FILTER (WHERE event_type = 'message') AS messages,
                    COUNT(*) FILTER (WHERE event_type = 'follow') AS followers,
                    COUNT(*) FILTER (WHERE event_type = 'sub') AS total_subscriptions
@@ -770,7 +770,7 @@ class DatabaseRepository:
         rows = conn.execute("""
             SELECT (occurred_at AT TIME ZONE 'UTC')::date AS date, COUNT(*) AS count
             FROM event WHERE broadcaster_id = %s AND occurred_at >= %s AND occurred_at <= %s
-        """ + (" AND event_type = 'message'" if messages else "") + " GROUP BY 1",
+        """ + (" AND event_type = 'message'" if messages else " AND event_type <> 'message'") + " GROUP BY 1",
                             (broadcaster_id, start, as_of)).fetchall()
         counts = {row["date"]: row["count"] for row in rows}
         return [{"date": (start + timedelta(days=i)).date(),
@@ -798,6 +798,7 @@ class DatabaseRepository:
         start, as_of, days = self._period(conn, broadcaster_id, period)
         recent = conn.execute(EVENT_SELECT + """
             WHERE e.broadcaster_id = %s AND e.occurred_at >= %s AND e.occurred_at <= %s
+              AND e.event_type <> 'message'
             ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT 10
         """, (None, broadcaster_id, start, as_of)).fetchall()
         return {"broadcaster_id": broadcaster_id, "period": period,
@@ -883,7 +884,7 @@ class DatabaseRepository:
         top_gifter = top[0][1] if top and quantities_known else None
         summaries = conn.execute("""
             SELECT (e.occurred_at AT TIME ZONE 'UTC')::date AS day,
-                   COUNT(*) AS events, COALESCE(SUM(c.bits), 0) AS bits,
+                   COUNT(*) FILTER (WHERE event_type <> 'message') AS events, COALESCE(SUM(c.bits), 0) AS bits,
                    COUNT(*) FILTER (WHERE event_type = 'message') AS messages,
                    COUNT(*) FILTER (WHERE event_type = 'sub') AS subscriptions,
                    COUNT(*) FILTER (WHERE event_type = 'follow') AS follows
