@@ -39,14 +39,14 @@ frontend/src/
 │   ├── ThreadModal.vue             # 對話樹彈窗（視覺化 WITH RECURSIVE 多層縮排對話串；已登入 Viewer 角色顯示書籤收藏鈕）
 │   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜
 └── views/
-    ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、事件趨勢折線圖、最新事件動態
+    ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、依事件類型切換之每日趨勢折線圖、最新事件動態
     ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹；Broadcaster／Chatter 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
     ├── EventSearchView.vue         # [需登入 | Figma P.13] Guest 無法存取；已登入 User 嚴格限定查詢本人發起事件與書籤收藏；Broadcaster 嚴格限定查詢自身頻道事件與統計；Broadcaster／Event Initiator 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
     ├── CollectionsView.vue         # [已登入 Viewer 專屬 | Figma P.14] 本人書籤收藏夾（依類型分頁篩選、排序、軟移除）
     ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
     ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道（Admin 唯讀檢視模式可切換任意已授權頻道）
     │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜
-    │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜、MongoDB 熱搜詞與熱門對話樹排行
+    │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜（NoSQL 相關卡片暫不在前端顯示）
     ├── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／編輯／刪除）、場次與 Tag 多對多標記及依標籤篩選場次；Admin 檢視他人頻道時自動切換唯讀模式並隱藏寫入控制項
     └── AdminOverviewView.vue       # [Admin 專屬] 僅於 `is_admin = true` 時顯示；呈現全站已授權實況主目錄、OAuth Token 健康狀態（Active / Missing / Needs Re-auth / Revoked）、缺漏 Scopes、事件／場次統計與一鍵 Inspect Channel 進入實況主 5 大分頁唯讀檢視（搭配 App.vue 頂部 Admin Inspection Banner 快速切換頻道）
 ```

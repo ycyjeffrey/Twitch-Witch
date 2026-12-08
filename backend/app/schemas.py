@@ -175,6 +175,7 @@ class DashboardResponse(BaseModel):
     period: Period
     metrics: DashboardMetrics
     event_activity: list[DailyActivity]
+    event_activity_by_type: dict[EventType, list[DailyActivity]]
     recent_events: list[EventSummary]
 
 

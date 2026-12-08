@@ -19,7 +19,22 @@ import EventBadge from '../components/EventBadge.vue'
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
 const { state, navigate, usePageDraft } = useSession()
-const { period } = toRefs(usePageDraft('dashboard', { period: '7d' }).value)
+const { period, eventType } = toRefs(usePageDraft('dashboard', { period: '7d', eventType: 'follow' }).value)
+
+const eventTypeOptions = [
+  { value: 'follow', label: 'Follows', color: '#34D399', fill: 'rgba(52, 211, 153, 0.16)' },
+  { value: 'sub', label: 'Subscriptions', color: '#9146FF', fill: 'rgba(145, 70, 255, 0.16)' },
+  { value: 'gifting_sub', label: 'Gift Subs', color: '#E879F9', fill: 'rgba(232, 121, 249, 0.16)' },
+  { value: 'cheer', label: 'Cheers', color: '#FBBF24', fill: 'rgba(251, 191, 36, 0.16)' },
+  { value: 'message', label: 'Messages', color: '#38BDF8', fill: 'rgba(56, 189, 248, 0.16)' },
+  { value: 'sub_end', label: 'Subscription Ends', color: '#FB7185', fill: 'rgba(251, 113, 133, 0.16)' },
+  { value: 'unfollow', label: 'Unfollows', color: '#F87171', fill: 'rgba(248, 113, 113, 0.16)' },
+]
+
+const selectedEventOption = computed(
+  () => eventTypeOptions.find((o) => o.value === eventType.value) || eventTypeOptions[0],
+)
+
 const data = ref({
   metrics: {
     total_events: { value: 0, change_pct: 0 },
@@ -28,6 +43,7 @@ const data = ref({
     total_subscriptions: { value: 0, change_pct: 0 },
   },
   event_activity: [],
+  event_activity_by_type: {},
   recent_events: [],
 })
 
@@ -41,16 +57,20 @@ async function load() {
 watch(() => [state.broadcasterId, state.refreshTick, period.value], load)
 onMounted(load)
 
+const activeSeries = computed(
+  () => data.value.event_activity_by_type?.[eventType.value] || [],
+)
+
 const chartData = computed(() => ({
-  labels: data.value.event_activity.map((d) => d.label),
+  labels: activeSeries.value.map((d) => d.label),
   datasets: [
     {
-      label: 'Events',
-      data: data.value.event_activity.map((d) => d.count),
-      borderColor: '#9146FF',
-      backgroundColor: 'rgba(145, 70, 255, 0.16)',
+      label: selectedEventOption.value.label,
+      data: activeSeries.value.map((d) => d.count),
+      borderColor: selectedEventOption.value.color,
+      backgroundColor: selectedEventOption.value.fill,
       borderWidth: 3,
-      pointBackgroundColor: '#A970FF',
+      pointBackgroundColor: selectedEventOption.value.color,
       pointRadius: 4,
       tension: 0.35,
       fill: true,
@@ -70,8 +90,9 @@ const chartOptions = {
       ticks: { color: '#A1A1AA' },
     },
     y: {
+      beginAtZero: true,
       grid: { color: 'rgba(63, 63, 70, 0.4)' },
-      ticks: { color: '#A1A1AA' },
+      ticks: { color: '#A1A1AA', precision: 0 },
     },
   },
 }
@@ -105,9 +126,20 @@ const chartOptions = {
     <!-- Activity Chart & Recent Events -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div class="lg:col-span-2 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-lg font-bold text-white">Event Activity</h2>
-          <span class="text-xs text-zinc-400">Events per day</span>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-white">Event Activity</h2>
+            <span class="text-xs text-zinc-400">{{ selectedEventOption.label }} per day</span>
+          </div>
+          <select
+            v-model="eventType"
+            aria-label="Event type for activity chart"
+            class="bg-[#13131A] border border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#9146FF]"
+          >
+            <option v-for="opt in eventTypeOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </option>
+          </select>
         </div>
         <div class="h-72">
           <Line :data="chartData" :options="chartOptions" />

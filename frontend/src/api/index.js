@@ -220,10 +220,9 @@ export const api = {
 
   getAnalyticsInteractions: async (params) => {
     if (API_MODE === 'mock') return mockApi.getAnalyticsInteractions(params)
-    const [tagPerf, topInteractors, behavior] = await Promise.all([
+    const [tagPerf, topInteractors] = await Promise.all([
       http(`/analytics/tag-performance${qs(params)}`),
       http(`/analytics/top-interactors${qs(params)}`),
-      http(`/analytics/behavior-insights${qs(params)}`),
     ])
     return {
       broadcaster_id: params?.broadcaster_id,
@@ -241,16 +240,6 @@ export const api = {
         replies_sent: v.replies_sent ?? v.replies_received ?? 0,
         bits_cheered: v.bits_cheered ?? v.bits ?? 0,
         interaction_score: v.interaction_score ?? v.score ?? 0,
-      })),
-      behavior_insights: behavior,
-      trending_searches: (behavior.trending_searches || []).map((s) => ({
-        keyword: s.keyword,
-        search_count: s.search_count ?? s.count ?? 0,
-      })),
-      hot_threads: (behavior.hot_threads || []).map((th) => ({
-        ...th,
-        preview: th.preview || th.message || '',
-        author_name: th.author_name || th.author || 'Thread Root',
       })),
     }
   },

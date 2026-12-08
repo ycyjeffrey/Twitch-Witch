@@ -463,19 +463,30 @@ export const mockApi = {
 
   async getDashboard({ broadcaster_id = 'u_streamer_abc', period = '7d' } = {}) {
     const scale = period === '30d' ? 3.4 : period === '15d' ? 1.9 : 1
-    const recent = [...mockEvents, ...mockMessages.map((m) => ({
-      event_id: m.event_id,
-      event_type: 'message',
-      user_id: m.user_id,
-      user_name: m.user_name,
-      broadcaster_id: m.broadcaster_id,
-      broadcaster_name: m.broadcaster_name,
-      summary: m.message,
-      occurred_at: m.occurred_at,
-    }))]
+    const recent = mockEvents
       .filter((e) => !broadcaster_id || e.broadcaster_id === broadcaster_id)
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
       .slice(0, 6)
+
+    const days = [
+      { date: '2026-10-30', label: 'Mon' },
+      { date: '2026-10-31', label: 'Tue' },
+      { date: '2026-11-01', label: 'Wed' },
+      { date: '2026-11-02', label: 'Thu' },
+      { date: '2026-11-03', label: 'Fri' },
+      { date: '2026-11-04', label: 'Sat' },
+      { date: '2026-11-05', label: 'Sun' },
+    ]
+    const buildSeries = (counts) => days.map((d, i) => ({ ...d, count: Math.round(counts[i] * scale) }))
+    const event_activity_by_type = {
+      follow: buildSeries([42, 58, 51, 64, 60, 88, 76]),
+      unfollow: buildSeries([4, 6, 5, 7, 5, 9, 8]),
+      sub: buildSeries([12, 16, 14, 19, 17, 25, 22]),
+      sub_end: buildSeries([2, 3, 2, 4, 3, 4, 3]),
+      gifting_sub: buildSeries([3, 5, 4, 7, 6, 11, 9]),
+      cheer: buildSeries([8, 11, 9, 14, 12, 19, 16]),
+      message: buildSeries([1100, 1420, 1310, 1780, 1650, 2320, 2120]),
+    }
 
     return {
       broadcaster_id,
@@ -486,15 +497,12 @@ export const mockApi = {
         followers: { value: Math.round(2340 * (scale * 0.45 + 0.55)), change_pct: 5.1 },
         total_subscriptions: { value: Math.round(486 * scale), change_pct: 3.4 },
       },
-      event_activity: [
-        { date: '2026-10-30', label: 'Mon', count: Math.round(1180 * scale) },
-        { date: '2026-10-31', label: 'Tue', count: Math.round(1520 * scale) },
-        { date: '2026-11-01', label: 'Wed', count: Math.round(1390 * scale) },
-        { date: '2026-11-02', label: 'Thu', count: Math.round(1890 * scale) },
-        { date: '2026-11-03', label: 'Fri', count: Math.round(1760 * scale) },
-        { date: '2026-11-04', label: 'Sat', count: Math.round(2480 * scale) },
-        { date: '2026-11-05', label: 'Sun', count: Math.round(2260 * scale) },
-      ],
+      event_activity: days.map((d, i) => ({
+        ...d,
+        count: ['follow', 'unfollow', 'sub', 'sub_end', 'gifting_sub', 'cheer']
+          .reduce((sum, kind) => sum + event_activity_by_type[kind][i].count, 0),
+      })),
+      event_activity_by_type,
       recent_events: recent,
     }
   },
