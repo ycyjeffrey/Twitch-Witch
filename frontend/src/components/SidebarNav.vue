@@ -204,7 +204,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <aside class="w-64 shrink-0 bg-[#13131A] border-r border-zinc-800/80 flex flex-col justify-between min-h-screen select-none">
+  <aside class="w-72 shrink-0 bg-[#13131A] border-r border-zinc-800/80 flex flex-col justify-between min-h-screen select-none">
     <div>
       <!-- Brand Header -->
       <div class="px-4 pt-7 pb-5 flex items-center justify-between gap-2">
@@ -212,7 +212,7 @@ async function handleLogout() {
           <div class="w-8 h-8 rounded-lg bg-[#9146FF] flex items-center justify-center font-black text-white shadow-lg shadow-purple-600/25 shrink-0">
             W
           </div>
-          <span class="text-lg font-bold tracking-tight text-white truncate">Twitch Witch</span>
+          <span class="text-lg font-bold tracking-tight text-white whitespace-nowrap">Twitch Witch</span>
         </div>
         <button
           type="button"
@@ -250,11 +250,11 @@ async function handleLogout() {
         </template>
 
         <template v-else>
-          <div class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium gap-0.5">
+          <div class="flex rounded-lg bg-[#111116] p-1 text-xs font-medium gap-1">
             <button
               v-if="isAdmin"
               type="button"
-              class="flex-1 py-1.5 rounded-md transition cursor-pointer"
+              class="flex-auto px-2 py-1.5 rounded-md transition cursor-pointer whitespace-nowrap"
               :class="effectiveRole === 'admin' ? 'bg-amber-500 text-zinc-950 font-semibold shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('admin')"
             >
@@ -263,7 +263,7 @@ async function handleLogout() {
             <button
               v-if="isBroadcasterAuthorized"
               type="button"
-              class="flex-1 py-1.5 rounded-md transition cursor-pointer"
+              class="flex-auto px-2 py-1.5 rounded-md transition cursor-pointer whitespace-nowrap"
               :class="effectiveRole === 'broadcaster' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('broadcaster')"
             >
@@ -271,7 +271,7 @@ async function handleLogout() {
             </button>
             <button
               type="button"
-              class="flex-1 py-1.5 rounded-md transition cursor-pointer"
+              class="flex-auto px-2 py-1.5 rounded-md transition cursor-pointer whitespace-nowrap"
               :class="effectiveRole === 'viewer' ? 'bg-[#9146FF] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
               @click="setRole('viewer')"
             >
