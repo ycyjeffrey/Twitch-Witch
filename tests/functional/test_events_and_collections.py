@@ -227,3 +227,54 @@ def test_historical_events_cannot_be_hard_deleted(client, login_as, emit):
     assert client.delete(f"/api/events/{event_id}").status_code in (404, 405)
     items = client.get("/api/events", params={"role": "broadcaster", "broadcaster_id": "u_shroud", "limit": 500}).json()["items"]
     assert event_id in {item["event_id"] for item in items}
+
+
+def test_subscription_and_gift_sub_summaries_display_tier_numbers(client, login_as):
+    from conftest import post_signed_eventsub
+
+    login_as("u_shroud")
+    expected_summaries = {}
+    for tier_code, tier_num in [("1000", "Tier 1"), ("2000", "Tier 2"), ("3000", "Tier 3")]:
+        sub_res = post_signed_eventsub(client, {
+            "subscription": {"type": "channel.subscribe"},
+            "event": {
+                "broadcaster_user_id": "u_shroud",
+                "user_id": "u_viewer1",
+                "user_name": "Viewer1",
+                "user_login": "viewer1",
+                "tier": tier_code,
+                "is_gift": False,
+            },
+        })
+        assert sub_res.status_code == 200
+        expected_summaries[sub_res.json()["event_id"]] = f"Subscribed at {tier_num}"
+
+        gift_total = 1 if tier_code == "1000" else 3
+        gift_noun = "subscription" if gift_total == 1 else "subscriptions"
+        gift_res = post_signed_eventsub(client, {
+            "subscription": {"type": "channel.subscription.gift"},
+            "event": {
+                "broadcaster_user_id": "u_shroud",
+                "user_id": "u_viewer1",
+                "user_name": "Viewer1",
+                "user_login": "viewer1",
+                "tier": tier_code,
+                "total": gift_total,
+            },
+        })
+        assert gift_res.status_code == 200
+        expected_summaries[gift_res.json()["event_id"]] = f"Gifted {gift_total} {tier_num} {gift_noun}"
+
+    items = client.get("/api/events", params={
+        "role": "broadcaster",
+        "broadcaster_id": "u_shroud",
+        "limit": 500,
+    }).json()["items"]
+    by_id = {item["event_id"]: item for item in items}
+
+    for event_id, expected_summary in expected_summaries.items():
+        assert event_id in by_id
+        assert by_id[event_id]["summary"] == expected_summary
+        assert "1000" not in by_id[event_id]["summary"]
+        assert "2000" not in by_id[event_id]["summary"]
+        assert "3000" not in by_id[event_id]["summary"]

@@ -51,9 +51,26 @@ EVENT_SELECT = """
              WHEN 'message' THEN m.message
              WHEN 'follow' THEN 'Started following the channel'
              WHEN 'unfollow' THEN 'Stopped following the channel'
-             WHEN 'sub' THEN 'Subscribed at tier ' || s.tier
-             WHEN 'sub_end' THEN 'Subscription ended'
-             WHEN 'gifting_sub' THEN 'Gifted ' || g.total || ' subscriptions'
+             WHEN 'sub' THEN 'Subscribed at ' || CASE s.tier
+               WHEN '1000' THEN 'Tier 1'
+               WHEN '2000' THEN 'Tier 2'
+               WHEN '3000' THEN 'Tier 3'
+               ELSE COALESCE('Tier ' || s.tier, 'Unknown tier')
+             END
+             WHEN 'sub_end' THEN CASE se.tier
+               WHEN '1000' THEN 'Subscription ended (Tier 1)'
+               WHEN '2000' THEN 'Subscription ended (Tier 2)'
+               WHEN '3000' THEN 'Subscription ended (Tier 3)'
+               ELSE 'Subscription ended'
+             END
+             WHEN 'gifting_sub' THEN 'Gifted ' || g.total ||
+               CASE g.tier
+                 WHEN '1000' THEN ' Tier 1 '
+                 WHEN '2000' THEN ' Tier 2 '
+                 WHEN '3000' THEN ' Tier 3 '
+                 ELSE ' '
+               END ||
+               CASE WHEN g.total = 1 THEN 'subscription' ELSE 'subscriptions' END
              WHEN 'cheer' THEN 'Cheered ' || ch.bits || ' Bits' ||
                  CASE WHEN ch.message = '' THEN '' ELSE ': ' || ch.message END
            END AS summary
