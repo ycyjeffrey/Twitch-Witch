@@ -44,6 +44,7 @@ class AuthStatus(BaseModel):
     user: User | None = None
     is_admin: bool = False
     twitch_configured: bool
+    mock_mode: bool = False
     twitch_connections_url: str | None = None
     missing_broadcaster_scopes: list[str] | None = None
 
@@ -468,3 +469,29 @@ class WebhookResult(BaseModel):
     duplicate: bool
     event_id: EntityId | None = None
     stream_id: EntityId | None = None
+
+
+class MockEmitRequest(RequestModel):
+    broadcaster_id: NonEmpty
+    subscription_type: Literal[
+        "channel.chat.message",
+        "channel.follow",
+        "channel.subscribe",
+        "channel.subscription.end",
+        "channel.subscription.gift",
+        "channel.cheer",
+        "stream.online",
+        "stream.offline",
+    ]
+    user_id: str | None = None
+    message: str | None = None
+    color: str | None = None
+    reply_to_event_id: EntityId | None = None
+    tier: Literal["1000", "2000", "3000"] | None = None
+    total: int | None = Field(default=None, ge=1, le=100)
+    bits: int | None = Field(default=None, ge=1, le=1000000)
+    is_gift: bool = False
+    is_anonymous: bool = False
+    title: str | None = None
+    game_name: str | None = None
+    notification_id: str | None = None

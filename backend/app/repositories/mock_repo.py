@@ -1161,7 +1161,7 @@ class MockRepository:
             return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
         mapping = {
             "channel.chat.message": "message", "channel.follow": "follow", "channel.subscribe": "sub",
-            "channel.subscription.gift": "gifting_sub", "channel.cheer": "cheer",
+            "channel.subscription.end": "sub_end", "channel.subscription.gift": "gifting_sub", "channel.cheer": "cheer",
         }
         kind = mapping.get(subscription_type)
         if not kind:
@@ -1227,13 +1227,15 @@ class MockRepository:
                 summary += f": {text}" if text else ""
         else:
             summary = "Started following the channel" if kind == "follow" else "Subscribed to the channel"
-        if kind in ("sub", "gifting_sub"):
+        if kind in ("sub", "sub_end", "gifting_sub"):
             tier = event.get("tier", "1000")
             if tier not in ("1000", "2000", "3000"):
                 raise RepositoryError(400, "Invalid subscription tier")
             details["tier"] = tier
             if kind == "sub":
                 summary = format_sub_summary(tier)
+            elif kind == "sub_end":
+                summary = format_sub_end_summary(tier)
             else:
                 summary = format_gift_summary(details["gift_total"], tier)
         # Validate the entire payload before mutating users, events, or the dedup index.

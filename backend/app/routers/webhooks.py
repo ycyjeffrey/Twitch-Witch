@@ -1,6 +1,6 @@
 import hashlib
 import hmac
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from ..config import get_settings
 from ..deps import Repo
-from ..schemas import EventSubPayload, WebhookResult
+from ..repositories.base import RepositoryError
+from ..schemas import EventSubPayload, MockEmitRequest, WebhookResult
 from ..services.eventsub import fetch_channel_info
 
 router = APIRouter(tags=["eventsub"])
@@ -73,4 +74,75 @@ async def eventsub(
                     event_payload["game_name"] = game_name
     return await run_in_threadpool(
         repo.ingest, message_id or body.notification_id or uuid4().hex, kind, event_payload
+    )
+
+
+@router.post("/simulator/emit", response_model=WebhookResult)
+async def simulator_emit(request: Request, repo: Repo):
+    settings = get_settings()
+    if settings.data_backend != "mock":
+        raise RepositoryError(404, "Not Found")
+
+    raw_body = await request.body()
+    try:
+        body = MockEmitRequest.model_validate_json(raw_body)
+    except ValidationError as exc:
+        raise HTTPException(422, detail=exc.errors()) from exc
+
+    broadcaster = repo.get_user(body.broadcaster_id)
+    event_payload: dict[str, Any] = {
+        "broadcaster_user_id": body.broadcaster_id,
+        "broadcaster_user_login": broadcaster["user_login"] if broadcaster else body.broadcaster_id,
+        "broadcaster_user_name": broadcaster["user_name"] if broadcaster else body.broadcaster_id,
+    }
+
+    if body.subscription_type == "stream.online":
+        if body.title:
+            event_payload["title"] = body.title
+        if body.game_name:
+            event_payload["game_name"] = body.game_name
+    elif body.subscription_type == "stream.offline":
+        pass
+    else:
+        event_payload["is_anonymous"] = body.is_anonymous
+        if not body.is_anonymous:
+            viewer_id = (body.user_id or "").strip() or "u_viewer1"
+            viewer = repo.get_user(viewer_id)
+            viewer_login = viewer["user_login"] if viewer else viewer_id
+            viewer_name = viewer["user_name"] if viewer else viewer_id
+            if body.subscription_type == "channel.chat.message":
+                event_payload["chatter_user_id"] = viewer_id
+                event_payload["chatter_user_login"] = viewer_login
+                event_payload["chatter_user_name"] = viewer_name
+            else:
+                event_payload["user_id"] = viewer_id
+                event_payload["user_login"] = viewer_login
+                event_payload["user_name"] = viewer_name
+
+        if body.subscription_type == "channel.chat.message":
+            text = body.message if body.message is not None else "Hello from Mock Event Simulator!"
+            event_payload["message"] = {"text": text}
+            event_payload["message_id"] = f"msg_{uuid4().hex}"
+            if body.color is not None:
+                event_payload["color"] = body.color
+            if body.reply_to_event_id is not None:
+                target = str(body.reply_to_event_id)
+                parent_message_id = target
+                for item in repo.messages(limit=10000)["items"]:
+                    if str(item["event_id"]) == target or str(item["message_id"]) == target:
+                        parent_message_id = item["message_id"]
+                        break
+                event_payload["reply"] = {"parent_message_id": parent_message_id}
+        elif body.subscription_type in ("channel.subscribe", "channel.subscription.end"):
+            event_payload["tier"] = body.tier or "1000"
+            event_payload["is_gift"] = body.is_gift
+        elif body.subscription_type == "channel.subscription.gift":
+            event_payload["tier"] = body.tier or "1000"
+            event_payload["total"] = body.total if body.total is not None else 1
+        elif body.subscription_type == "channel.cheer":
+            event_payload["bits"] = body.bits if body.bits is not None else 100
+            event_payload["message"] = body.message or ""
+
+    return await run_in_threadpool(
+        repo.ingest, body.notification_id or uuid4().hex, body.subscription_type, event_payload
     )
