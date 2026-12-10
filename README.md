@@ -93,6 +93,18 @@ npm run dev
 - **Tier 2 — 一般登入使用者（User，`is_broadcaster = FALSE`）**：點擊側邊欄底部的 **Login with Twitch** 完成基本 OAuth 登入（**不請求任何 EventSub 權限**），立即解鎖 **Event Search**（嚴格限定本人發起之事件 `user_id == me`）、**Collections**（本人 `user_id`）、**Keyword Tracking**（本人 `user_id`）與搜尋頁書籤收藏，並在側邊欄顯示 **Authorize Broadcaster** 按鈕；傳入他人 `user_id`／`viewer_user_id` 一律回傳 `403`。
 - **Tier 3 — 已授權實況主（Broadcaster，`is_broadcaster = TRUE`）**：點擊 **Authorize Broadcaster**（帶 `force_verify=true` 確保每次重新授權皆由 Twitch 再次確認）授權 EventSub 權限，即設定 `users.is_broadcaster = TRUE`、解鎖 **Dashboard**、**Broadcaster Event Search**（僅限自身頻道）、**Analytics**（含 `stream-timeline/{stream_id}` 頻道所有權檢查）與 **Stream Management / Tags**，所有實況主端點皆嚴格綁定本人 `broadcaster_id == me`（跨頻道存取回傳 `403`），前端亦不提供任何「Active Channel」或「Viewing As」身分切換／冒用下拉選單。後續重新登入會保留 `is_broadcaster = TRUE` 無須重複授權；可隨時撤銷實況主授權（`POST /api/auth/broadcaster/revoke`，透過 Twitch OAuth2 Revoke 撤銷實況主 Token 並退回 User）、完全撤銷並斷線（`POST /api/auth/revoke`，撤銷所有持有的 Twitch Token 並登出退回 Guest）或一般登出（`POST /api/auth/logout`）。
 
+### Mock Mode（TA / Demo Quick Start — 免 Docker、免 Twitch OAuth 一鍵體驗）
+
+若助教或展示環境不方便啟動 PostgreSQL / MongoDB 或設定 Twitch OAuth，可改以 `DATA_BACKEND=mock` 啟動後端（內建記憶體種子資料）：
+
+```bash
+DATA_BACKEND=mock .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+```
+
+啟動前端後造訪 `http://localhost:5173`，即自動啟用兩項 **Mock 專屬快速展示工具**（於 `DATA_BACKEND=database` 正式模式下後端嚴格回傳 `404` 並停用預設管理員身分）：
+- **一鍵 Mock Admin 登入（`u_shroud`）**：點擊側邊欄的 **Mock Admin Login**（`POST /api/auth/mock/login`），無須 Twitch OAuth 即可直接以管理員暨實況主身分（`is_admin: true`、`is_broadcaster: true`）瀏覽 Dashboard、Analytics、Stream Management 與 Admin 跨頻道檢視頁面。
+- **側邊欄 Event Simulator 抽屜**：點擊側邊欄的 **Event Simulator**（呼叫 `POST /api/simulator/emit`），可即時發送全部 8 類 EventSub 事件（`channel.chat.message` 含回覆串、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online`、`stream.offline`），立即觀察訊息搜尋、事件列表、儀表板統計與場次狀態更新。
+
 ---
 
 ## 3. 三層權限模型、嚴格身分隔離、完整 OAuth 撤銷與 Railway 公開 HTTPS 部署

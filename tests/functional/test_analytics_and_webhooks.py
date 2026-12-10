@@ -124,8 +124,9 @@ def test_tag_performance_and_top_interactors(client, login_as, emit):
 
 
 def test_analytics_validation_and_missing_entities(client, login_as):
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.get("/api/analytics/overview", params={"broadcaster_id": "missing"}).status_code == 403
+    login_as("u_shroud")
     assert client.get("/api/analytics/stream-timeline/missing").status_code == 404
     assert client.get("/api/analytics/stream-timeline/st_101", params={"bucket_minutes": 0}).status_code == 422
     assert client.get("/api/analytics/overview", params={"broadcaster_id": "u_shroud", "period": "90d"}).status_code == 422
@@ -250,9 +251,19 @@ def test_malformed_webhook_does_not_consume_dedup_id(eventsub_post, token):
     assert eventsub_post({"event": {}}).status_code == 400
 
 
-def test_simulator_endpoint_removed_and_missing_broadcaster_webhook(client, eventsub_post):
-    sim_resp = client.post("/api/simulator/emit", json={"broadcaster_id": "u_shroud", "event_type": "message"})
-    assert sim_resp.status_code in (404, 405)
+def test_simulator_endpoint_removed_and_missing_broadcaster_webhook(client, eventsub_post, monkeypatch):
+    try:
+        monkeypatch.setenv("DATA_BACKEND", "database")
+        get_settings.cache_clear()
+        sim_resp = client.post(
+            "/api/simulator/emit",
+            json={"broadcaster_id": "u_shroud", "subscription_type": "channel.chat.message"},
+        )
+        assert sim_resp.status_code == 404
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
     assert eventsub_post({
         "subscription": {"type": "channel.follow"},
         "event": {"broadcaster_user_id": "missing", "user_id": "u_viewer1"},

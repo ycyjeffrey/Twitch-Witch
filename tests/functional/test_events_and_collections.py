@@ -90,9 +90,9 @@ def test_event_initiators_are_scoped_to_authorized_broadcaster(client, login_as)
     login_as("u_viewer1")
     assert client.get("/api/events/initiators").status_code == 403
 
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.get(
-        "/api/events/initiators", params={"broadcaster_id": "u_pokimane"}
+        "/api/events/initiators", params={"broadcaster_id": "u_shroud"}
     ).status_code == 403
 
 
@@ -119,12 +119,13 @@ def test_user_search_scopes_and_permissions(client, login_as):
     login_as("u_viewer1")
     assert client.get("/api/users/search", params={"q": "viewer1", "scope": "initiator"}).status_code == 403
 
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.get(
         "/api/users/search",
-        params={"q": "viewer1", "scope": "initiator", "broadcaster_id": "u_pokimane"},
+        params={"q": "viewer1", "scope": "initiator", "broadcaster_id": "u_shroud"},
     ).status_code == 403
 
+    login_as("u_shroud")
     init_res = client.get(
         "/api/users/search",
         params={"q": "viewer1", "scope": "initiator", "broadcaster_id": "u_shroud"},

@@ -674,7 +674,7 @@ def test_admin_sync_followers_auth_and_scoping(client, login_as, sync_env):
     assert client.post("/api/admin/sync-followers").status_code == 401
 
     # 403 non-admin broadcaster
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.post("/api/admin/sync-followers").status_code == 403
 
     # 200 admin without broadcaster_id
