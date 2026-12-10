@@ -109,7 +109,7 @@ async function saveEditTag() {
     cancelEditTag()
     await load()
   } catch (err) {
-    if (err?.status === 409) {
+    if (err?.status === 409 && /modified|reload/i.test(err.message || '')) {
       editConflict.value = true
       notify(t('streams.toastTagConflict'), 'error')
       await load()

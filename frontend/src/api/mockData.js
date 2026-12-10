@@ -1068,13 +1068,34 @@ export const mockApi = {
     return created
   },
 
-  async updateTag(tagId, { tag_name, description }) {
+  async updateTag(tagId, { broadcaster_id, tag_name, description, expected_updated_at }) {
     const tag = mockTags.find((t) => t.tag_id === Number(tagId))
-    if (tag) {
-      tag.tag_name = tag_name.trim()
-      tag.description = (description || '').trim()
-      tag.updated_at = new Date().toISOString()
+    if (!tag) {
+      const err = new Error('Tag not found')
+      err.status = 404
+      throw err
     }
+    if (expected_updated_at && tag.updated_at !== expected_updated_at) {
+      const err = new Error('Tag has been modified; reload before updating')
+      err.status = 409
+      throw err
+    }
+    const cleanName = tag_name.trim()
+    const targetBroadcaster = broadcaster_id || tag.broadcaster_id
+    const duplicate = mockTags.find(
+      (t) =>
+        t.tag_id !== tag.tag_id &&
+        t.broadcaster_id === targetBroadcaster &&
+        t.tag_name.toLowerCase() === cleanName.toLowerCase(),
+    )
+    if (duplicate) {
+      const err = new Error('Tag name already exists for this broadcaster')
+      err.status = 409
+      throw err
+    }
+    tag.tag_name = cleanName
+    tag.description = (description || '').trim()
+    tag.updated_at = new Date().toISOString()
     return tag
   },
 

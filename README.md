@@ -197,7 +197,7 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 
 ---
 
-## 5. 一鍵執行全套自動化測試（233 項測試）
+## 5. 一鍵執行全套自動化測試（234 項測試）
 
 專案根目錄 `pytest.ini` 已預先設定 `pythonpath = . backend` 與 `testpaths = tests`，**任何作業系統皆無須設定 `PYTHONPATH`**。在 `docker compose up -d` 並執行過 `db/seed.py` 後，於專案根目錄執行：
 
@@ -216,8 +216,8 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
   - **Windows PowerShell**：`$env:DATA_BACKEND="mock"; .venv\Scripts\python -m pytest tests/functional tests/e2e -v; Remove-Item Env:DATA_BACKEND`
   - **Windows CMD**：`set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional tests/e2e -v & set "DATA_BACKEND="`
 
-全套共 **233 項測試**，包含：
-- `tests/functional/`：130 項 REST API 業務邏輯測試
+全套共 **234 項測試**，包含：
+- `tests/functional/`：131 項 REST API 業務邏輯測試
 - `tests/db/`：87 項資料表約束、Trigger 與 Q1–Q10 核心查詢測試
 - `tests/concurrency/`：8 項多客戶端併發交易隔離與鎖定測試
 - `tests/e2e/`：8 項前後端連通、角色導覽邊界、全頁面工作流與跨平台 Windows / Unix 支援測試
