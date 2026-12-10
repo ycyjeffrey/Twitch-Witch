@@ -65,6 +65,24 @@ def test_mock_login_sets_session_and_grants_admin_broadcaster_access(client, bac
     assert dash_resp.json()["broadcaster_id"] == "u_shroud"
 
 
+def test_mock_login_restores_broadcaster_after_revoke(client, backend_mode):
+    backend_mode("mock")
+    assert client.post("/api/auth/mock/login").status_code == 200
+    revoke_resp = client.post("/api/auth/broadcaster/revoke")
+    assert revoke_resp.status_code == 200
+    assert revoke_resp.json()["user"]["is_broadcaster"] is False
+
+    relogin_resp = client.post("/api/auth/mock/login")
+    assert relogin_resp.status_code == 200
+    assert relogin_resp.json()["user"]["is_broadcaster"] is True
+
+    emit_resp = client.post(
+        "/api/simulator/emit",
+        json={"broadcaster_id": "u_shroud", "subscription_type": "channel.follow", "user_id": "u_viewer1"},
+    )
+    assert emit_resp.status_code == 200
+
+
 def test_simulator_emit_all_8_subscription_types(client, backend_mode, token):
     backend_mode("mock")
     assert client.post("/api/auth/mock/login").status_code == 200

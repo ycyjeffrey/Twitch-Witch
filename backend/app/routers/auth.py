@@ -203,6 +203,8 @@ def mock_login(request: Request, response: Response, repo: Repo):
     user = repo.get_user("u_shroud")
     if user is None:
         raise RepositoryError(404, "Mock admin user not found")
+    if not user.get("is_broadcaster"):
+        user = repo.set_broadcaster_status("u_shroud", True)
     session_payload: dict[str, Any] = {
         "user_id": user["user_id"],
         "exp": int(time.time()) + SESSION_TTL_SECONDS,

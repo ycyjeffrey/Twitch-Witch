@@ -417,7 +417,7 @@ export const mockApi = {
       authenticated: true,
       user: { ...mockAuthUser },
       is_admin: true,
-      twitch_configured: false,
+      twitch_configured: true,
       mock_mode: true,
     }
   },
