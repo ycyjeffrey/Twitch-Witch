@@ -296,7 +296,7 @@ hot_threads(database, start_date, end_date, broadcaster_id=None, limit=10)
 | 回覆鏈 | `ev_msg_1 → ev_msg_2 → ev_msg_3 → ev_msg_4`；箭頭表示後者回覆前者 |
 | 其他事件 | 另一頻道訊息、Follow、Sub、Sub End、具名／匿名 Cheer 與 Gift（另有 `follower_sync_run` 與 `follower_daily_change` 示範每日追隨差異資料） |
 | 收藏／追蹤 | 有效及 removed 收藏；頻道／全站及 active／paused 關鍵字 |
-| 合成資料 | 固定 random seed、120 位合成使用者、90 場歷史直播、七種事件及回覆 |
+| 合成資料 | 固定 random seed、120 位合成使用者、90 場歷史直播、六種事件及回覆 |
 
 原始 API 契約沒有列出這組 anchor IDs，故以 `db/seed.py` 的明確清單為準。固定基準時間為 **2026-11-05 06:00 UTC**；合成事件分布於此前 30 天，另外兩個 anchor 頻道在次日／第三日。展示近期期間時需使用涵蓋此區間的篩選，不能預期執行日的「最近七天」永遠有固定資料。
 
@@ -382,6 +382,6 @@ docker rm -f tw_verify_pg tw_verify_mongo
 
 可用 pytest 的 `--pg-url`、`--mongo-url`、`--mongo-db` 或 `TW_TEST_PG_URL`／`TW_TEST_MONGO_URL`／`TW_TEST_MONGO_DB` 改連線；不會讀取 `.env`。
 
-測試覆蓋 15 表與固定資料、七 subtype 的不匹配／匿名負例、數值與唯一約束、跨頻道標籤／回覆、循環、延遲 subtype 完整性、CASCADE／SET NULL、Q1–Q9 精確結果、Q10 grouping／邊界／獨立使用者計數、收藏競爭、Tag 版本衝突及重複種子資料。PostgreSQL 測試各自 rollback；Mongo 測試建立獨立測試 DB 並在結束時移除。併行測試僅短暫提交專用測試使用者，finally 刪除。
+測試覆蓋 17 表與固定資料、六 subtype 的不匹配／匿名負例、數值與唯一約束、跨頻道標籤／回覆、循環、延遲 subtype 完整性、CASCADE／SET NULL、Q1–Q9 精確結果、Q10 grouping／邊界／獨立使用者計數、收藏競爭、Tag 版本衝突及重複種子資料。PostgreSQL 測試各自 rollback；Mongo 測試建立獨立測試 DB 並在結束時移除。併行測試僅短暫提交專用測試使用者，finally 刪除。
 
-資料庫測試實測：PostgreSQL 16／MongoDB 7、medium 25,000 筆事件下 **88 項測試全部通過**；另驗證空 schema 的 small 1,500 筆、medium 重跑不增筆，以及 large 120,000 筆事件／12,000 筆搜尋／6,000 筆點閱。這些是功能與資料量驗證，完整的索引效能比較結論請參閱 [`performance-concurrency.md`](performance-concurrency.md)。
+資料庫測試實測：PostgreSQL 16／MongoDB 7、medium 25,000 筆事件下 **87 項測試全部通過**；另驗證空 schema 的 small 1,500 筆、medium 重跑不增筆，以及 large 120,000 筆事件／12,000 筆搜尋／6,000 筆點閱。這些是功能與資料量驗證，完整的索引效能比較結論請參閱 [`performance-concurrency.md`](performance-concurrency.md)。
