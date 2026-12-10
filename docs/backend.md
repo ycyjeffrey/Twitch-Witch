@@ -72,6 +72,7 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | `TWITCH_WEBHOOK_SECRET` | EventSub Webhook HMAC-SHA256 驗證金鑰；只要設定 `TWITCH_WEBHOOK_SECRET`、`TWITCH_CLIENT_ID`／`TWITCH_CLIENT_SECRET` 或 `PUBLIC_BASE_URL` 任一項，即自動強制驗證 EventSub HMAC-SHA256 簽章（未手動指定時自動退回使用由 `AUTH_SECRET` 衍生之金鑰） |
 | `AUTH_SECRET` | `twitch-witch-dev-secret-change-in-prod`（簽署 `tw_session`／`tw_oauth_state` Cookie 的 HMAC 金鑰；正式環境務必設為高強度隨機字串） |
 | `TOKEN_ENCRYPTION_KEY` | 空字串；加密儲存於 `broadcaster_oauth_token` 之 Twitch `access_token`／`refresh_token` 的 Fernet 金鑰（接受標準 32-byte urlsafe base64 Fernet key 或任意高強度密語；未設定時自動由 `AUTH_SECRET` 透過 SHA-256 衍生） |
+| `CRON_SECRET` | 空字串；保護排程端點 `POST /api/cron/sync-followers` 的共享密鑰（透過 `X-Cron-Secret` 或 `Authorization: Bearer <secret>` 驗證；未設定時回傳 `503`） |
 | `ADMIN_TWITCH_LOGINS` | 空字串；逗號分隔之站台管理員 Twitch 帳號 login 白名單（不分大小寫），符合者 `GET /api/auth/me` 回傳 `is_admin: true` 並解鎖 Admin 唯讀檢視介面 |
 | `ADMIN_USER_IDS` | 空字串；逗號分隔之站台管理員 Twitch `user_id` 白名單，與 `ADMIN_TWITCH_LOGINS` 採聯集判定 |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173`（逗號分隔；自動包含 `FRONTEND_URL`；攜帶 Cookie 憑證的跨來源請求必須明確指定允許 Origin，若設為萬用字元 `*` 則自動停用 `allow_credentials`） |
@@ -130,8 +131,12 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | 方法 | 路徑 | 功能／主要參數 |
 |---|---|---|
 | GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
-| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured, is_admin}`；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
+| GET | `/users/search` | 使用者自動完成搜尋（`q`、`scope=broadcaster\|chatter\|initiator`、`broadcaster_id`、`limit`；`scope=initiator` 需登入並驗證實況主／Admin 讀取權限） |
+| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured, is_admin, mock_mode}`；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
+| POST | `/auth/mock/login` | **僅限 `DATA_BACKEND=mock` 模式**（`database` 模式回傳 `404`）；一鍵以示範管理員兼實況主（`u_shroud`）身分簽發 `tw_session` Cookie 供快速展示與助教測試 |
 | GET | `/admin/broadcasters` | Admin 白名單專屬（`401`/`403`）；列出所有已授權實況主、OAuth Token 健康狀態、缺漏 Scopes 與事件／場次統計；Admin 並可唯讀跨頻道存取所有實況主 GET 端點（寫入端點仍嚴格限定本人） |
+| POST | `/admin/sync-followers` | Admin 白名單專屬（`401`/`403`）；手動觸發全站或單一實況主（選填 `broadcaster_id`）之每日追隨者快照同步與增減計算 |
+| POST | `/cron/sync-followers` | 排程觸發全站或單一實況主（選填 `broadcaster_id`）之每日追隨者同步；須以 `X-Cron-Secret` 或 `Authorization: Bearer` 通過 `CRON_SECRET` 驗證（未設定回傳 `503`、密鑰錯誤回傳 `401`） |
 | GET | `/auth/twitch/login` | Tier 2 基本登入：設定 `tw_oauth_state`（`intent=login`）並 `302` 導向 Twitch OAuth（使用 `TWITCH_LOGIN_SCOPES`，預設空字串） |
 | GET | `/auth/twitch/authorize-broadcaster` | Tier 3 實況主授權：須已登入（否則導向 `?auth_error=login_required`），設定 `tw_oauth_state`（`intent=broadcaster_authorize`），固定帶入 `force_verify=true` 並請求 `TWITCH_BROADCASTER_SCOPES` |
 | GET | `/auth/twitch/callback` | 交換 code（取得 `access_token`、`refresh_token`、`expires_in`、`scope`）、查詢 Helix 使用者、簽發簽章 `HttpOnly` `tw_session` Cookie：`login` 保留既有 `is_broadcaster`（新使用者 `FALSE`）；`broadcaster_authorize` 設 `is_broadcaster = TRUE`、將 Fernet 加密後之 access/refresh token 與 `granted_scopes` 寫入 `broadcaster_oauth_token`（供 v2 背景排程自動換發），並於 HTTPS 自動註冊 9 類 EventSub 訂閱 |
@@ -142,6 +147,7 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/dashboard` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；`period=7d|15d|30d` |
 | GET | `/messages` | 三層共用（Guest 唯讀且無書籤；已登入傳他人 `viewer_user_id` 回傳 `403`）；`keyword`、頻道、發言者、日期及分頁 |
 | GET | `/messages/{event_id}/thread` | 三層共用（Guest 唯讀；已登入傳他人 `viewer_user_id` 回傳 `403`）；往上找根、往下展開整棵對話樹 |
+| GET | `/events/initiators` | 需登入（`401`）且具實況主／Admin 讀取權限（`403`）；回傳指定頻道（`broadcaster_id`）非聊天事件的已知發起者清單（不含匿名事件） |
 | GET | `/events` | **需登入（Guest 回傳 `401`）**；`role=viewer` 限本人發起事件（`user_id == me`），`role=broadcaster` 限已授權實況主自身頻道（`broadcaster_id == me`），越權回傳 `403` |
 | GET／POST | `/collections` | 需登入（`401`），嚴格限定本人 `user_id == me`（跨使用者回傳 `403`）；個人收藏清單／新增或重新收藏 |
 | DELETE | `/collections/{event_id}` | 需登入（`401`），嚴格限定本人 `user_id == me`（`403`）；軟移除 |
@@ -159,6 +165,7 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 | GET | `/analytics/top-interactors` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；`period` 互動排行榜 |
 | GET | `/analytics/behavior-insights` | Tier 3 Broadcaster 專屬（`401`/`403`，限 `broadcaster_id == me`）；熱搜與熱門對話 |
 | POST | `/webhooks/eventsub` | EventSub 通知、驗證與去重 |
+| POST | `/simulator/emit` | **僅限 `DATA_BACKEND=mock` 模式**（`database` 模式回傳 `404`）；模擬注入 EventSub 事件（chat／follow／sub／cheer／stream 等），供 Mock 模式抽屜與助教測試使用 |
 
 相容別名 `/analytics/interactions` 與 `/analytics/streams/{stream_id}/timeline` 分別對應 `/analytics/behavior-insights` 與 `/analytics/stream-timeline/{stream_id}`，回應相同。
 

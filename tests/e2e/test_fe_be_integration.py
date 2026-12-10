@@ -191,9 +191,11 @@ def test_b10_broadcaster_event_search_uses_initiator_selector(client):
     msg_view_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
     kw_view_vue = (fe_src / "views" / "KeywordTrackingView.vue").read_text(encoding="utf-8")
     lookup_vue = (fe_src / "components" / "UserLookupInput.vue").read_text(encoding="utf-8")
+    en_i18n = (fe_src / "i18n" / "en.js").read_text(encoding="utf-8")
 
     # Verify user-exposing <select> dropdowns are replaced by UserLookupInput
-    assert "Event Initiator" in event_view_vue
+    assert "t('events.initiatorLabel')" in event_view_vue
+    assert "initiatorLabel: 'Event Initiator'" in en_i18n
     assert 'v-model="filters.user_id"' in event_view_vue
     assert "<UserLookupInput" in event_view_vue
     assert "<UserLookupInput" in msg_view_vue
@@ -457,6 +459,7 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
 
     # Verify component templates enforce 3-tier visibility, no identity switchers, revoke controls, and broadcaster-scoped Message Search
     sidebar_vue = (fe_src / "components" / "SidebarNav.vue").read_text(encoding="utf-8")
+    en_i18n = (fe_src / "i18n" / "en.js").read_text(encoding="utf-8")
     app_vue = (fe_src / "App.vue").read_text(encoding="utf-8")
     msg_vue = (fe_src / "views" / "MessageSearchView.vue").read_text(encoding="utf-8")
     event_vue = (fe_src / "views" / "EventSearchView.vue").read_text(encoding="utf-8")
@@ -466,15 +469,20 @@ def test_b12_role_based_navigation_and_broadcaster_message_search(client):
     assert 'v-model="state.broadcasterId"' not in sidebar_vue
     assert 'v-model="state.viewerUserId"' not in sidebar_vue
     assert "EventSub Simulator" not in sidebar_vue
-    assert "Login with Twitch" in sidebar_vue
-    assert "Authorize Broadcaster" in sidebar_vue
-    assert "Revoke Broadcaster" in sidebar_vue
-    assert "Revoke All &amp; Disconnect" in sidebar_vue
+    assert "t('sidebar.loginWithTwitch')" in sidebar_vue
+    assert "t('sidebar.authorizeBroadcaster')" in sidebar_vue
+    assert "t('sidebar.revokeBroadcaster')" in sidebar_vue
+    assert "t('sidebar.revokeAll')" in sidebar_vue
     assert "https://www.twitch.tv/settings/connections" in sidebar_vue
-    assert "Sync EventSub" in sidebar_vue
+    assert "t('sidebar.syncEventSub')" in sidebar_vue
+    assert "loginWithTwitch: 'Login with Twitch'" in en_i18n
+    assert "authorizeBroadcaster: 'Authorize Broadcaster'" in en_i18n
+    assert "revokeBroadcaster: 'Revoke Broadcaster'" in en_i18n
+    assert "revokeAll: 'Revoke All & Disconnect'" in en_i18n
+    assert "syncEventSub: 'Sync EventSub'" in en_i18n
     assert 'v-if="isBroadcasterAuthorized"' in sidebar_vue
-    assert "resolveRoleForAuth(state.role, state.authenticated, isBc)" in app_vue
-    assert "resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc)" in app_vue
+    assert "resolveRoleForAuth(state.role, state.authenticated, isBc, isAdm)" in app_vue
+    assert "resolvePageForRole(effectiveRole, state.currentPage, state.authenticated, isBc, isAdm)" in app_vue
     assert "broadcaster_id: isBroadcaster ? state.broadcasterId : filters.value.broadcaster_id" in msg_vue
     assert 'v-if="state.authenticated && state.role === \'viewer\'"' in msg_vue
     assert ':show-bookmark="state.authenticated && state.role === \'viewer\'"' in msg_vue
@@ -664,9 +672,12 @@ def test_full_frontend_seven_views_workflow_against_backend(client):
         assert client.get("/api/analytics/behavior-insights", params={"broadcaster_id": broadcaster_id}).status_code == 200
         assert client.get(f"/api/analytics/stream-timeline/{stream_id}").status_code == 200
 
-        # 7. Simulator endpoint removed (replaced by signed EventSub webhooks)
+        # 7. Simulator endpoint: enabled in mock backend for TA testing, disabled (404) in database backend
         sim = client.post("/api/simulator/emit", json={"broadcaster_id": broadcaster_id, "event_type": "cheer"})
-        assert sim.status_code in (404, 405)
+        if get_settings().data_backend == "mock":
+            assert sim.status_code == 422
+        else:
+            assert sim.status_code in (404, 405)
     finally:
         _cleanup_e2e_pg_rows(
             stream_id=expected_stream_id,

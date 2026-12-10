@@ -1,7 +1,7 @@
 # Twitch Witch — Twitch 聊天室典藏與頻道互動分析系統
 
 > **國立臺灣大學 資料庫管理（DB115-1）期末專案**  
-> 結合 **PostgreSQL 16（15 張正規化關聯表 + MVCC 交易併行控制 + `pg_trgm` 全文索引）** 與 **MongoDB 7（觀眾搜尋與對話樹點閱行為紀錄）** 之 Client-Server 分離全端分析平台。
+> 結合 **PostgreSQL 16（17 張正規化關聯表 + MVCC 交易併行控制 + `pg_trgm` 全文索引）** 與 **MongoDB 7（4 個 collections：觀眾搜尋與對話樹點閱紀錄、追隨者快照桶）** 之 Client-Server 分離全端分析平台。
 
 ---
 
@@ -12,8 +12,8 @@
    - 後端（FastAPI + `psycopg3` Connection Pool + `pymongo`）運行於 `http://localhost:8000`（內建 `/docs` 互動式 Swagger API 文件）。
    - 支援開啟 **2 個以上瀏覽器視窗** 同時操作，透過 PostgreSQL `SELECT ... FOR UPDATE` 列級鎖、樂觀鎖（`expected_updated_at`）與 `ON CONFLICT` 原子交易防止 Lost Update 與 Race Condition。
 2. **雙資料庫混合架構（RDBMS + NoSQL）**：
-   - **PostgreSQL 16**：儲存使用者、直播場次、自訂標籤（`tag` + `stream_tag` 複合外鍵確保同頻道一致性）、事件超類別與 7 大子類別表、`WITH RECURSIVE` 多層對話樹、收藏與追蹤關鍵字。
-   - **MongoDB 7**：即時記錄使用者搜尋關鍵字（`search_logs`）與展開對話樹行為（`thread_view_logs`），並以 Aggregation Pipeline 驅動「熱門回顧話題與對話串」分析。
+   - **PostgreSQL 16**：17 張正規化關聯表，儲存使用者、直播場次、自訂標籤（`tag` + `stream_tag` 複合外鍵確保同頻道一致性）、事件超類別與 6 大子類別表、`WITH RECURSIVE` 多層對話樹、收藏與追蹤關鍵字，以及實況主 OAuth Token 與追隨者同步／每日變化紀錄（`broadcaster_oauth_token`、`follower_sync_run`、`follower_daily_change`）。
+   - **MongoDB 7**：4 個 collections，即時記錄使用者搜尋關鍵字（`search_logs`）與展開對話樹行為（`thread_view_logs`），以 Aggregation Pipeline 驅動「熱門回顧話題與對話串」分析，並透過 `follower_snapshot_meta` 與 `follower_snapshot_buckets` 儲存追隨者快照與差異比對資料。
 3. **深度頻道互動分析（回應助教建議延伸）**：
    - **自訂 Tag 與遊戲分類互動流速矩陣**（每小時訊息熱度、回覆率、場均 Bits 與新訂閱比較）。
    - **單場直播時間軸高光偵測**（自動標註聊天室與小奇點爆發峰值區間）。
@@ -97,12 +97,25 @@ npm run dev
 
 若助教或展示環境不方便啟動 PostgreSQL / MongoDB 或設定 Twitch OAuth，可改以 `DATA_BACKEND=mock` 啟動後端（內建記憶體種子資料）：
 
-```bash
-DATA_BACKEND=mock .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
-```
+> 💡 **助教提醒**：若跳過上方 Step 1（Docker 與資料庫初始化），仍須先建立 `.venv` 並安裝後端相依套件（`pip install -r backend/requirements.txt`），以及在 `frontend/` 目錄執行 `npm install` 安裝前端套件。
+
+- **🍎 macOS / 🐧 Linux（`zsh` / `bash`）**：
+  ```bash
+  DATA_BACKEND=mock .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+  ```
+
+- **🪟 Windows PowerShell**：
+  ```powershell
+  $env:DATA_BACKEND="mock"; .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+  ```
+
+- **🪟 Windows CMD**：
+  ```cmd
+  set DATA_BACKEND=mock && .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+  ```
 
 啟動前端後造訪 `http://localhost:5173`，即自動啟用兩項 **Mock 專屬快速展示工具**（於 `DATA_BACKEND=database` 正式模式下後端嚴格回傳 `404` 並停用預設管理員身分）：
-- **一鍵 Mock Admin 登入（`u_shroud`）**：點擊側邊欄的 **Mock Admin Login**（`POST /api/auth/mock/login`），無須 Twitch OAuth 即可直接以管理員暨實況主身分（`is_admin: true`、`is_broadcaster: true`）瀏覽 Dashboard、Analytics、Stream Management 與 Admin 跨頻道檢視頁面。
+- **一鍵 Mock Admin 登入（`u_shroud`）**：點擊側邊欄的 **Demo Admin Login**（中文：**示範管理員登入**，呼叫 `POST /api/auth/mock/login`），無須 Twitch OAuth 即可直接以管理員暨實況主身分（`is_admin: true`、`is_broadcaster: true`）瀏覽 Dashboard、Analytics、Stream Management 與 Admin 跨頻道檢視頁面。
 - **側邊欄 Event Simulator 抽屜**：點擊側邊欄的 **Event Simulator**（呼叫 `POST /api/simulator/emit`），可即時發送全部 8 類 EventSub 事件（`channel.chat.message` 含回覆串、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online`、`stream.offline`），立即觀察訊息搜尋、事件列表、儀表板統計與場次狀態更新。
 
 ---
@@ -168,7 +181,7 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 
 ---
 
-## 5. 一鍵執行全套自動化測試（193 項測試）
+## 5. 一鍵執行全套自動化測試（233 項測試）
 
 專案根目錄 `pytest.ini` 已預先設定 `pythonpath = . backend` 與 `testpaths = tests`，**任何作業系統皆無須設定 `PYTHONPATH`**。在 `docker compose up -d` 並執行過 `db/seed.py` 後，於專案根目錄執行：
 
@@ -187,9 +200,9 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
   - **Windows PowerShell**：`$env:DATA_BACKEND="mock"; .venv\Scripts\python -m pytest tests/functional tests/e2e -v; Remove-Item Env:DATA_BACKEND`
   - **Windows CMD**：`set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional tests/e2e -v & set "DATA_BACKEND="`
 
-全套共 **193 項測試**，包含：
-- `tests/functional/`：89 項 REST API 業務邏輯測試
-- `tests/db/`：88 項資料表約束、Trigger 與 Q1–Q10 核心查詢測試
+全套共 **233 項測試**，包含：
+- `tests/functional/`：130 項 REST API 業務邏輯測試
+- `tests/db/`：87 項資料表約束、Trigger 與 Q1–Q10 核心查詢測試
 - `tests/concurrency/`：8 項多客戶端併發交易隔離與鎖定測試
 - `tests/e2e/`：8 項前後端連通、角色導覽邊界、全頁面工作流與跨平台 Windows / Unix 支援測試
 
@@ -228,6 +241,6 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 - [`docs/api-contract.md`](docs/api-contract.md)：前後端與資料庫共用 REST API 與 JSON 契約規格
 - [`docs/frontend.md`](docs/frontend.md)：Vue 3 元件架構與 Figma 7 大畫面對應說明
 - [`docs/backend.md`](docs/backend.md)：FastAPI 路由模組、Twitch OAuth 2.0 認證與 EventSub Webhook 冪等去重設計
-- [`docs/database-sql.md`](docs/database-sql.md)：PostgreSQL 15 張表 Schema、助教回饋修正對照與 **10 組核心 SQL／MongoDB 查詢詳解**
+- [`docs/database-sql.md`](docs/database-sql.md)：PostgreSQL 17 張表 Schema、MongoDB 4 個 collections、助教回饋修正對照與 **10 組核心 SQL／MongoDB 查詢詳解**
 - [`docs/performance-concurrency.md`](docs/performance-concurrency.md)：MVCC／Row Lock 併行控制設計與 **12 萬筆資料 `EXPLAIN ANALYZE` 建索引前後實測比較**
 - [`docs/testing.md`](docs/testing.md)：四層自動化測試說明與壓測指令

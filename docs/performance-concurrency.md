@@ -13,7 +13,7 @@ FastAPI routes → Repository Protocol → DatabaseRepository
                                       ├─ psycopg_pool → PostgreSQL 16
                                       │  使用者、場次、事件與 subtype、收藏、關鍵字、標籤
                                       └─ MongoClient → MongoDB 7
-                                         search_logs、thread_view_logs
+                                         search_logs、thread_view_logs、follower_snapshot_meta、follower_snapshot_buckets
 ```
 
 - `backend/app/db.py` 以 `RLock` 保護延遲建立的程序內 singleton，避免首次併行請求各自建立 pool/client。
@@ -22,7 +22,7 @@ FastAPI routes → Repository Protocol → DatabaseRepository
   每個請求取得獨立連線／交易，不共享 cursor；MongoClient 自帶 thread-safe 連線池。
 - `DATA_BACKEND` 預設為 **`database`**；`db` 為相容別名。`mock` 明確切換到原本的記憶體實作。
   缺少連線設定或服務失效時不偷偷切回 Mock，以免「成功寫入但其實未保存」。
-  設定只來自程序環境變數，不讀取 dotenv 檔案。
+  `backend/app/config.py` 透過 `load_dotenv(..., override=False)` 載入專案根目錄 `.env`，且程序環境變數優先於 `.env`。
 - FastAPI lifespan 結束時呼叫 `close_db_clients()` 關閉兩種 client 並清空 singleton；
   下一次 lifespan 可重新建立。每個 Uvicorn worker 各有 pool，總連線上限須乘上 worker 數。
 - `/api/health` 分別執行 PostgreSQL `SELECT 1` 與 MongoDB `ping`。

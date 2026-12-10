@@ -26,8 +26,8 @@ frontend/src/
 │   ├── useSearchPagination.js      # 通用搜尋分頁、競態防護與錯誤重試狀態管理
 │   └── useCollectionActions.js     # 書籤收藏／取消收藏同步工具（同步更新清單與對話樹節點）
 ├── i18n/
-│   ├── en.js                       # 英文介面語系字典（328 組鍵值）
-│   └── zhTW.js                     # 繁體中文介面語系字典（與 en.js 1:1 完整對應）
+│   ├── en.js                       # 英文介面語系字典（398 組鍵值）
+│   └── zhTW.js                     # 繁體中文介面語系字典（398 組鍵值，與 en.js 100% 完整對應）
 ├── utils/
 │   └── time.js                     # 統一 UTC+8（Asia/Taipei）日期時間格式化工具（供所有頁面與對話樹共用）
 ├── api/
@@ -41,7 +41,8 @@ frontend/src/
 │   ├── SearchPagination.vue        # 上下雙端同步分頁導覽列與錯誤重試提示元件（支援 position="top" | "bottom"）
 │   ├── UserLookupInput.vue         # 隱私優先之使用者自動完成搜尋輸入框（250ms 防抖、支援中英文 login／display_name、圓形頭貼與 Display Name (@login) 清單，取代暴露完整名單之 <select>）
 │   ├── ThreadModal.vue             # 對話樹彈窗（視覺化 WITH RECURSIVE 多層縮排對話串；已登入 Viewer 角色顯示書籤收藏鈕）
-│   └── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜（讀取每日同步產生之 follower_daily_change；退追／unfollow 資訊統一於此呈現，不列入即時事件篩選器）
+│   ├── FollowerChangesDrawer.vue   # 追隨者新增／退追差異右側抽屜（讀取每日同步產生之 follower_daily_change；退追／unfollow 資訊統一於此呈現，不列入即時事件篩選器）
+│   └── MockEventDrawer.vue         # Mock 模式專屬浮動事件模擬器抽屜（僅於 DATA_BACKEND=mock 或 VITE_API_MODE=mock 時顯示，供助教測試即時注入模擬 EventSub 事件）
 └── views/
     ├── DashboardView.vue           # [Broadcaster 專屬 | Figma P.10] 本人頻道總覽、依事件類型切換之每日趨勢折線圖（涵蓋 6 類即時事件，不含 unfollow）、最新事件動態
     ├── MessageSearchView.vue       # [三層共用 | Figma P.11-12] Guest 唯讀查詢（無書籤）；已登入 Viewer 支援跨頻道查詢與書籤收藏；Broadcaster 鎖定自身頻道查詢訊息與對話樹；Broadcaster／Chatter 採用 UserLookupInput 搜尋，結果區提供手動 Refresh 按鈕、上下雙端分頁列與 UTC+8 時間顯示
@@ -57,7 +58,7 @@ frontend/src/
 
 ### 2.1 三層權限控管、嚴格身分隔離與權限邊界（Guest / User / Broadcaster）
 
-原先位於側邊欄底部的前端 **EventSub 模擬器**已自前端 UI 移除，改由三層權限認證與完整 OAuth 撤銷區塊取代；同時 `SidebarNav.vue` **已全面移除「Active Channel」與「Viewing As / Logged-in User」身分切換／冒用下拉選單**，目前操作的帳號與頻道身分嚴格由登入之 Twitch 帳號（`tw_session` Cookie）決定。`useSession.js` 定義 `GUEST_PAGES`、`ROLE_PAGES`、`isRoleAllowed()`、`isPageAllowed()` 與 `resolvePageForRole()`，於側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行三層權限邊界（沿用 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
+在正式環境／`DATA_BACKEND=database` 模式下，前端已完全隱藏 **EventSub 模擬器**，側邊欄底部由三層權限認證與完整 OAuth 撤銷區塊組成；僅於 **Mock 模式**（`DATA_BACKEND=mock` 或 `VITE_API_MODE=mock`）時，側邊欄才會顯示 **Demo Admin Login（示範管理員登入）** 按鈕與浮動 **Event Simulator** 抽屜（`MockEventDrawer.vue`），方便助教無須 Twitch OAuth 即可測試全站流程與即時事件注入。同時 `SidebarNav.vue` **已全面移除「Active Channel」與「Viewing As / Logged-in User」身分切換／冒用下拉選單**，目前操作的帳號與頻道身分嚴格由登入之 Twitch 帳號（`tw_session` Cookie）決定。`useSession.js` 定義 `GUEST_PAGES`、`ROLE_PAGES`、`isRoleAllowed()`、`isPageAllowed()` 與 `resolvePageForRole()`，於側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行三層權限邊界（沿用 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
 
 - **Tier 1 — 未登入訪客（Guest，預設狀態）**：
   - 僅顯示且僅可存取 `GUEST_PAGES`（**僅 `Message Search`**），預設首頁為 `Message Search`。
