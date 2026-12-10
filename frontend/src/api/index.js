@@ -24,7 +24,9 @@ async function http(path, options = {}) {
     } catch {
       // ignore parse error
     }
-    throw new Error(detail)
+    const error = new Error(detail)
+    error.status = res.status
+    throw error
   }
   return res.json()
 }

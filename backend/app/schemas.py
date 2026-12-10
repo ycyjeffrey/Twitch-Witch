@@ -45,6 +45,7 @@ class AuthStatus(BaseModel):
     is_admin: bool = False
     twitch_configured: bool
     mock_mode: bool = False
+    dev_login_enabled: bool = False
     twitch_connections_url: str | None = None
     missing_broadcaster_scopes: list[str] | None = None
 

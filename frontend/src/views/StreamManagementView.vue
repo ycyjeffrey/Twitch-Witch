@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, toRefs } from 'vue'
-import { Tag, X, Trash2, Filter } from 'lucide-vue-next'
+import { Tag, X, Trash2, Filter, Pencil, AlertTriangle, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { useI18n } from '../composables/useI18n'
@@ -17,6 +17,10 @@ const { tagForm, filterTagId } = toRefs(usePageDraft('streams', {
   filterTagId: '',
 }).value)
 const selectedTagByStream = ref({})
+const editingTag = ref(null)
+const editForm = ref({ tag_name: '', description: '' })
+const editSaving = ref(false)
+const editConflict = ref(false)
 
 const activeFilterTag = computed(() =>
   tags.value.find((t) => String(t.tag_id) === String(filterTagId.value)) || null,
@@ -61,9 +65,68 @@ async function createTag() {
   }
 }
 
+function startEditTag(tg) {
+  editingTag.value = {
+    tag_id: tg.tag_id,
+    original_name: tg.tag_name,
+    expected_updated_at: tg.updated_at,
+  }
+  editForm.value = {
+    tag_name: tg.tag_name || '',
+    description: tg.description || '',
+  }
+  editConflict.value = false
+}
+
+function cancelEditTag() {
+  editingTag.value = null
+  editConflict.value = false
+}
+
+async function reloadLatestForEdit() {
+  await load()
+  if (!editingTag.value) return
+  const fresh = tags.value.find((tg) => String(tg.tag_id) === String(editingTag.value.tag_id))
+  if (!fresh) {
+    cancelEditTag()
+    notify(t('streams.toastTagMissingOnReload'), 'info')
+    return
+  }
+  startEditTag(fresh)
+}
+
+async function saveEditTag() {
+  if (!editingTag.value || !editForm.value.tag_name.trim() || editSaving.value) return
+  editSaving.value = true
+  try {
+    await api.updateTag(editingTag.value.tag_id, {
+      broadcaster_id: state.broadcasterId,
+      tag_name: editForm.value.tag_name.trim(),
+      description: editForm.value.description.trim(),
+      expected_updated_at: editingTag.value.expected_updated_at,
+    })
+    notify(t('streams.toastTagUpdated'), 'success')
+    cancelEditTag()
+    await load()
+  } catch (err) {
+    if (err?.status === 409) {
+      editConflict.value = true
+      notify(t('streams.toastTagConflict'), 'error')
+      await load()
+    } else {
+      notify(err.message, 'error')
+    }
+  } finally {
+    editSaving.value = false
+  }
+}
+
 async function removeTagDef(tag) {
   try {
     await api.deleteTag(tag.tag_id, { broadcaster_id: state.broadcasterId })
+    if (editingTag.value && String(editingTag.value.tag_id) === String(tag.tag_id)) {
+      cancelEditTag()
+    }
     const wasFiltered = String(filterTagId.value) === String(tag.tag_id)
     if (wasFiltered) {
       filterTagId.value = ''
@@ -103,6 +166,7 @@ async function detachTag(st, tagId) {
 watch(() => state.broadcasterId, () => {
   filterTagId.value = ''
   selectedTagByStream.value = {}
+  cancelEditTag()
 }, { flush: 'sync' })
 watch(() => [state.broadcasterId, filterTagId.value, state.refreshTick], load)
 onMounted(load)
@@ -120,7 +184,7 @@ onMounted(load)
     </div>
 
     <!-- Custom Channel Tags -->
-    <form class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4" @submit.prevent="createTag">
+    <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-lg font-bold text-white flex items-center gap-2">
           <Tag class="w-4 h-4 text-[#A970FF]" /> {{ t('streams.customTagsTitle') }}
@@ -132,7 +196,11 @@ onMounted(load)
           {{ t('streams.readOnlyAdminBadge') }}
         </span>
       </div>
-      <div v-if="!isAdminInspectingOther" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+      <form
+        v-if="!isAdminInspectingOther"
+        class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+        @submit.prevent="createTag"
+      >
         <div class="sm:col-span-4">
           <label class="block text-xs text-zinc-400 mb-1">{{ t('streams.tagNameLabel') }}</label>
           <input
@@ -159,7 +227,7 @@ onMounted(load)
             {{ t('streams.addTagBtn') }}
           </button>
         </div>
-      </div>
+      </form>
 
       <div class="flex flex-wrap gap-2 pt-1">
         <div
@@ -169,7 +237,9 @@ onMounted(load)
           :class="
             String(filterTagId) === String(tg.tag_id)
               ? 'bg-[#9146FF]/20 border-[#9146FF] text-white'
-              : 'bg-[#252530] border-zinc-700 text-zinc-200'
+              : editingTag && String(editingTag.tag_id) === String(tg.tag_id)
+                ? 'bg-amber-500/15 border-amber-500/60 text-white'
+                : 'bg-[#252530] border-zinc-700 text-zinc-200'
           "
         >
           <button
@@ -179,6 +249,15 @@ onMounted(load)
             @click="toggleTagFilter(tg.tag_id)"
           >
             #{{ tg.tag_name }}
+          </button>
+          <button
+            v-if="!isAdminInspectingOther"
+            type="button"
+            class="text-zinc-400 hover:text-amber-300 cursor-pointer"
+            :title="t('streams.editTagTitle')"
+            @click="startEditTag(tg)"
+          >
+            <Pencil class="w-3 h-3" />
           </button>
           <button
             v-if="!isAdminInspectingOther"
@@ -194,7 +273,91 @@ onMounted(load)
           {{ isAdminInspectingOther ? t('streams.noTagsAdmin') : t('streams.noTagsSelf') }}
         </span>
       </div>
-    </form>
+
+      <!-- Inline Tag Editor (Optimistic Locking / 409 Conflict Demo) -->
+      <form
+        v-if="editingTag && !isAdminInspectingOther"
+        class="mt-3 p-4 rounded-xl bg-[#13131A] border border-zinc-700/80 space-y-3"
+        @submit.prevent="saveEditTag"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-white">
+              {{ t('streams.editTagHeading', { name: editingTag.original_name }) }}
+            </h3>
+            <p v-if="editingTag.expected_updated_at" class="text-[11px] font-mono text-zinc-400 mt-0.5">
+              {{ t('streams.tagUpdatedAtHint', { time: formatTime(editingTag.expected_updated_at) }) }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="text-zinc-400 hover:text-white cursor-pointer"
+            :title="t('common.close')"
+            @click="cancelEditTag"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div
+          v-if="editConflict"
+          class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div class="flex items-start gap-2 min-w-0">
+            <AlertTriangle class="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <div class="space-y-0.5">
+              <div class="font-semibold text-rose-100">{{ t('streams.tagConflictTitle') }}</div>
+              <p class="text-rose-200/90">{{ t('streams.tagConflictDesc') }}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-xs font-semibold text-white transition cursor-pointer shrink-0"
+            @click="reloadLatestForEdit"
+          >
+            <RefreshCw class="w-3.5 h-3.5" /> {{ t('streams.reloadLatestTagBtn') }}
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-4">
+            <label class="block text-xs text-zinc-400 mb-1">{{ t('streams.tagNameLabel') }}</label>
+            <input
+              v-model="editForm.tag_name"
+              type="text"
+              required
+              :placeholder="t('streams.tagNamePlaceholder')"
+              class="w-full bg-[#1C1C24] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+            />
+          </div>
+          <div class="sm:col-span-5">
+            <label class="block text-xs text-zinc-400 mb-1">{{ t('streams.descriptionLabel') }}</label>
+            <input
+              v-model="editForm.description"
+              type="text"
+              :placeholder="t('streams.descriptionPlaceholder')"
+              class="w-full bg-[#1C1C24] border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#9146FF]"
+            />
+          </div>
+          <div class="sm:col-span-3 flex items-center gap-2">
+            <button
+              type="submit"
+              :disabled="editSaving || !editForm.tag_name.trim()"
+              class="flex-1 py-2 px-3 rounded-xl bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-50 text-sm font-semibold text-white transition cursor-pointer"
+            >
+              {{ editSaving ? t('streams.savingBtn') : t('streams.saveChangesBtn') }}
+            </button>
+            <button
+              type="button"
+              class="py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sm font-medium text-zinc-200 transition cursor-pointer"
+              @click="cancelEditTag"
+            >
+              {{ t('common.cancel') }}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
 
     <!-- Stream Sessions List -->
     <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">

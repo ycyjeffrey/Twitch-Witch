@@ -58,6 +58,8 @@ docker compose ps
   .venv\Scripts\python db/seed.py --scale medium
   ```
   > 💡 若 Windows 使用 Python Launcher 亦可將第一行改為 `py -3 -m venv .venv`；`--scale` 可選 `small` [1.5k] / `medium` [25k，符合課程萬筆要求] / `large` [120k]。
+  >
+  > 📅 **Demo / 評分展示日期定位（`--base-now`）**：預設不加參數時，`db/seed.py` 會固定以 `2026-11-05` 為基準日（以確保 `tests/db/` 測試結果完全可重現）。若為現場 Demo 或助教評分，建議加上 `--base-now`（例如 `.venv/bin/python db/seed.py --scale medium --base-now` 或 Windows 的 `.venv\Scripts\python db/seed.py --scale medium --base-now`），讓 7d / 15d / 30d 的 Dashboard 與 Analytics 圖表皆以**當日**為基準自動填入近期資料。
 
 ### Step 2：啟動 FastAPI 後端伺服器（Port 8000，免設 `PYTHONPATH`）
 
@@ -74,6 +76,20 @@ docker compose ps
   ```
 
 > 💡 若目前已手動啟用虛擬環境，三個作業系統皆可直接執行相同指令：`uvicorn app.main:app --app-dir backend --reload --port 8000`。
+>
+> 🔑 **Full DB Mode 助教／免 OAuth 示範登入（`ENABLE_DEV_LOGIN=true`）**：正式環境預設 `ENABLE_DEV_LOGIN=false`。若助教或展示環境未設定 Twitch OAuth 憑證，但希望直接連線**真實 PostgreSQL + MongoDB** 解鎖 Broadcaster / Viewer / Admin 全功能並操作雙分頁併行展示，啟動後端時加上 `ENABLE_DEV_LOGIN=true` 即可於側邊欄顯示 **Demo Admin Login（示範管理員登入）** 按鈕：
+> - **🍎 macOS / 🐧 Linux（`zsh` / `bash`）**：
+>   ```bash
+>   ENABLE_DEV_LOGIN=true .venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+>   ```
+> - **🪟 Windows PowerShell**：
+>   ```powershell
+>   $env:ENABLE_DEV_LOGIN="true"; .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+>   ```
+> - **🪟 Windows CMD**：
+>   ```cmd
+>   set ENABLE_DEV_LOGIN=true && .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+>   ```
 
 - 健康檢查：`http://localhost:8000/api/health`（確認 `postgres: true, mongodb: true`）
 - 互動式 API 文件：`http://localhost:8000/docs`
@@ -114,9 +130,9 @@ npm run dev
   set DATA_BACKEND=mock && .venv\Scripts\python -m uvicorn app.main:app --app-dir backend --reload --port 8000
   ```
 
-啟動前端後造訪 `http://localhost:5173`，即自動啟用兩項 **Mock 專屬快速展示工具**（於 `DATA_BACKEND=database` 正式模式下後端嚴格回傳 `404` 並停用預設管理員身分）：
-- **一鍵 Mock Admin 登入（`u_shroud`）**：點擊側邊欄的 **Demo Admin Login**（中文：**示範管理員登入**，呼叫 `POST /api/auth/mock/login`），無須 Twitch OAuth 即可直接以管理員暨實況主身分（`is_admin: true`、`is_broadcaster: true`）瀏覽 Dashboard、Analytics、Stream Management 與 Admin 跨頻道檢視頁面。
-- **側邊欄 Event Simulator 抽屜**：點擊側邊欄的 **Event Simulator**（呼叫 `POST /api/simulator/emit`），可即時發送全部 8 類 EventSub 事件（`channel.chat.message` 含回覆串、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online`、`stream.offline`），立即觀察訊息搜尋、事件列表、儀表板統計與場次狀態更新。
+啟動前端後造訪 `http://localhost:5173`，即自動啟用兩項 **Mock 快速展示工具**（於 `DATA_BACKEND=database` 正式模式下預設皆嚴格回傳 `404` 並停用預設管理員身分；若僅需於真實雙資料庫模式啟用示範登入，請見上方 Step 2 的 `ENABLE_DEV_LOGIN=true`）：
+- **一鍵 Demo Admin 登入（`u_shroud`）**：點擊側邊欄的 **Demo Admin Login**（中文：**示範管理員登入**，呼叫 `POST /api/auth/mock/login`，於 `DATA_BACKEND=mock` 或 `ENABLE_DEV_LOGIN=true` 時啟用），無須 Twitch OAuth 即可直接以管理員暨實況主身分（`is_admin: true`、`is_broadcaster: true`）瀏覽 Dashboard、Analytics、Stream Management 與 Admin 跨頻道檢視頁面。
+- **側邊欄 Event Simulator 抽屜**：點擊側邊欄的 **Event Simulator**（呼叫 `POST /api/simulator/emit`，**嚴格限定 `DATA_BACKEND=mock` 模式**），可即時發送全部 8 類 EventSub 事件（`channel.chat.message` 含回覆串、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online`、`stream.offline`），立即觀察訊息搜尋、事件列表、儀表板統計與場次狀態更新。
 
 ---
 
@@ -173,9 +189,9 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 
 ## 4. 如何展示「雙前端視窗同步與併行控制」
 
-1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`，先透過側邊欄底部的 **Login with Twitch** 登入並點擊 **Authorize Broadcaster**（或於 Mock 模式操作）以解鎖實況主管理介面。
+1. 開啟兩個瀏覽器視窗 **Tab A** 與 **Tab B**，皆連向 `http://localhost:5173`，透過側邊欄底部的 **Login with Twitch** + **Authorize Broadcaster** 登入（或於 Full DB 模式搭配 `ENABLE_DEV_LOGIN=true`／Mock 模式點擊 **Demo Admin Login（示範管理員登入）**）以解鎖實況主管理介面。
 2. **即時事件寫入與跨視窗同步展示**：直接透過簽章之 EventSub Webhook 端點（`POST /api/webhooks/eventsub`）以 `curl`／Python 腳本或 Twitch CLI 送入新聊天訊息或 Bits 事件通知（當設定了 `TWITCH_WEBHOOK_SECRET`、Twitch OAuth 憑證或 `PUBLIC_BASE_URL` 時需附上有效的 `Twitch-Eventsub-Message-Signature` HMAC-SHA256 簽章標頭），隨後於 Tab A／Tab B 點擊 `Sync` 或重新整理，即可看到最新聊天訊息、儀表板統計與事件列表同步更新。
-3. **併行交易保護展示**：在 Tab A 與 Tab B 的 `Stream Management` 頁面同時編輯同一自訂 Tag，或執行多客戶端併發測試腳本直接驗證多執行緒併發修改同一 Tag 與重複寫入事件時，由樂觀鎖（`expected_updated_at`）與 PostgreSQL `SELECT ... FOR UPDATE` 攔截衝突（回傳 `409 Conflict`），絕不發生覆寫遺失：
+3. **併行交易保護展示（樂觀鎖 `409 Conflict`）**：在 Tab A 與 Tab B 皆開啟 `Stream Management` 頁面並對**同一個自訂 Tag** 點擊 **Edit（編輯）** 展開行內編輯表單；先在 Tab A 修改名稱或說明並儲存（成功 `200`，後端更新 `updated_at`），接著在尚未重新整理的 Tab B 以舊版 `expected_updated_at` 送出儲存，即可直接於前端觀察到 **`409 Conflict` 樂觀鎖衝突警示橫幅／Toast（並提示重新載入最新版本後重試）**，絕不發生 Lost Update。亦可執行多客戶端併發測試腳本，直接驗證多執行緒同時修改同一 Tag 與重複寫入事件時由樂觀鎖與 PostgreSQL `SELECT ... FOR UPDATE` 攔截衝突：
    - **🍎 macOS / 🐧 Linux**：`.venv/bin/python -m pytest tests/concurrency/test_multi_client_concurrency.py -v`
    - **🪟 Windows（`PowerShell` / `CMD`）**：`.venv\Scripts\python -m pytest tests/concurrency/test_multi_client_concurrency.py -v`
 
@@ -210,7 +226,7 @@ Twitch Witch 採用 **嚴格每使用者／每實況主隔離之三層權限模�
 
 ## 6. 資料庫備份匯出與還原（跨平台工具）
 
-專案提供跨平台 Python 腳本 `scripts/backup_db.py`（支援 Windows PowerShell / CMD、macOS 與 Linux，直接以二進位串流匯出與還原 PostgreSQL SQL Dump 及 MongoDB Archive 至 `backups/`，完全避免 Windows Shell 編碼損毀；`backups/` 已由 `.gitignore` 排除），同時保留 `scripts/backup_db.sh` 供 Unix 環境選用：
+本儲存庫已隨附完整雙資料庫備份檔 **`backups/postgres_backup.sql`**（`medium` 規模、25,000 筆事件）與 **`backups/mongo_backup.archive.gz`**，助教與組員免重新執行 Seed 即可一鍵還原展示環境。專案提供跨平台 Python 腳本 `scripts/backup_db.py`（支援 Windows PowerShell / CMD、macOS 與 Linux，直接以二進位串流匯出與還原 PostgreSQL SQL Dump 及 MongoDB Archive 至 `backups/`，完全避免 Windows Shell 編碼損毀），同時保留 `scripts/backup_db.sh` 供 Unix 環境選用：
 
 - **🍎 macOS / 🐧 Linux**：
   ```bash

@@ -1,0 +1,202 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1660" height="1118" viewBox="0 0 1660 1118">
+  <rect x="0" y="0" width="1660" height="1118" fill="#FFFFFF" />
+  <defs>
+    <marker id="arrow-solid" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#111827" />
+    </marker>
+    <marker id="arrow-pg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+    </marker>
+  </defs>
+  <text x="48" y="52" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" fill="#111827">Twitch Witch — MongoDB Document Schema Diagram</text>
+  <text x="48" y="78" font-family="Arial, Helvetica, sans-serif" font-size="13.5" fill="#4B5563">MongoDB 7 (4 Collections)  •  Versioned Bucket Pattern for Follower Snapshots (Single-Doc ACID Swap) + High-Volume Analytics Logs</text>
+  <rect x="40" y="102" width="1580" height="448" rx="10" ry="10" fill="#F0FDF4" stroke="#047857" stroke-width="1.5" stroke-dasharray="6 4" />
+  <text x="56" y="126" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="bold" fill="#047857">1. DAILY FOLLOWER SNAPSHOT STORE  (Versioned Bucket Pattern — O(F) Storage, Avoids 16 MB BSON Limit)</text>
+  <rect x="40" y="574" width="1580" height="434" rx="10" ry="10" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="6 4" />
+  <text x="56" y="598" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="bold" fill="#1D4ED8">2. Q10 HIGH-VOLUME ANALYTICS LOGS  (Append-Only Event Telemetry &amp; Aggregation Pipelines)</text>
+  <g id="col-follower_snapshot_meta">
+    <rect x="64" y="144" width="660" height="272" rx="8" ry="8" fill="#FFFFFF" stroke="#1F2937" stroke-width="1.6" />
+    <path d="M 72 144 H 716 Q 724 144 724 152 V 188 H 64 V 152 Q 64 144 72 144 Z" fill="#065F46" />
+    <line x1="64" y1="188" x2="724" y2="188" stroke="#1F2937" stroke-width="1.4" />
+    <text x="80" y="172" font-family="Menlo, Consolas, Monaco, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">follower_snapshot_meta</text>
+    <rect x="447.2" y="155" width="262.8" height="22" rx="4" ry="4" fill="#FFFFFF" fill-opacity="0.18" />
+    <text x="578.6" y="170" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">1 doc / broadcaster • ACID Pointer</text>
+    <rect x="80" y="197" width="28" height="16" rx="3" ry="3" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
+    <text x="94" y="209" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#92400E">PK</text>
+    <text x="115" y="210" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827" font-weight="bold" text-decoration="underline">_id</text>
+    <text x="306" y="210" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="456" y="210" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">broadcaster_id  (⇢ PG users.user_id)</text>
+    <text x="80" y="236" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">active_gen</text>
+    <text x="306" y="236" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">int32</text>
+    <text x="456" y="236" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Current active bucket generation</text>
+    <text x="80" y="262" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">last_sync_date</text>
+    <text x="306" y="262" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="456" y="262" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">ISO date (YYYY-MM-DD)</text>
+    <text x="80" y="288" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">total_followers</text>
+    <text x="306" y="288" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">int32</text>
+    <text x="456" y="288" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Total count across active buckets</text>
+    <text x="80" y="314" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">updated_at</text>
+    <text x="306" y="314" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">ISODate</text>
+    <text x="456" y="314" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Timestamp of atomic pointer swap</text>
+    <line x1="64" y1="334" x2="724" y2="334" stroke="#CBD5E1" stroke-width="1.2" />
+    <rect x="65" y="335" width="658" height="80" rx="6" ry="6" fill="#F8FAFC" />
+    <text x="80" y="353" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#334155">INDEXES</text>
+    <text x="80" y="373" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• _id_: { _id: 1 } [UNIQUE]</text>
+    <text x="80" y="395" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• idx_follower_meta_sync_date: { last_sync_date: -1 }</text>
+  </g>
+  <g id="col-follower_snapshot_buckets">
+    <rect x="880" y="144" width="716" height="366" rx="8" ry="8" fill="#FFFFFF" stroke="#1F2937" stroke-width="1.6" />
+    <path d="M 888 144 H 1588 Q 1596 144 1596 152 V 188 H 880 V 152 Q 880 144 888 144 Z" fill="#047857" />
+    <line x1="880" y1="188" x2="1596" y2="188" stroke="#1F2937" stroke-width="1.4" />
+    <text x="896" y="172" font-family="Menlo, Consolas, Monaco, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">follower_snapshot_buckets</text>
+    <rect x="1348.0" y="155" width="234.0" height="22" rx="4" ry="4" fill="#FFFFFF" fill-opacity="0.18" />
+    <text x="1465.0" y="170" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">≤ 5,000 followers / bucket doc</text>
+    <rect x="896" y="197" width="28" height="16" rx="3" ry="3" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
+    <text x="910" y="209" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#92400E">PK</text>
+    <text x="931" y="210" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827" font-weight="bold" text-decoration="underline">_id</text>
+    <text x="1122" y="210" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">ObjectId</text>
+    <text x="1272" y="210" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Auto-generated document ID</text>
+    <rect x="896" y="223" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="912" y="235" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="935" y="236" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">broadcaster_id</text>
+    <text x="1122" y="236" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="1272" y="236" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Owner channel (⇢ follower_snapshot_meta._id)</text>
+    <text x="896" y="262" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">gen</text>
+    <text x="1122" y="262" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">int32</text>
+    <text x="1272" y="262" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Matches active_gen (or staged next_gen)</text>
+    <text x="896" y="288" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">bucket</text>
+    <text x="1122" y="288" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">int32</text>
+    <text x="1272" y="288" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">0-based chunk index (0, 1, 2, ...)</text>
+    <text x="896" y="314" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">followers</text>
+    <text x="1122" y="314" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">object (map)</text>
+    <text x="1272" y="314" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Embedded map keyed by follower_user_id</text>
+    <rect x="900" y="330" width="676" height="108" rx="6" ry="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3" />
+    <text x="912" y="350" font-family="Menlo, Consolas, Monaco, monospace" font-size="12" font-weight="bold" fill="#334155">Embedded Map Entry  followers.&lt;follower_user_id: string&gt; : {</text>
+    <text x="928" y="372" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" fill="#111827">login</text>
+    <text x="1122" y="372" font-family="Menlo, Consolas, Monaco, monospace" font-size="12" font-weight="bold" fill="#0369A1">string</text>
+    <text x="1272" y="372" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Follower Twitch login (for unfollow diff)</text>
+    <text x="928" y="396" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" fill="#111827">display_name</text>
+    <text x="1122" y="396" font-family="Menlo, Consolas, Monaco, monospace" font-size="12" font-weight="bold" fill="#0369A1">string</text>
+    <text x="1272" y="396" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Follower display name</text>
+    <text x="928" y="420" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" fill="#111827">followed_at</text>
+    <text x="1122" y="420" font-family="Menlo, Consolas, Monaco, monospace" font-size="12" font-weight="bold" fill="#0369A1">string | null</text>
+    <text x="1272" y="420" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">ISO-8601 timestamp from Twitch Helix</text>
+    <line x1="880" y1="450" x2="1596" y2="450" stroke="#CBD5E1" stroke-width="1.2" />
+    <rect x="881" y="451" width="714" height="58" rx="6" ry="6" fill="#F8FAFC" />
+    <text x="896" y="469" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#334155">INDEXES</text>
+    <text x="896" y="489" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• uq_follower_bucket_broadcaster_gen_idx: { broadcaster_id: 1, gen: 1, bucket: 1 } [UNIQUE]</text>
+  </g>
+  <polyline points="724,231 776,231 776,231 878,231" fill="none" stroke="#111827" stroke-width="2.0" marker-end="url(#arrow-solid)" />
+  <text x="736" y="223" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="bold" fill="#111827">1</text>
+  <text x="856" y="223" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="bold" fill="#111827">0..N</text>
+  <rect x="740" y="302" width="124" height="86" rx="6" ry="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" />
+  <text x="748" y="319" font-family="Arial, Helvetica, sans-serif" font-size="10.8" font-weight="bold" fill="#065F46">Atomic Swap:</text>
+  <text x="748" y="334" font-family="Arial, Helvetica, sans-serif" font-size="10.8" font-weight="normal" fill="#065F46">1. Stage next_gen</text>
+  <text x="748" y="349" font-family="Arial, Helvetica, sans-serif" font-size="10.8" font-weight="normal" fill="#065F46">2. Commit PG diff</text>
+  <text x="748" y="364" font-family="Arial, Helvetica, sans-serif" font-size="10.8" font-weight="normal" fill="#065F46">3. Flip active_gen</text>
+  <text x="748" y="379" font-family="Arial, Helvetica, sans-serif" font-size="10.8" font-weight="normal" fill="#065F46">4. Prune old gen</text>
+  <g id="col-search_logs">
+    <rect x="64" y="616" width="730" height="376" rx="8" ry="8" fill="#FFFFFF" stroke="#1F2937" stroke-width="1.6" />
+    <path d="M 72 616 H 786 Q 794 616 794 624 V 660 H 64 V 624 Q 64 616 72 616 Z" fill="#1E40AF" />
+    <line x1="64" y1="660" x2="794" y2="660" stroke="#1F2937" stroke-width="1.4" />
+    <text x="80" y="644" font-family="Menlo, Consolas, Monaco, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">search_logs</text>
+    <rect x="538.8" y="627" width="241.20000000000002" height="22" rx="4" ry="4" fill="#FFFFFF" fill-opacity="0.18" />
+    <text x="659.4" y="642" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">Append-Only • Trending Keywords</text>
+    <rect x="80" y="669" width="28" height="16" rx="3" ry="3" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
+    <text x="94" y="681" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#92400E">PK</text>
+    <text x="115" y="682" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827" font-weight="bold" text-decoration="underline">_id</text>
+    <text x="306" y="682" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">ObjectId | string</text>
+    <text x="456" y="682" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Auto ObjectId (or deterministic seed ID)</text>
+    <text x="80" y="708" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">keyword</text>
+    <text x="306" y="708" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="456" y="708" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Raw user search query</text>
+    <text x="80" y="734" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">keyword_norm</text>
+    <text x="306" y="734" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="456" y="734" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Trimmed &amp; lowercased query</text>
+    <rect x="80" y="747" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="96" y="759" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="119" y="760" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">broadcaster_id</text>
+    <text x="306" y="760" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string | null</text>
+    <text x="456" y="760" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Filter scope (⇢ PG users.user_id)</text>
+    <text x="80" y="786" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">result_broadcaster_ids</text>
+    <text x="306" y="786" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">array&lt;string&gt;</text>
+    <text x="456" y="786" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Distinct channels in search results</text>
+    <rect x="80" y="799" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="96" y="811" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="119" y="812" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">user_id</text>
+    <text x="306" y="812" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string | null</text>
+    <text x="456" y="812" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Searching user (⇢ PG users.user_id)</text>
+    <text x="80" y="838" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">viewer_user_id</text>
+    <text x="306" y="838" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string | null</text>
+    <text x="456" y="838" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Viewer scope mirror for Q10</text>
+    <text x="80" y="864" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">result_count</text>
+    <text x="306" y="864" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">int32</text>
+    <text x="456" y="864" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Total matched messages</text>
+    <text x="80" y="890" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">searched_at</text>
+    <text x="306" y="890" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">ISODate</text>
+    <text x="456" y="890" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">UTC timestamp of search</text>
+    <line x1="64" y1="910" x2="794" y2="910" stroke="#CBD5E1" stroke-width="1.2" />
+    <rect x="65" y="911" width="728" height="80" rx="6" ry="6" fill="#F8FAFC" />
+    <text x="80" y="929" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#334155">INDEXES</text>
+    <text x="80" y="949" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• idx_search_broadcaster_time: { broadcaster_id: 1, searched_at: -1 }</text>
+    <text x="80" y="971" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• idx_search_time_keyword: { searched_at: -1, keyword: 1 }</text>
+  </g>
+  <g id="col-thread_view_logs">
+    <rect x="840" y="616" width="756" height="346" rx="8" ry="8" fill="#FFFFFF" stroke="#1F2937" stroke-width="1.6" />
+    <path d="M 848 616 H 1588 Q 1596 616 1596 624 V 660 H 840 V 624 Q 840 616 848 616 Z" fill="#1D4ED8" />
+    <line x1="840" y1="660" x2="1596" y2="660" stroke="#1F2937" stroke-width="1.4" />
+    <text x="856" y="644" font-family="Menlo, Consolas, Monaco, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">thread_view_logs</text>
+    <rect x="1340.8" y="627" width="241.20000000000002" height="22" rx="4" ry="4" fill="#FFFFFF" fill-opacity="0.18" />
+    <text x="1461.4" y="642" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">Append-Only • Hot Reply Threads</text>
+    <rect x="856" y="669" width="28" height="16" rx="3" ry="3" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
+    <text x="870" y="681" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#92400E">PK</text>
+    <text x="891" y="682" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827" font-weight="bold" text-decoration="underline">_id</text>
+    <text x="1082" y="682" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">ObjectId | string</text>
+    <text x="1232" y="682" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Auto ObjectId (or deterministic seed ID)</text>
+    <rect x="856" y="695" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="872" y="707" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="895" y="708" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">root_event_id</text>
+    <text x="1082" y="708" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="1232" y="708" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Canonical thread root (⇢ PG message_event.event_id)</text>
+    <rect x="856" y="721" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="872" y="733" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="895" y="734" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">focal_event_id</text>
+    <text x="1082" y="734" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="1232" y="734" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Clicked message node (⇢ PG message_event.event_id)</text>
+    <rect x="856" y="747" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="872" y="759" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="895" y="760" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">broadcaster_id</text>
+    <text x="1082" y="760" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string</text>
+    <text x="1232" y="760" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Channel owner (⇢ PG users.user_id)</text>
+    <rect x="856" y="773" width="32" height="16" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+    <text x="872" y="785" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+    <text x="895" y="786" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">user_id</text>
+    <text x="1082" y="786" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string | null</text>
+    <text x="1232" y="786" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Viewing user (⇢ PG users.user_id)</text>
+    <text x="856" y="812" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">viewer_user_id</text>
+    <text x="1082" y="812" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">string | null</text>
+    <text x="1232" y="812" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">Viewer scope mirror for Q10</text>
+    <text x="856" y="838" font-family="Menlo, Consolas, Monaco, monospace" font-size="13" fill="#111827">viewed_at</text>
+    <text x="1082" y="838" font-family="Menlo, Consolas, Monaco, monospace" font-size="12.5" font-weight="bold" fill="#0369A1">ISODate</text>
+    <text x="1232" y="838" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#4B5563">UTC timestamp of thread view</text>
+    <line x1="840" y1="858" x2="1596" y2="858" stroke="#CBD5E1" stroke-width="1.2" />
+    <rect x="841" y="859" width="754" height="102" rx="6" ry="6" fill="#F8FAFC" />
+    <text x="856" y="877" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="bold" fill="#334155">INDEXES</text>
+    <text x="856" y="897" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• idx_thread_broadcaster_time: { broadcaster_id: 1, viewed_at: -1 }</text>
+    <text x="856" y="919" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• idx_thread_root_time: { root_event_id: 1, viewed_at: -1 }</text>
+    <text x="856" y="941" font-family="Menlo, Consolas, Monaco, monospace" font-size="11.5" fill="#0F172A">• idx_thread_time: { viewed_at: -1 }</text>
+  </g>
+  <rect x="40" y="1034" width="1580" height="58" rx="8" ry="8" fill="#F9FAFB" stroke="#D1D5DB" stroke-width="1.2" />
+  <text x="58" y="1068" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="bold" fill="#111827">LEGEND:</text>
+  <rect x="132" y="1054" width="28" height="18" rx="3" ry="3" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
+  <text x="146" y="1067" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#92400E">PK</text>
+  <text x="168" y="1068" font-family="Arial, Helvetica, sans-serif" font-size="12.5" fill="#374151">Document Primary Key (_id)</text>
+  <rect x="372" y="1054" width="32" height="18" rx="3" ry="3" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1" />
+  <text x="388" y="1067" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="bold" fill="#3730A3">REF</text>
+  <text x="412" y="1068" font-family="Arial, Helvetica, sans-serif" font-size="12.5" fill="#374151">Logical Reference (⇢ PostgreSQL table.column or sibling MongoDB collection)</text>
+  <line x1="900" y1="1063" x2="948" y2="1063" stroke="#111827" stroke-width="2" marker-end="url(#arrow-solid)" />
+  <text x="958" y="1068" font-family="Arial, Helvetica, sans-serif" font-size="12.5" fill="#374151">MongoDB 1:N Versioned Bucket Reference</text>
+  <rect x="1245" y="1053" width="28" height="20" rx="4" ry="4" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 2" />
+  <text x="1282" y="1068" font-family="Arial, Helvetica, sans-serif" font-size="12.5" fill="#374151">Embedded Sub-Document / Map</text>
+</svg>

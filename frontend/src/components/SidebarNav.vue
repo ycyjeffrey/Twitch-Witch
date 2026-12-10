@@ -215,6 +215,7 @@ async function handleLogout() {
       user: null,
       twitch_configured: state.twitchConfigured,
       mock_mode: state.mockMode,
+      dev_login_enabled: state.devLoginEnabled,
     })
     authBusy.value = false
     notify(t('sidebar.toast.loggedOut'), 'info')
@@ -373,7 +374,7 @@ async function handleLogout() {
 
       <!-- Tier 1 (Guest): Mock Admin One-Click Login &/or Login with Twitch -->
       <div v-if="!state.authenticated" class="space-y-2">
-        <template v-if="state.mockMode">
+        <template v-if="state.devLoginEnabled">
           <button
             type="button"
             :disabled="authBusy"
@@ -389,11 +390,11 @@ async function handleLogout() {
         </template>
 
         <button
-          v-if="!state.mockMode || state.twitchConfigured"
+          v-if="!state.devLoginEnabled || state.twitchConfigured"
           type="button"
           :disabled="authBusy"
           :class="
-            state.mockMode
+            state.devLoginEnabled
               ? 'w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#1B1B24] hover:bg-[#252530] disabled:opacity-60 border border-zinc-700/80 text-zinc-200 hover:text-white text-xs font-semibold transition cursor-pointer'
               : 'w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition cursor-pointer'
           "

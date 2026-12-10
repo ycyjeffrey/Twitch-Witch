@@ -60,6 +60,7 @@ const state = reactive({
   authUser: null,
   isAdmin: false,
   mockMode: false,
+  devLoginEnabled: false,
   mockDrawerOpen: false,
   twitchConfigured: false,
   twitchConnectionsUrl: 'https://www.twitch.tv/settings/connections',
@@ -171,6 +172,13 @@ export function useSession() {
     } else if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_MODE === 'mock') {
       state.mockMode = true
     }
+    if (authData && Object.prototype.hasOwnProperty.call(authData, 'dev_login_enabled')) {
+      state.devLoginEnabled = Boolean(authData.dev_login_enabled || state.mockMode)
+    } else if (authData && Object.prototype.hasOwnProperty.call(authData, 'mock_mode')) {
+      state.devLoginEnabled = Boolean(authData.mock_mode)
+    } else if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_MODE === 'mock') {
+      state.devLoginEnabled = true
+    }
     state.twitchConfigured = Boolean(authData?.twitch_configured)
     if (authData?.twitch_connections_url) {
       state.twitchConnectionsUrl = authData.twitch_connections_url
@@ -270,6 +278,7 @@ export function useSession() {
           is_admin: state.isAdmin,
           twitch_configured: state.twitchConfigured,
           mock_mode: state.mockMode,
+          dev_login_enabled: state.devLoginEnabled,
         })
       }
     } catch (err) {

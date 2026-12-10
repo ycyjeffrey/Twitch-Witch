@@ -38,7 +38,7 @@
   - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
   - DB 模式分別 ping 真實資料庫；任一不可用時 `status: "degraded"`，對應旗標為 `false`。`DATA_BACKEND` 預設 `database`，亦接受 `db`；離線展示須明確設為 `mock`。
 - **`GET /api/auth/me`**
-  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；`is_admin` 依環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 於伺服器端計算（於 `DATA_BACKEND=mock` 模式下 `u_shroud` 預設為管理員）；`mock_mode` 反映伺服器是否處於 `DATA_BACKEND=mock` 模式；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
+  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；`is_admin` 依環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 於伺服器端計算（於 `DATA_BACKEND=mock` 或 `ENABLE_DEV_LOGIN=true` 模式下 `u_shroud` 預設為管理員）；`mock_mode` 反映伺服器是否處於 `DATA_BACKEND=mock` 模式；`dev_login_enabled`（`bool`）於 `DATA_BACKEND=mock` 或 `ENABLE_DEV_LOGIN=true` 時為 `true`（其餘為 `false`）；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
     ```json
     {
       "authenticated": true,
@@ -53,11 +53,12 @@
       "twitch_configured": true,
       "missing_broadcaster_scopes": [],
       "is_admin": false,
-      "mock_mode": false
+      "mock_mode": false,
+      "dev_login_enabled": false
     }
     ```
-- **`POST /api/auth/mock/login`**（Mock 模式專屬；`DATA_BACKEND != mock` 時回傳 `404`）
-  - 僅於 `DATA_BACKEND=mock` 時可用，簽發 `u_shroud` 之 `tw_session` HttpOnly Cookie 並回傳 `AuthStatus`（`authenticated: true`、`is_admin: true`、`user.is_broadcaster: true`、`mock_mode: true`、`missing_broadcaster_scopes: []`），供 TA 與離線展示無須 Twitch OAuth 一鍵登入管理員暨實況主視角。
+- **`POST /api/auth/mock/login`**（於 `DATA_BACKEND=mock` 或 `ENABLE_DEV_LOGIN=true` 時啟用；其餘情況回傳 `404`）
+  - 僅於 `DATA_BACKEND=mock` 或明確設定 `ENABLE_DEV_LOGIN=true` 時可用（正式環境預設 `ENABLE_DEV_LOGIN=false` 回傳 `404`；而 `POST /api/simulator/emit` 仍嚴格限定 `DATA_BACKEND=mock` 模式）。簽發 `u_shroud` 之 `tw_session` HttpOnly Cookie 並回傳 `AuthStatus`（`authenticated: true`、`is_admin: true`、`user.is_broadcaster: true`、`dev_login_enabled: true`、`missing_broadcaster_scopes: []`），供 TA 與本機展示無須 Twitch OAuth 一鍵登入管理員暨實況主視角。
 - **`GET /api/admin/broadcasters`**（Admin 專屬）
   - 需已登入且符合環境變數 `ADMIN_TWITCH_LOGINS` 或 `ADMIN_USER_IDS` 白名單（未登入回傳 `401`，非管理員回傳 `403`）。
   - 回傳所有已授權實況主（`users.is_broadcaster = TRUE`）之清單，包含 OAuth Token 健康狀態（`token_status`: `"active" | "missing" | "refresh_failed" | "revoked"`、`missing_scopes`、`token_expires_at`、`token_updated_at`）與活動統計（`total_events` 僅計算非聊天事件 `event_type <> 'message'`、`total_messages` 獨立計算聊天訊息 `event_type = 'message'`、`total_streams`、`last_event_at`）。

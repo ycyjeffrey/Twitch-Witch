@@ -59,6 +59,7 @@ tests/concurrency/             # 真實 DB、多客戶端競爭及持久化驗�
 | 變數 | 預設值／用途 |
 |---|---|
 | `DATA_BACKEND` | `database`；`db` 為同義值，`mock` 為離線展示 |
+| `ENABLE_DEV_LOGIN` | `false`；設為 `true` 時允許於 `DATA_BACKEND=database` 模式下透過 `POST /api/auth/mock/login` 一鍵登入示範管理員（`u_shroud`）並於 `GET /api/auth/me` 回傳 `dev_login_enabled: true`，供無 Twitch OAuth 憑證之助教／本機展示使用（正式環境務必維持預設 `false`） |
 | `DATABASE_URL` | `postgresql://twitch:twitch_pw@localhost:5433/twitch_witch`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_URL` | `mongodb://localhost:27017`（對應 `docker-compose.yml` 預設埠；未設定或空字串時自動套用） |
 | `MONGO_DB` | `twitch_witch` |
@@ -132,8 +133,8 @@ ADD COLUMN IF NOT EXISTS twitch_chat_message_id VARCHAR(128) UNIQUE;
 |---|---|---|
 | GET | `/health`、`/users` | 健康狀態、平台使用者清單（含 `profile_image_url`） |
 | GET | `/users/search` | 使用者自動完成搜尋（`q`、`scope=broadcaster\|chatter\|initiator`、`broadcaster_id`、`limit`；`scope=initiator` 需登入並驗證實況主／Admin 讀取權限） |
-| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured, is_admin, mock_mode}`；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
-| POST | `/auth/mock/login` | **僅限 `DATA_BACKEND=mock` 模式**（`database` 模式回傳 `404`）；一鍵以示範管理員兼實況主（`u_shroud`）身分簽發 `tw_session` Cookie 供快速展示與助教測試 |
+| GET | `/auth/me` | 檢查 `tw_session` Cookie，回傳 `{authenticated, user, twitch_configured, is_admin, mock_mode, dev_login_enabled}`（`dev_login_enabled` 於 `DATA_BACKEND=mock` 或 `ENABLE_DEV_LOGIN=true` 時為 `true`）；若為已授權實況主，另回傳 `missing_broadcaster_scopes`（比對 `broadcaster_oauth_token.granted_scopes` 與 `TWITCH_BROADCASTER_SCOPES`） |
+| POST | `/auth/mock/login` | **限 `DATA_BACKEND=mock` 或 `ENABLE_DEV_LOGIN=true`**（其餘情況回傳 `404`）；一鍵以示範管理員兼實況主（`u_shroud`）身分簽發 `tw_session` Cookie 供快速展示與助教測試（註：`POST /simulator/emit` 仍嚴格限定 `DATA_BACKEND=mock`） |
 | GET | `/admin/broadcasters` | Admin 白名單專屬（`401`/`403`）；列出所有已授權實況主、OAuth Token 健康狀態、缺漏 Scopes 與事件／場次統計；Admin 並可唯讀跨頻道存取所有實況主 GET 端點（寫入端點仍嚴格限定本人） |
 | POST | `/admin/sync-followers` | Admin 白名單專屬（`401`/`403`）；手動觸發全站或單一實況主（選填 `broadcaster_id`）之每日追隨者快照同步與增減計算 |
 | POST | `/cron/sync-followers` | 排程觸發全站或單一實況主（選填 `broadcaster_id`）之每日追隨者同步；須以 `X-Cron-Secret` 或 `Authorization: Bearer` 通過 `CRON_SECRET` 驗證（未設定回傳 `503`、密鑰錯誤回傳 `401`） |

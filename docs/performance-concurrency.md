@@ -183,12 +183,12 @@ API 仍執行真正的同步端點、SQL 交易及 Mongo 操作，不替換 Repo
 lifespan 關閉與重開、PostgreSQL 故障時仍檢查 MongoDB、搜尋字面 SQL 符號、
 種子訊息 ID 回覆解析、全站搜尋即使空頁仍歸入所有命中頻道。
 
-驗證結果：
+驗證結果（對應目前完整自動化測試套件）：
 
-- `DATA_BACKEND=database`：functional + concurrency + e2e **91 passed**。
-- `DATA_BACKEND=mock`：functional + e2e **83 passed**。
-- `DATA_BACKEND=db` 相容別名：functional + e2e **83 passed**；未設定 `DATA_BACKEND` 時亦確認採 database 且雙庫健康檢查成功。
-- `tests/db`：schema／Q1–Q10／Mongo／重複 Seed **88 passed**。
+- `DATA_BACKEND=database`：functional（`130+`）+ concurrency（`8`）+ e2e（`8`）共 **146+ passed**。
+- `DATA_BACKEND=mock`：functional（`130+`）+ e2e（`8`）共 **138+ passed**。
+- `DATA_BACKEND=db` 相容別名：functional + e2e **138+ passed**；未設定 `DATA_BACKEND` 時亦確認採 database 且雙庫健康檢查成功。
+- `tests/db`：schema／Q1–Q10／Mongo／重複 Seed **87 passed**。
 
 HTTP 測試有既有 Starlette/httpx 相容層的 deprecation warning，不影響通過。
 這是應用內 HTTP 傳輸的整合／正確性測試，不是瀏覽器渲染、網路吞吐量或多機壓力測試。

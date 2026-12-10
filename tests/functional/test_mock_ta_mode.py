@@ -3,13 +3,23 @@
 import pytest
 
 from app.config import get_settings
-from app.deps import SESSION_COOKIE, is_admin_user
+from app.deps import SESSION_COOKIE, get_mock_repo, is_admin_user
 
 
 @pytest.fixture
 def backend_mode(monkeypatch):
-    def _set(mode: str, *, admin_user_ids: str | None = None, admin_twitch_logins: str | None = None):
+    def _set(
+        mode: str,
+        *,
+        admin_user_ids: str | None = None,
+        admin_twitch_logins: str | None = None,
+        enable_dev_login: str | None = None,
+    ):
         monkeypatch.setenv("DATA_BACKEND", mode)
+        if enable_dev_login is None:
+            monkeypatch.delenv("ENABLE_DEV_LOGIN", raising=False)
+        else:
+            monkeypatch.setenv("ENABLE_DEV_LOGIN", enable_dev_login)
         if admin_user_ids is not None:
             monkeypatch.setenv("ADMIN_USER_IDS", admin_user_ids)
         if admin_twitch_logins is not None:
@@ -248,6 +258,11 @@ def test_simulator_emit_all_8_subscription_types(client, backend_mode, token):
 def test_strict_mock_only_security_guards_in_database_mode(client, backend_mode):
     backend_mode("database", admin_user_ids="", admin_twitch_logins="")
 
+    me_resp = client.get("/api/auth/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["mock_mode"] is False
+    assert me_resp.json()["dev_login_enabled"] is False
+
     login_resp = client.post("/api/auth/mock/login")
     assert login_resp.status_code == 404
 
@@ -270,3 +285,46 @@ def test_strict_mock_only_security_guards_in_database_mode(client, backend_mode)
 
     backend_mode("database", admin_user_ids="", admin_twitch_logins="shroud")
     assert is_admin_user(shroud_user) is True
+
+
+def test_database_mode_opt_in_dev_login_allows_demo_admin_but_blocks_simulator(
+    client, backend_mode, monkeypatch
+):
+    backend_mode("database", admin_user_ids="", admin_twitch_logins="", enable_dev_login="true")
+    monkeypatch.setattr("app.deps.get_database_repo", get_mock_repo)
+
+    me_before = client.get("/api/auth/me")
+    assert me_before.status_code == 200
+    me_before_body = me_before.json()
+    assert me_before_body["mock_mode"] is False
+    assert me_before_body["dev_login_enabled"] is True
+
+    login_resp = client.post("/api/auth/mock/login")
+    assert login_resp.status_code == 200
+    assert SESSION_COOKIE in login_resp.cookies
+    body = login_resp.json()
+    assert body["authenticated"] is True
+    assert body["mock_mode"] is False
+    assert body["dev_login_enabled"] is True
+    assert body["is_admin"] is True
+    assert body["user"]["user_id"] == "u_shroud"
+    assert body["user"]["is_broadcaster"] is True
+
+    me_after = client.get("/api/auth/me")
+    assert me_after.status_code == 200
+    me_after_body = me_after.json()
+    assert me_after_body["authenticated"] is True
+    assert me_after_body["mock_mode"] is False
+    assert me_after_body["dev_login_enabled"] is True
+    assert me_after_body["is_admin"] is True
+
+    # Event Simulator remains strictly mock-only even with ENABLE_DEV_LOGIN=true
+    emit_resp = client.post(
+        "/api/simulator/emit",
+        json={
+            "broadcaster_id": "u_shroud",
+            "subscription_type": "channel.chat.message",
+            "message": "should still be blocked in database mode",
+        },
+    )
+    assert emit_resp.status_code == 404

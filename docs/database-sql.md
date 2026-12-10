@@ -4,7 +4,7 @@
 
 本文件說明 PostgreSQL 16 的 **17 張正規化資料表**、完整性觸發器、獨立效能索引、MongoDB 7 行為紀錄與追隨者版本化快照桶、可重複種子資料，以及 Q1–Q10 的可執行查詢與整合測試。本專案已於根目錄整合 `docker-compose.yml`，可直接啟動 PostgreSQL 16 與 MongoDB 7。
 
-欄位與刪除規則以現行 `db/schema.sql` 的明確 DDL 要求為準，功能語意依 `docs/api-contract.md`，並參考原始 `data_dictionary.tex`、`EventSub-Webhook-Events.md`。原始資料字典的 `twitch_user`／`broadcaster` 在此合併為 `users`；數字型平台 ID 改為 `VARCHAR(64)`。使用者透過 Twitch OAuth 登入時，後端會透過 `upsert_twitch_user` 寫入或更新 `users`（填入 `profile_image_url` 並設 `is_broadcaster = TRUE`）；原始規格中其餘未實作的 VOD、Shared Chat、moderation 與事件來源欄位，不假裝已有保存。
+欄位與刪除規則以現行 `db/schema.sql` 的明確 DDL 要求為準，功能語意依 `docs/api-contract.md`，並參考原始 `data_dictionary.tex`、`EventSub-Webhook-Events.md`。原始資料字典的 `twitch_user`／`broadcaster` 在此合併為 `users`；數字型平台 ID 改為 `VARCHAR(64)`。使用者透過基本 Twitch OAuth 登入（`GET /api/auth/twitch/callback`，`intent = "login"`）時，後端透過 `upsert_twitch_user` 寫入或更新 `users`（填入 `profile_image_url`，新使用者為 `is_broadcaster = FALSE` 之 Tier 2 Viewer，既有已授權實況主則保留原 `is_broadcaster` 狀態）；僅於使用者明確完成實況主授權（`GET /api/auth/twitch/authorize-broadcaster`，Tier 3）後才將 `is_broadcaster` 設為 `TRUE`。原始規格中其餘未實作的 VOD、Shared Chat、moderation 與事件來源欄位，不假裝已有保存。
 
 API 邊界注意事項：
 
@@ -291,14 +291,14 @@ hot_threads(database, start_date, end_date, broadcaster_id=None, limit=10)
 |---|---|
 | 實況主 | `u_shroud`、`u_pokimane`、`u_xqc` |
 | 觀眾 | `u_viewer1`、`u_gamer99`、`u_chatfan`、`u_nightowl`、`u_subking` |
-| 場次 | `st_101`、`st_102`、`st_103` |
+| 場次 | `st_101`、`st_102`、`st_103`、`st_104`（`u_xqc`） |
 | 標籤 | `tag_1` Ranked、`tag_2` Collab、`tag_3` Community、`tag_4` Variety |
 | 回覆鏈 | `ev_msg_1 → ev_msg_2 → ev_msg_3 → ev_msg_4`；箭頭表示後者回覆前者 |
 | 其他事件 | 另一頻道訊息、Follow、Sub、Sub End、具名／匿名 Cheer 與 Gift（另有 `follower_sync_run` 與 `follower_daily_change` 示範每日追隨差異資料） |
 | 收藏／追蹤 | 有效及 removed 收藏；頻道／全站及 active／paused 關鍵字 |
 | 合成資料 | 固定 random seed、120 位合成使用者、90 場歷史直播、六種事件及回覆 |
 
-原始 API 契約沒有列出這組 anchor IDs，故以 `db/seed.py` 的明確清單為準。固定基準時間為 **2026-11-05 06:00 UTC**；合成事件分布於此前 30 天，另外兩個 anchor 頻道在次日／第三日。展示近期期間時需使用涵蓋此區間的篩選，不能預期執行日的「最近七天」永遠有固定資料。
+原始 API 契約沒有列出這組 anchor IDs，故以 `db/seed.py` 的明確清單為準。預設固定基準時間為 **2026-11-05 06:00 UTC**（確保 `tests/db/` 測試結果完全可重現）；合成事件分布於此前 30 天，另外兩個 anchor 頻道在次日／第三日。若用於現場 Demo 或助教評分，可傳入 `--base-now`（以當日為基準）或 `--base-date YYYY-MM-DD`（自訂基準日）重新錨定所有種子時間戳，使 Dashboard 與 Analytics 的 7d / 15d / 30d 近期篩選立即可見豐富圖表資料。
 
 | scale | PostgreSQL 事件總數（含 anchors） | search logs | thread views |
 |---|---:|---:|---:|

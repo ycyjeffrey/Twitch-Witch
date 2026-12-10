@@ -12,7 +12,7 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js'
-import { Flame, Trophy, Sparkles } from 'lucide-vue-next'
+import { Flame, Trophy, Sparkles, Search, MessageSquareText, Database } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
 import { useI18n } from '../composables/useI18n'
@@ -44,6 +44,12 @@ const overview = ref({
 const interactions = ref({
   tag_effectiveness: [],
   top_viewers: [],
+})
+
+const behaviorInsights = ref({
+  trending_searches: [],
+  hot_threads: [],
+  mongo_available: true,
 })
 
 const streams = ref([])
@@ -110,8 +116,36 @@ async function loadStreamTimeline() {
   }
 }
 
+async function loadBehaviorInsights() {
+  try {
+    const res = await api.getBehaviorInsights({ broadcaster_id: state.broadcasterId })
+    const rawSearches = res?.trending_searches || res?.top_searched_keywords || []
+    const rawThreads = res?.hot_threads || res?.most_viewed_threads || []
+    behaviorInsights.value = {
+      trending_searches: rawSearches.map((item) => ({
+        keyword: item.keyword ?? item.query ?? '',
+        count: item.count ?? item.search_count ?? 0,
+      })),
+      hot_threads: rawThreads.map((item) => ({
+        root_event_id: item.root_event_id ?? item.parent_message_id ?? item.event_id,
+        message: item.message ?? item.preview ?? '',
+        author: item.author ?? null,
+        view_count: item.view_count ?? item.views ?? 0,
+        unique_viewers: item.unique_viewers ?? null,
+      })),
+      mongo_available: res?.mongo_available !== false,
+    }
+  } catch {
+    behaviorInsights.value = {
+      trending_searches: [],
+      hot_threads: [],
+      mongo_available: false,
+    }
+  }
+}
+
 async function loadAll() {
-  await Promise.all([loadOverview(), loadInteractions()])
+  await Promise.all([loadOverview(), loadInteractions(), loadBehaviorInsights()])
 }
 
 watch(() => [state.broadcasterId, state.refreshTick], loadAll)
@@ -432,6 +466,105 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
             <div class="text-right">
               <div class="text-lg font-bold text-emerald-400">{{ v.interaction_score }}</div>
               <div class="text-[10px] uppercase tracking-wider text-zinc-500">{{ t('analytics.scoreLabel') }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. NoSQL Behavior Insights (MongoDB search_logs + thread_view_logs) -->
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-bold text-white flex items-center gap-2">
+              <Database class="w-5 h-5 text-[#A970FF]" /> {{ t('analytics.behaviorInsightsTitle') }}
+            </h2>
+            <p class="text-xs text-zinc-400 mt-0.5">{{ t('analytics.behaviorInsightsSubtitle') }}</p>
+          </div>
+        </div>
+
+        <div
+          v-if="!behaviorInsights.mongo_available"
+          class="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200"
+        >
+          {{ t('analytics.mongoUnavailableNotice') }}
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Trending Searches -->
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <Search class="w-4 h-4 text-[#A970FF]" /> {{ t('analytics.trendingSearchesTitle') }}
+              </h3>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {{ t('analytics.trendingSearchesSource') }}
+              </span>
+            </div>
+
+            <div v-if="!behaviorInsights.trending_searches.length" class="py-6 text-center text-sm text-zinc-400">
+              {{ t('analytics.trendingSearchesEmpty') }}
+            </div>
+
+            <div v-else class="space-y-2.5">
+              <div
+                v-for="(item, idx) in behaviorInsights.trending_searches"
+                :key="`${item.keyword}-${idx}`"
+                class="p-3 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-3"
+              >
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-6 h-6 rounded-full bg-[#9146FF]/20 text-[#A970FF] font-bold text-xs flex items-center justify-center shrink-0">
+                    #{{ idx + 1 }}
+                  </span>
+                  <span class="text-sm font-semibold text-white truncate">{{ item.keyword }}</span>
+                </div>
+                <span class="text-xs font-mono px-2.5 py-1 rounded-full bg-[#181820] border border-zinc-700 text-purple-200 shrink-0">
+                  {{ t('analytics.searchCountUnit', { count: item.count.toLocaleString() }) }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Hot Threads -->
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <MessageSquareText class="w-4 h-4 text-amber-400" /> {{ t('analytics.hotThreadsTitle') }}
+              </h3>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {{ t('analytics.hotThreadsSource') }}
+              </span>
+            </div>
+
+            <div v-if="!behaviorInsights.hot_threads.length" class="py-6 text-center text-sm text-zinc-400">
+              {{ t('analytics.hotThreadsEmpty') }}
+            </div>
+
+            <div v-else class="space-y-2.5">
+              <div
+                v-for="(thread, idx) in behaviorInsights.hot_threads"
+                :key="`${thread.root_event_id}-${idx}`"
+                class="p-3.5 rounded-xl bg-[#252530] border border-zinc-800 flex items-start justify-between gap-3"
+              >
+                <div class="min-w-0 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="font-mono font-semibold text-[#A970FF]">
+                      {{ t('analytics.threadIdLabel', { id: thread.root_event_id }) }}
+                    </span>
+                    <span v-if="thread.author" class="text-zinc-400">@{{ thread.author }}</span>
+                  </div>
+                  <p class="text-sm text-zinc-200 line-clamp-2 break-words">
+                    {{ thread.message || t('analytics.threadNoPreview') }}
+                  </p>
+                </div>
+                <div class="text-right shrink-0 space-y-1">
+                  <div class="text-xs font-mono px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-200">
+                    {{ t('analytics.threadViewsUnit', { count: thread.view_count.toLocaleString() }) }}
+                  </div>
+                  <div v-if="thread.unique_viewers !== null" class="text-[11px] text-zinc-400">
+                    {{ t('analytics.threadUniqueViewers', { count: thread.unique_viewers.toLocaleString() }) }}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

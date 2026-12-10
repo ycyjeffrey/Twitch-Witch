@@ -353,6 +353,7 @@ export const mockApi = {
       is_admin: Boolean(mockAuthUser?.is_admin),
       twitch_configured: true,
       mock_mode: true,
+      dev_login_enabled: true,
     }
   },
 
@@ -419,6 +420,7 @@ export const mockApi = {
       is_admin: true,
       twitch_configured: true,
       mock_mode: true,
+      dev_login_enabled: true,
     }
   },
 

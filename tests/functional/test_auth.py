@@ -47,7 +47,9 @@ def test_auth_me_unauthenticated(client, monkeypatch):
     monkeypatch.setenv("TWITCH_CLIENT_SECRET", "")
     get_settings.cache_clear()
 
-    is_mock = get_settings().data_backend == "mock"
+    settings = get_settings()
+    is_mock = settings.data_backend == "mock"
+    dev_login = is_mock or settings.enable_dev_login
     response = client.get("/api/auth/me")
     assert response.status_code == 200
     assert response.json() == {
@@ -56,6 +58,7 @@ def test_auth_me_unauthenticated(client, monkeypatch):
         "is_admin": False,
         "twitch_configured": False,
         "mock_mode": is_mock,
+        "dev_login_enabled": dev_login,
     }
 
     _configure_twitch(monkeypatch)
@@ -67,6 +70,7 @@ def test_auth_me_unauthenticated(client, monkeypatch):
         "is_admin": False,
         "twitch_configured": True,
         "mock_mode": is_mock,
+        "dev_login_enabled": dev_login,
     }
 
 
@@ -179,7 +183,9 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
         assert "eventsub=" not in cb_resp.headers["location"]
         assert auth_router.SESSION_COOKIE in cb_resp.cookies
 
-        is_mock = get_settings().data_backend == "mock"
+        settings = get_settings()
+        is_mock = settings.data_backend == "mock"
+        dev_login = is_mock or settings.enable_dev_login
         me_resp = client.get("/api/auth/me")
         assert me_resp.status_code == 200
         assert me_resp.json() == {
@@ -195,6 +201,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
             "is_admin": False,
             "twitch_configured": True,
             "mock_mode": is_mock,
+            "dev_login_enabled": dev_login,
         }
 
         users_resp = client.get("/api/users")
@@ -223,6 +230,7 @@ def test_full_oauth_callback_flow_and_logout(client, monkeypatch):
             "is_admin": False,
             "twitch_configured": True,
             "mock_mode": is_mock,
+            "dev_login_enabled": dev_login,
         }
     finally:
         _cleanup_user("tw_987654")

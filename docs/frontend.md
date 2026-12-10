@@ -26,8 +26,8 @@ frontend/src/
 │   ├── useSearchPagination.js      # 通用搜尋分頁、競態防護與錯誤重試狀態管理
 │   └── useCollectionActions.js     # 書籤收藏／取消收藏同步工具（同步更新清單與對話樹節點）
 ├── i18n/
-│   ├── en.js                       # 英文介面語系字典（398 組鍵值）
-│   └── zhTW.js                     # 繁體中文介面語系字典（398 組鍵值，與 en.js 100% 完整對應）
+│   ├── en.js                       # 英文介面語系字典（424 組鍵值）
+│   └── zhTW.js                     # 繁體中文介面語系字典（424 組鍵值，與 en.js 100% 完整對應）
 ├── utils/
 │   └── time.js                     # 統一 UTC+8（Asia/Taipei）日期時間格式化工具（供所有頁面與對話樹共用）
 ├── api/
@@ -51,14 +51,18 @@ frontend/src/
     ├── KeywordTrackingView.vue     # [已登入 Viewer 專屬 | Figma P.15] 本人關鍵字追蹤管理（新增、命中數統計、暫停／恢復、一鍵跳轉搜尋）
     ├── AnalyticsView.vue           # [Broadcaster 專屬 | Figma P.16-18 + 助教建議延伸] 嚴格限定本人頻道（Admin 唯讀檢視模式可切換任意已授權頻道）
     │                               #   - 分頁 1 (Channel Overview)：追隨趨勢、小奇點長條圖、訂閱階層分佈、追隨變動抽屜（FollowerChangesDrawer 顯示每日新增／退追明細）
-    │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜（NoSQL 相關卡片暫不在前端顯示）
-    ├── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／編輯／刪除）、場次與 Tag 多對多標記及依標籤篩選場次；Admin 檢視他人頻道時自動切換唯讀模式並隱藏寫入控制項
+    │                               #   - 分頁 2 (Interaction Lab)：場次 Tag 互動流速比較、單場 15 分鐘高光時間軸、核心互動觀眾榜，以及透過 `GET /api/analytics/behavior-insights` 渲染之 NoSQL 行為洞察卡片：**Trending Searches**（`search_logs`）與 **Hot Threads**（`thread_view_logs`）
+    ├── StreamManagementView.vue    # [Broadcaster 專屬 | 補齊 Figma P.19] 嚴格限定本人頻道，檢視由 Twitch EventSub（stream.online／channel.update／stream.offline）自動同步之直播場次（已移除手動 Start Stream Session／End Stream 控制項），並管理頻道自訂 Tag（新增／行內編輯／刪除，編輯表單送出 `expected_updated_at` 樂觀鎖版本戳，遇 `409 Conflict` 時顯示衝突警示橫幅並提供重新載入最新資料後重試）、場次與 Tag 多對多標記及依標籤篩選場次；Admin 檢視他人頻道時自動切換唯讀模式並隱藏寫入控制項
     └── AdminOverviewView.vue       # [Admin 專屬] 僅於 `is_admin = true` 時顯示；呈現全站已授權實況主目錄、OAuth Token 健康狀態（Active / Missing / Needs Re-auth / Revoked）、缺漏 Scopes、事件／場次統計、手動觸發每日追隨者同步（Sync Followers，支援全站或單一實況主呼叫 POST /api/admin/sync-followers），以及一鍵 Inspect Channel 進入實況主 5 大分頁唯讀檢視（搭配 App.vue 頂部 Admin Inspection Banner 快速切換頻道）
 ```
 
 ### 2.1 三層權限控管、嚴格身分隔離與權限邊界（Guest / User / Broadcaster）
 
-在正式環境／`DATA_BACKEND=database` 模式下，前端已完全隱藏 **EventSub 模擬器**，側邊欄底部由三層權限認證與完整 OAuth 撤銷區塊組成；僅於 **Mock 模式**（`DATA_BACKEND=mock` 或 `VITE_API_MODE=mock`）時，側邊欄才會顯示 **Demo Admin Login（示範管理員登入）** 按鈕與浮動 **Event Simulator** 抽屜（`MockEventDrawer.vue`），方便助教無須 Twitch OAuth 即可測試全站流程與即時事件注入。同時 `SidebarNav.vue` **已全面移除「Active Channel」與「Viewing As / Logged-in User」身分切換／冒用下拉選單**，目前操作的帳號與頻道身分嚴格由登入之 Twitch 帳號（`tw_session` Cookie）決定。`useSession.js` 定義 `GUEST_PAGES`、`ROLE_PAGES`、`isRoleAllowed()`、`isPageAllowed()` 與 `resolvePageForRole()`，於側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行三層權限邊界（沿用 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
+在正式環境／`DATA_BACKEND=database`（且預設 `ENABLE_DEV_LOGIN=false`）模式下，前端已完全隱藏 **EventSub 模擬器**與示範登入按鈕，側邊欄底部由三層權限認證與完整 OAuth 撤銷區塊組成：
+- **Demo Admin Login（示範管理員登入）**：只要 `state.devLoginEnabled` 為 `true`（即後端為 `DATA_BACKEND=mock` 或明確設定 `ENABLE_DEV_LOGIN=true`），側邊欄即會顯示此按鈕，方便助教於 Mock 模式或 Full DB 模式下無須 Twitch OAuth 即可測試全站流程與雙分頁併行控制。
+- **Event Simulator 浮動抽屜（`MockEventDrawer.vue`）**：**嚴格依據 `state.mockMode`** 顯示（僅限 `DATA_BACKEND=mock` 或 `VITE_API_MODE=mock`），不會僅因 `ENABLE_DEV_LOGIN=true` 而於真實資料庫模式啟用。
+
+同時 `SidebarNav.vue` **已全面移除「Active Channel」與「Viewing As / Logged-in User」身分切換／冒用下拉選單**，目前操作的帳號與頻道身分嚴格由登入之 Twitch 帳號（`tw_session` Cookie）決定。`useSession.js` 定義 `GUEST_PAGES`、`ROLE_PAGES`、`isRoleAllowed()`、`isPageAllowed()` 與 `resolvePageForRole()`，於側邊欄選單（`SidebarNav.vue`）、程式化導覽（`navigate()`）與主畫面渲染（`App.vue`）強制執行三層權限邊界（沿用 `users.is_broadcaster` 欄位、零資料庫 Schema 變動）：
 
 - **Tier 1 — 未登入訪客（Guest，預設狀態）**：
   - 僅顯示且僅可存取 `GUEST_PAGES`（**僅 `Message Search`**），預設首頁為 `Message Search`。

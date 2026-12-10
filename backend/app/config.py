@@ -26,6 +26,7 @@ DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 class Settings(BaseModel):
     data_backend: Literal["database", "db", "mock"] = "database"
+    enable_dev_login: bool = False
     database_url: str = Field(default=DEFAULT_PG_URL, repr=False)
     mongo_url: str = Field(default=DEFAULT_MONGO_URL, repr=False)
     mongo_db: str = "twitch_witch"
@@ -111,6 +112,7 @@ def get_settings() -> Settings:
 
     return Settings(
         data_backend=os.getenv("DATA_BACKEND", "database").strip().lower(),
+        enable_dev_login=os.getenv("ENABLE_DEV_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"},
         database_url=os.getenv("DATABASE_URL") or DEFAULT_PG_URL,
         mongo_url=os.getenv("MONGO_URL") or DEFAULT_MONGO_URL,
         mongo_db=os.getenv("MONGO_DB", "twitch_witch"),

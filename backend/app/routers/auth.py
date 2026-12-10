@@ -166,6 +166,7 @@ def fetch_twitch_user(access_token: str, settings: Settings) -> dict[str, Any]:
 def auth_me(user: OptionalUser, repo: Repo):
     settings = get_settings()
     mock_mode = settings.data_backend == "mock"
+    dev_login_enabled = mock_mode or settings.enable_dev_login
     if user:
         payload: dict[str, Any] = {
             "authenticated": True,
@@ -173,6 +174,7 @@ def auth_me(user: OptionalUser, repo: Repo):
             "is_admin": is_admin_user(user, settings),
             "twitch_configured": settings.twitch_configured,
             "mock_mode": mock_mode,
+            "dev_login_enabled": dev_login_enabled,
         }
         if user.get("is_broadcaster"):
             token_record = repo.get_broadcaster_token(user["user_id"])
@@ -192,17 +194,20 @@ def auth_me(user: OptionalUser, repo: Repo):
         "is_admin": False,
         "twitch_configured": settings.twitch_configured,
         "mock_mode": mock_mode,
+        "dev_login_enabled": dev_login_enabled,
     }
 
 
 @router.post("/mock/login", response_model=AuthStatus, response_model_exclude_unset=True)
 def mock_login(request: Request, response: Response, repo: Repo):
     settings = get_settings()
-    if settings.data_backend != "mock":
+    mock_mode = settings.data_backend == "mock"
+    dev_login_enabled = mock_mode or settings.enable_dev_login
+    if not dev_login_enabled:
         raise RepositoryError(404, "Not Found")
     user = repo.get_user("u_shroud")
     if user is None:
-        raise RepositoryError(404, "Mock admin user not found")
+        raise RepositoryError(404, "Seeded demo user u_shroud not found; run db/seed.py first")
     if not user.get("is_broadcaster"):
         user = repo.set_broadcaster_status("u_shroud", True)
     session_payload: dict[str, Any] = {
@@ -224,7 +229,8 @@ def mock_login(request: Request, response: Response, repo: Repo):
         "user": user,
         "is_admin": True,
         "twitch_configured": settings.twitch_configured,
-        "mock_mode": True,
+        "mock_mode": mock_mode,
+        "dev_login_enabled": True,
         "missing_broadcaster_scopes": [],
     }
 
