@@ -126,11 +126,23 @@ COMMIT;
 
 ### 2.2 課堂雙分頁示範
 
-啟動真實 DB 模式的 API 後，在兩個瀏覽器分頁開啟 `http://localhost:8000/docs`。
-目前前端場次頁沒有完整 Tag 版本編輯 UI，因此使用 Swagger／DevTools 操作真實 HTTP，
-不假裝已有 UI 功能。
+#### 方式一：前端 UI 雙分頁直接示範（推薦）
 
-先在分頁 A 的 Console 建立示範 Tag：
+1. 以真實 DB 模式搭配 `ENABLE_DEV_LOGIN=true`（或已完成 Twitch Broadcaster OAuth 登入）啟動後端與前端 `http://localhost:5173`。
+2. 開啟兩個瀏覽器分頁（Tab A 與 Tab B），皆點選側邊欄 **Demo Admin Login（示範管理員登入）** 並進入 **`Stream Management`（場次管理）** 頁面。
+3. 在 Tab A 與 Tab B 同時對**同一個自訂 Tag** 點擊 **Edit（編輯）**，使兩邊都載入相同的 `expected_updated_at`。
+4. 先在 Tab A 修改名稱並儲存（成功回傳 `200 OK`）；再於尚未重載的 Tab B 修改名稱並儲存 → 後端 `SELECT ... FOR UPDATE` 偵測版本過期，直接回傳 `409 Conflict`，Tab B 隨即顯示樂觀鎖併行衝突警示橫幅與「載入最新重試」按鈕。
+
+#### 方式二：Swagger / DevTools 原生 HTTP 示範
+
+若想在瀏覽器 Console 直接觀察原始 HTTP 狀態碼與 JSON，先以 `ENABLE_DEV_LOGIN=true` 啟動真實 DB 模式 API，在兩個分頁開啟 `http://localhost:8000/docs` 並先登入取得 `tw_session` Cookie：
+
+```javascript
+// 先建立示範 Broadcaster/Admin Session Cookie（僅需在其中一個分頁執行一次）
+await fetch('/api/auth/mock/login', { method: 'POST' });
+```
+
+接著在分頁 A 的 Console 建立示範 Tag：
 
 ```javascript
 var demo = await (await fetch('/api/tags', {
@@ -185,9 +197,9 @@ lifespan 關閉與重開、PostgreSQL 故障時仍檢查 MongoDB、搜尋字面 
 
 驗證結果（對應目前完整自動化測試套件）：
 
-- `DATA_BACKEND=database`：functional（`130+`）+ concurrency（`8`）+ e2e（`8`）共 **146+ passed**。
-- `DATA_BACKEND=mock`：functional（`130+`）+ e2e（`8`）共 **138+ passed**。
-- `DATA_BACKEND=db` 相容別名：functional + e2e **138+ passed**；未設定 `DATA_BACKEND` 時亦確認採 database 且雙庫健康檢查成功。
+- `DATA_BACKEND=database`：functional（`131`）+ concurrency（`8`）+ e2e（`8`）共 **147 passed**。
+- `DATA_BACKEND=mock`：functional（`131`）+ e2e（`8`）共 **139 passed**。
+- `DATA_BACKEND=db` 相容別名：functional + e2e **139 passed**；未設定 `DATA_BACKEND` 時亦確認採 database 且雙庫健康檢查成功。
 - `tests/db`：schema／Q1–Q10／Mongo／重複 Seed **87 passed**。
 
 HTTP 測試有既有 Starlette/httpx 相容層的 deprecation warning，不影響通過。
