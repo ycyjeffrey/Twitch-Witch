@@ -61,8 +61,9 @@ def test_dashboard_reflects_ingestion_and_channel_scope(client, login_as, emit):
 
 def test_dashboard_rejects_missing_broadcaster_and_invalid_period(client, login_as):
     assert client.get("/api/dashboard").status_code == 401
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.get("/api/dashboard", params={"broadcaster_id": "missing"}).status_code == 403
+    login_as("u_shroud")
     assert client.get("/api/dashboard", params={"broadcaster_id": "u_shroud", "period": "1d"}).status_code == 422
     default_resp = client.get("/api/dashboard")
     assert default_resp.status_code == 200

@@ -18,6 +18,8 @@ import {
   ShieldOff,
   Unlink,
   Globe,
+  FlaskConical,
+  Zap,
 } from 'lucide-vue-next'
 
 const {
@@ -32,6 +34,7 @@ const {
   navigate,
   notify,
   triggerRefresh,
+  toggleMockDrawer,
 } = useSession()
 
 const { isZh, toggleLocale, t } = useI18n()
@@ -81,6 +84,21 @@ const userInitial = computed(() => {
   const label = state.authUser?.user_name || state.authUser?.user_login || 'T'
   return label.trim().charAt(0).toUpperCase() || 'T'
 })
+
+async function handleMockAdminLogin() {
+  if (authBusy.value) return
+  authBusy.value = true
+  try {
+    const authData = await api.loginMockAdmin()
+    setAuth(authData, { switchToAdmin: true })
+    const name = authData.user?.user_name || authData.user?.user_login || 'Admin'
+    notify(t('sidebar.toast.mockAdminWelcome', { name }), 'success')
+  } catch (err) {
+    notify(err.message || t('sidebar.toast.loginFailed'), 'error')
+  } finally {
+    authBusy.value = false
+  }
+}
 
 async function handleTwitchLogin() {
   if (authBusy.value) return
@@ -196,6 +214,7 @@ async function handleLogout() {
       authenticated: false,
       user: null,
       twitch_configured: state.twitchConfigured,
+      mock_mode: state.mockMode,
     })
     authBusy.value = false
     notify(t('sidebar.toast.loggedOut'), 'info')
@@ -336,19 +355,56 @@ async function handleLogout() {
         </button>
       </div>
 
-      <!-- Tier 1 (Guest): Login with Twitch -->
+      <!-- Mock Event Simulator Trigger (visible whenever backend runs in mock mode) -->
       <button
-        v-if="!state.authenticated"
+        v-if="state.mockMode"
         type="button"
-        :disabled="authBusy"
-        class="w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition cursor-pointer"
-        @click="handleTwitchLogin"
+        class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/35 text-xs font-semibold text-emerald-200 hover:text-white transition cursor-pointer"
+        @click="toggleMockDrawer()"
       >
-        <svg class="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 28" aria-hidden="true">
-          <path d="M2.149 0L0 4.656v19.442h6.749V28l4.656-3.902h3.724L24 15.226V0H2.149zm19.609 14.3l-3.725 3.724h-4.656l-3.902 3.902v-3.902H4.39V2.241h17.368V14.3zM17.28 6.55h-2.24v6.72h2.24V6.55zm-6.16 0H8.88v6.72h2.24V6.55z" />
-        </svg>
-        <span>{{ t('sidebar.loginWithTwitch') }}</span>
+        <span class="flex items-center gap-2 min-w-0">
+          <FlaskConical class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span class="truncate">{{ t('sidebar.mockSimulatorBtn') }}</span>
+        </span>
+        <span class="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-[10px] font-bold tracking-wider uppercase text-emerald-300 shrink-0">
+          {{ t('sidebar.mockModeBadge') }}
+        </span>
       </button>
+
+      <!-- Tier 1 (Guest): Mock Admin One-Click Login &/or Login with Twitch -->
+      <div v-if="!state.authenticated" class="space-y-2">
+        <template v-if="state.mockMode">
+          <button
+            type="button"
+            :disabled="authBusy"
+            class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-sm font-bold shadow-lg shadow-amber-500/20 transition cursor-pointer"
+            @click="handleMockAdminLogin"
+          >
+            <Zap class="w-4 h-4 shrink-0" />
+            <span>{{ t('sidebar.mockAdminLogin') }}</span>
+          </button>
+          <p class="text-[11px] leading-snug text-zinc-400 text-center px-1">
+            {{ t('sidebar.mockAdminLoginHint') }}
+          </p>
+        </template>
+
+        <button
+          v-if="!state.mockMode || state.twitchConfigured"
+          type="button"
+          :disabled="authBusy"
+          :class="
+            state.mockMode
+              ? 'w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#1B1B24] hover:bg-[#252530] disabled:opacity-60 border border-zinc-700/80 text-zinc-200 hover:text-white text-xs font-semibold transition cursor-pointer'
+              : 'w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#9146FF] hover:bg-[#772CE8] disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-purple-600/20 transition cursor-pointer'
+          "
+          @click="handleTwitchLogin"
+        >
+          <svg class="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 28" aria-hidden="true">
+            <path d="M2.149 0L0 4.656v19.442h6.749V28l4.656-3.902h3.724L24 15.226V0H2.149zm19.609 14.3l-3.725 3.724h-4.656l-3.902 3.902v-3.902H4.39V2.241h17.368V14.3zM17.28 6.55h-2.24v6.72h2.24V6.55zm-6.16 0H8.88v6.72h2.24V6.55z" />
+          </svg>
+          <span>{{ t('sidebar.loginWithTwitch') }}</span>
+        </button>
+      </div>
 
       <!-- Tier 2 (Twitch User) & Tier 3 (Broadcaster Authorized) -->
       <div

@@ -165,12 +165,14 @@ def fetch_twitch_user(access_token: str, settings: Settings) -> dict[str, Any]:
 @router.get("/me", response_model=AuthStatus, response_model_exclude_unset=True)
 def auth_me(user: OptionalUser, repo: Repo):
     settings = get_settings()
+    mock_mode = settings.data_backend == "mock"
     if user:
         payload: dict[str, Any] = {
             "authenticated": True,
             "user": user,
             "is_admin": is_admin_user(user, settings),
             "twitch_configured": settings.twitch_configured,
+            "mock_mode": mock_mode,
         }
         if user.get("is_broadcaster"):
             token_record = repo.get_broadcaster_token(user["user_id"])
@@ -189,6 +191,39 @@ def auth_me(user: OptionalUser, repo: Repo):
         "user": None,
         "is_admin": False,
         "twitch_configured": settings.twitch_configured,
+        "mock_mode": mock_mode,
+    }
+
+
+@router.post("/mock/login", response_model=AuthStatus, response_model_exclude_unset=True)
+def mock_login(request: Request, response: Response, repo: Repo):
+    settings = get_settings()
+    if settings.data_backend != "mock":
+        raise RepositoryError(404, "Not Found")
+    user = repo.get_user("u_shroud")
+    if user is None:
+        raise RepositoryError(404, "Mock admin user not found")
+    session_payload: dict[str, Any] = {
+        "user_id": user["user_id"],
+        "exp": int(time.time()) + SESSION_TTL_SECONDS,
+    }
+    frontend_url = resolve_frontend_url(request, settings)
+    c_opts = cookie_options(request, settings, frontend_url)
+    response.set_cookie(
+        SESSION_COOKIE,
+        sign_token(session_payload, settings.auth_secret),
+        httponly=True,
+        max_age=SESSION_TTL_SECONDS,
+        path="/",
+        **c_opts,
+    )
+    return {
+        "authenticated": True,
+        "user": user,
+        "is_admin": True,
+        "twitch_configured": settings.twitch_configured,
+        "mock_mode": True,
+        "missing_broadcaster_scopes": [],
     }
 
 

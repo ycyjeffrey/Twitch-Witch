@@ -5,6 +5,7 @@ import { api } from './api'
 import { useSession } from './composables/useSession'
 import { useI18n } from './composables/useI18n'
 import SidebarNav from './components/SidebarNav.vue'
+import MockEventDrawer from './components/MockEventDrawer.vue'
 
 import AdminOverviewView from './views/AdminOverviewView.vue'
 import DashboardView from './views/DashboardView.vue'
@@ -158,6 +159,9 @@ onMounted(loadIdentities)
         </section>
       </div>
     </main>
+
+    <!-- Mock Event Simulator Drawer -->
+    <MockEventDrawer v-if="sessionReady && state.mockMode" />
 
     <!-- Global Toast Notification -->
     <div

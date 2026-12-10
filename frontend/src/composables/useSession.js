@@ -59,6 +59,8 @@ const state = reactive({
   authenticated: false,
   authUser: null,
   isAdmin: false,
+  mockMode: false,
+  mockDrawerOpen: false,
   twitchConfigured: false,
   twitchConnectionsUrl: 'https://www.twitch.tv/settings/connections',
   eventsubStatus: '',
@@ -159,11 +161,16 @@ export function useSession() {
     state.identityStatus = 'ready'
   }
 
-  function setAuth(authData, { switchToBroadcaster = false } = {}) {
+  function setAuth(authData, { switchToBroadcaster = false, switchToAdmin = false } = {}) {
     const previousRole = state.role
     state.authenticated = Boolean(authData?.authenticated && authData?.user)
     state.authUser = state.authenticated ? authData.user : null
     state.isAdmin = Boolean(state.authenticated && authData?.is_admin)
+    if (authData && Object.prototype.hasOwnProperty.call(authData, 'mock_mode')) {
+      state.mockMode = Boolean(authData.mock_mode)
+    } else if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_MODE === 'mock') {
+      state.mockMode = true
+    }
     state.twitchConfigured = Boolean(authData?.twitch_configured)
     if (authData?.twitch_connections_url) {
       state.twitchConnectionsUrl = authData.twitch_connections_url
@@ -206,7 +213,11 @@ export function useSession() {
         }
       }
 
-      if (isBc && switchToBroadcaster) {
+      if (state.authenticated && state.isAdmin && switchToAdmin) {
+        state.role = 'admin'
+        state.broadcasterId = ''
+        state.currentPage = 'admin'
+      } else if (isBc && switchToBroadcaster) {
         state.broadcasterId = uid
         state.role = 'broadcaster'
         state.currentPage = 'dashboard'
@@ -258,6 +269,7 @@ export function useSession() {
           user: state.authUser,
           is_admin: state.isAdmin,
           twitch_configured: state.twitchConfigured,
+          mock_mode: state.mockMode,
         })
       }
     } catch (err) {
@@ -417,6 +429,18 @@ export function useSession() {
     state.refreshTick += 1
   }
 
+  function openMockDrawer() {
+    state.mockDrawerOpen = true
+  }
+
+  function closeMockDrawer() {
+    state.mockDrawerOpen = false
+  }
+
+  function toggleMockDrawer() {
+    state.mockDrawerOpen = !state.mockDrawerOpen
+  }
+
   return {
     state,
     broadcasters,
@@ -443,5 +467,8 @@ export function useSession() {
     navigate,
     notify,
     triggerRefresh,
+    openMockDrawer,
+    closeMockDrawer,
+    toggleMockDrawer,
   }
 }

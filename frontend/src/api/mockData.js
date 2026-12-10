@@ -29,6 +29,8 @@ const mockFollowerDailyChanges = [
 let mockAuthUser = null
 let nextKeywordId = 10
 let nextTagId = 10
+let nextSimulatedEventId = 1000
+let nextSimulatedStreamId = 300
 
 const mockMessages = [
   {
@@ -348,8 +350,9 @@ export const mockApi = {
     return {
       authenticated: Boolean(mockAuthUser),
       user: mockAuthUser ? { ...mockAuthUser } : null,
-      is_admin: Boolean(mockAuthUser),
+      is_admin: Boolean(mockAuthUser?.is_admin),
       twitch_configured: true,
+      mock_mode: true,
     }
   },
 
@@ -401,6 +404,241 @@ export const mockApi = {
     }
   },
 
+  async loginMockAdmin() {
+    const baseBroadcaster = mockBroadcasters[0] || mockUsers[0]
+    mockAuthUser = {
+      ...baseBroadcaster,
+      is_broadcaster: true,
+      is_admin: true,
+      collection_status: 'active',
+      profile_image_url: baseBroadcaster.profile_image_url ?? null,
+    }
+    return {
+      authenticated: true,
+      user: { ...mockAuthUser },
+      is_admin: true,
+      twitch_configured: false,
+      mock_mode: true,
+    }
+  },
+
+  async emitMockEvent(body = {}) {
+    const type = body?.subscription_type
+    const broadcaster =
+      mockUsers.find((u) => u.user_id === body?.broadcaster_id) || mockBroadcasters[0] || mockUsers[0]
+    const actor =
+      mockUsers.find((u) => u.user_id === body?.user_id) ||
+      mockUsers.find((u) => !u.is_broadcaster) ||
+      mockUsers[0]
+    const now = new Date().toISOString()
+    const liveStream = mockStreams.find(
+      (s) => s.broadcaster_id === broadcaster.user_id && !s.ended_at,
+    )
+    const tier = String(body?.tier || '1000')
+    const tierLabel = tier === '3000' ? 'Tier 3' : tier === '2000' ? 'Tier 2' : 'Tier 1'
+
+    if (type === 'channel.chat.message') {
+      const eventId = ++nextSimulatedEventId
+      const msgText = (body?.message || '').trim() || 'PogChamp! Simulated chat message'
+      mockMessages.unshift({
+        event_id: eventId,
+        message_id: `sim-msg-${eventId}`,
+        user_id: actor.user_id,
+        user_name: actor.user_name,
+        color: body?.color || '#9146FF',
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        message: msgText,
+        reply_to_event_id: body?.reply_to_event_id ? Number(body.reply_to_event_id) : null,
+        occurred_at: now,
+      })
+      if (liveStream) liveStream.message_count = (liveStream.message_count || 0) + 1
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: eventId,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    if (type === 'channel.follow') {
+      const eventId = ++nextSimulatedEventId
+      mockEvents.unshift({
+        event_id: eventId,
+        event_type: 'follow',
+        user_id: actor.user_id,
+        user_name: actor.user_name,
+        is_anonymous: false,
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        summary: 'Started following the channel',
+        bits: null,
+        tier: null,
+        gift_total: null,
+        occurred_at: now,
+      })
+      if (liveStream) liveStream.new_follows = (liveStream.new_follows || 0) + 1
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: eventId,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    if (type === 'channel.subscribe') {
+      const eventId = ++nextSimulatedEventId
+      mockEvents.unshift({
+        event_id: eventId,
+        event_type: 'sub',
+        user_id: actor.user_id,
+        user_name: actor.user_name,
+        is_anonymous: false,
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        summary: body?.is_gift
+          ? `Received a gifted ${tierLabel} subscription`
+          : `Subscribed at ${tierLabel}`,
+        bits: null,
+        tier,
+        gift_total: null,
+        occurred_at: now,
+      })
+      if (liveStream) liveStream.new_subs = (liveStream.new_subs || 0) + 1
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: eventId,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    if (type === 'channel.subscription.end') {
+      const eventId = ++nextSimulatedEventId
+      mockEvents.unshift({
+        event_id: eventId,
+        event_type: 'sub_end',
+        user_id: actor.user_id,
+        user_name: actor.user_name,
+        is_anonymous: false,
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        summary: `${tierLabel} subscription ended`,
+        bits: null,
+        tier,
+        gift_total: null,
+        occurred_at: now,
+      })
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: eventId,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    if (type === 'channel.subscription.gift') {
+      const eventId = ++nextSimulatedEventId
+      const total = Math.max(1, Number(body?.total) || 5)
+      const isAnonymous = Boolean(body?.is_anonymous)
+      mockEvents.unshift({
+        event_id: eventId,
+        event_type: 'gifting_sub',
+        user_id: isAnonymous ? null : actor.user_id,
+        user_name: isAnonymous ? 'Anonymous' : actor.user_name,
+        is_anonymous: isAnonymous,
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        summary: `Gifted ${total} ${tierLabel} subscription${total === 1 ? '' : 's'}`,
+        bits: null,
+        tier,
+        gift_total: total,
+        occurred_at: now,
+      })
+      if (liveStream) liveStream.new_subs = (liveStream.new_subs || 0) + total
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: eventId,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    if (type === 'channel.cheer') {
+      const eventId = ++nextSimulatedEventId
+      const bits = Math.max(1, Number(body?.bits) || 100)
+      const isAnonymous = Boolean(body?.is_anonymous)
+      const cheerMsg = (body?.message || '').trim()
+      mockEvents.unshift({
+        event_id: eventId,
+        event_type: 'cheer',
+        user_id: isAnonymous ? null : actor.user_id,
+        user_name: isAnonymous ? 'Anonymous' : actor.user_name,
+        is_anonymous: isAnonymous,
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        summary: cheerMsg ? `Cheered ${bits} Bits — ${cheerMsg}` : `Cheered ${bits} Bits`,
+        bits,
+        tier: null,
+        gift_total: null,
+        occurred_at: now,
+      })
+      if (liveStream) liveStream.cheer_bits = (liveStream.cheer_bits || 0) + bits
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: eventId,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    if (type === 'stream.online') {
+      if (liveStream) {
+        liveStream.ended_at = now
+        liveStream.vod_status = 'available'
+      }
+      const streamId = `st_sim_${++nextSimulatedStreamId}`
+      mockStreams.unshift({
+        stream_id: streamId,
+        broadcaster_id: broadcaster.user_id,
+        broadcaster_name: broadcaster.user_name,
+        stream_title: (body?.title || '').trim() || `【LIVE】${broadcaster.user_name} Simulated Stream`,
+        stream_category: (body?.game_name || '').trim() || 'Just Chatting',
+        vod_id: null,
+        vod_status: 'live',
+        started_at: now,
+        ended_at: null,
+        tag_ids: [],
+        message_count: 0,
+        cheer_bits: 0,
+        new_follows: 0,
+        new_subs: 0,
+      })
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: null,
+        stream_id: streamId,
+      }
+    }
+
+    if (type === 'stream.offline') {
+      if (liveStream) {
+        liveStream.ended_at = now
+        liveStream.vod_status = 'available'
+        liveStream.vod_id = liveStream.vod_id || `v_sim_${Date.now()}`
+      }
+      return {
+        status: 'accepted',
+        duplicate: false,
+        event_id: null,
+        stream_id: liveStream?.stream_id ?? null,
+      }
+    }
+
+    throw new Error(`Unsupported subscription_type: ${type}`)
+  },
+
   async loginMockTwitch() {
     const baseUser = mockUsers.find((u) => !u.is_broadcaster) || mockUsers[0]
     const alreadyBroadcaster = Boolean(mockAuthUser?.is_broadcaster)
@@ -408,6 +646,7 @@ export const mockApi = {
       ...baseUser,
       ...(mockAuthUser || {}),
       is_broadcaster: alreadyBroadcaster,
+      is_admin: true,
       collection_status: alreadyBroadcaster ? 'active' : null,
       profile_image_url: (mockAuthUser || baseUser).profile_image_url ?? null,
     }
@@ -416,6 +655,7 @@ export const mockApi = {
       user: { ...mockAuthUser },
       twitch_configured: true,
       is_admin: true,
+      mock_mode: true,
     }
   },
 
@@ -430,6 +670,7 @@ export const mockApi = {
     mockAuthUser = {
       ...mockAuthUser,
       is_broadcaster: true,
+      is_admin: true,
       collection_status: 'active',
     }
     return {
@@ -437,6 +678,7 @@ export const mockApi = {
       user: { ...mockAuthUser },
       twitch_configured: true,
       is_admin: true,
+      mock_mode: true,
     }
   },
 
@@ -452,7 +694,8 @@ export const mockApi = {
       authenticated: Boolean(mockAuthUser),
       user: mockAuthUser ? { ...mockAuthUser } : null,
       twitch_configured: true,
-      is_admin: Boolean(mockAuthUser),
+      is_admin: Boolean(mockAuthUser?.is_admin),
+      mock_mode: true,
       twitch_connections_url: 'https://www.twitch.tv/settings/connections',
     }
   },
@@ -471,6 +714,7 @@ export const mockApi = {
       user: null,
       twitch_configured: true,
       is_admin: false,
+      mock_mode: true,
       twitch_connections_url: 'https://www.twitch.tv/settings/connections',
     }
   },
@@ -482,6 +726,7 @@ export const mockApi = {
       authenticated: false,
       user: null,
       twitch_configured: true,
+      mock_mode: true,
     }
   },
 

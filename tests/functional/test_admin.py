@@ -43,7 +43,7 @@ def test_admin_broadcasters_requires_admin(client, login_as, admin_env):
 
     assert client.get("/api/admin/broadcasters").status_code == 401
 
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.get("/api/admin/broadcasters").status_code == 403
 
     login_as("u_viewer1")
@@ -266,19 +266,19 @@ def test_admin_cannot_write_to_other_broadcasters_channel(client, login_as, admi
 
 def test_non_admin_broadcaster_remains_isolated(client, login_as, admin_env):
     admin_env(logins="someone_else")
-    login_as("u_shroud")
+    login_as("u_pokimane")
 
-    assert client.get("/api/dashboard", params={"broadcaster_id": "u_pokimane"}).status_code == 403
-    assert client.get("/api/streams", params={"broadcaster_id": "u_pokimane"}).status_code == 403
-    assert client.get("/api/tags", params={"broadcaster_id": "u_pokimane"}).status_code == 403
+    assert client.get("/api/dashboard", params={"broadcaster_id": "u_shroud"}).status_code == 403
+    assert client.get("/api/streams", params={"broadcaster_id": "u_shroud"}).status_code == 403
+    assert client.get("/api/tags", params={"broadcaster_id": "u_shroud"}).status_code == 403
     assert (
-        client.get("/api/analytics/overview", params={"broadcaster_id": "u_pokimane"}).status_code
+        client.get("/api/analytics/overview", params={"broadcaster_id": "u_shroud"}).status_code
         == 403
     )
     assert (
         client.get(
             "/api/events",
-            params={"role": "broadcaster", "broadcaster_id": "u_pokimane"},
+            params={"role": "broadcaster", "broadcaster_id": "u_shroud"},
         ).status_code
         == 403
     )

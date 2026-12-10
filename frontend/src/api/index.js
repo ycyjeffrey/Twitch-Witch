@@ -58,6 +58,12 @@ export const api = {
     API_MODE === 'mock' ? mockApi.revokeAllAuth() : http('/auth/revoke', { method: 'POST' }),
   logout: () => (API_MODE === 'mock' ? mockApi.logout() : http('/auth/logout', { method: 'POST' })),
   syncEventSub: () => (API_MODE === 'mock' ? mockApi.syncEventSub() : http('/auth/eventsub/sync', { method: 'POST' })),
+  loginMockAdmin: () =>
+    API_MODE === 'mock' ? mockApi.loginMockAdmin() : http('/auth/mock/login', { method: 'POST' }),
+  emitMockEvent: (body) =>
+    API_MODE === 'mock'
+      ? mockApi.emitMockEvent(body)
+      : http('/simulator/emit', { method: 'POST', body: JSON.stringify(body) }),
   loginMockTwitch: () => mockApi.loginMockTwitch(),
   authorizeMockBroadcaster: () => mockApi.authorizeMockBroadcaster(),
 

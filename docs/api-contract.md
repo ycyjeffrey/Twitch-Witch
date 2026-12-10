@@ -38,7 +38,7 @@
   - 回傳：`{ "status": "ok", "mode": "mock" | "database", "postgres": true, "mongodb": true }`
   - DB 模式分別 ping 真實資料庫；任一不可用時 `status: "degraded"`，對應旗標為 `false`。`DATA_BACKEND` 預設 `database`，亦接受 `db`；離線展示須明確設為 `mock`。
 - **`GET /api/auth/me`**
-  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；`is_admin` 依環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 於伺服器端計算；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
+  - 檢查 `tw_session` HttpOnly Cookie，回傳目前登入狀態與伺服器是否已設定 Twitch OAuth 憑證；`is_admin` 依環境變數 `ADMIN_TWITCH_LOGINS`／`ADMIN_USER_IDS` 於伺服器端計算（於 `DATA_BACKEND=mock` 模式下 `u_shroud` 預設為管理員）；`mock_mode` 反映伺服器是否處於 `DATA_BACKEND=mock` 模式；若為已授權實況主（`is_broadcaster = true`），額外回傳 `missing_broadcaster_scopes`（將 `broadcaster_oauth_token.granted_scopes` 與目前 `TWITCH_BROADCASTER_SCOPES` 比對後之缺少清單；無有效 token 時回傳完整所需清單）：
     ```json
     {
       "authenticated": true,
@@ -52,9 +52,12 @@
       },
       "twitch_configured": true,
       "missing_broadcaster_scopes": [],
-      "is_admin": false
+      "is_admin": false,
+      "mock_mode": false
     }
     ```
+- **`POST /api/auth/mock/login`**（Mock 模式專屬；`DATA_BACKEND != mock` 時回傳 `404`）
+  - 僅於 `DATA_BACKEND=mock` 時可用，簽發 `u_shroud` 之 `tw_session` HttpOnly Cookie 並回傳 `AuthStatus`（`authenticated: true`、`is_admin: true`、`user.is_broadcaster: true`、`mock_mode: true`、`missing_broadcaster_scopes: []`），供 TA 與離線展示無須 Twitch OAuth 一鍵登入管理員暨實況主視角。
 - **`GET /api/admin/broadcasters`**（Admin 專屬）
   - 需已登入且符合環境變數 `ADMIN_TWITCH_LOGINS` 或 `ADMIN_USER_IDS` 白名單（未登入回傳 `401`，非管理員回傳 `403`）。
   - 回傳所有已授權實況主（`users.is_broadcaster = TRUE`）之清單，包含 OAuth Token 健康狀態（`token_status`: `"active" | "missing" | "refresh_failed" | "revoked"`、`missing_scopes`、`token_expires_at`、`token_updated_at`）與活動統計（`total_events` 僅計算非聊天事件 `event_type <> 'message'`、`total_messages` 獨立計算聊天訊息 `event_type = 'message'`、`total_streams`、`last_event_at`）。
@@ -315,3 +318,8 @@
   - 場次生命週期事件處理：`stream.online`（v1）會在開台通知缺少標題或分類時呼叫 Twitch Helix `/helix/channels` 補齊資訊並自動建立 `stream` 紀錄；`channel.update`（v2）自動更新進行中場次的標題與分類；`stream.offline`（v1）自動將進行中場次標記為已結束（寫入 `ended_at`）。
   - **`WebhookResult` 回應結構**：`{ "status": "accepted", "duplicate": false, "event_id": "ev_..." | null, "stream_id": "st_..." | null }`（`event_id` 與 `stream_id` 皆為選填欄位；互動事件通知回傳 `event_id`，直播場次生命週期通知回傳 `stream_id`）。
   - EventSub 事件測試與壓測請直接使用簽章之 `POST /api/webhooks/eventsub` 端點。
+- **`POST /api/simulator/emit`**（Mock 模式專屬；`DATA_BACKEND != mock` 時回傳 `404`）
+  - 僅於 `DATA_BACKEND=mock` 時可用，供前端側邊欄 Event Simulator 抽屜即時送出模擬 EventSub 事件並寫入 MockRepository，回傳標準 `WebhookResult`。
+  - Request Body（`MockEmitRequest`）：
+    - 必填：`broadcaster_id`、`subscription_type`（支援 8 類：`channel.chat.message`、`channel.follow`、`channel.subscribe`、`channel.subscription.end`、`channel.subscription.gift`、`channel.cheer`、`stream.online`、`stream.offline`）
+    - 選填：`user_id`、`message`、`color`、`reply_to_event_id`、`tier`（`"1000" | "2000" | "3000"`）、`total`（1–100）、`bits`（1–1000000）、`is_gift`（預設 `false`）、`is_anonymous`（預設 `false`）、`title`、`game_name`、`notification_id`
