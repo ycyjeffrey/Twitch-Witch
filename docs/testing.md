@@ -1,75 +1,92 @@
-# 自動化測試架構與執行指南 (`tests/`)
+# 測試
 
-本專案建立四層完整的 `pytest` 自動化測試套件，涵蓋 API 功能、資料庫完整性約束與 10 組核心查詢、雙前端併行交易控制，以及前後端整合契約驗證。
+## 1. 測試目錄
 
----
+| 套件 | 既有案例數 | 範圍 |
+|---|---:|---|
+| `tests/functional/` | 131 | API、OAuth／撤銷、身份隔離、搜尋、收藏、關鍵字、場次／標籤、HMAC／去重、追隨同步及 Mock 示範模式 |
+| `tests/db/` | 87 | PostgreSQL 17 表、六種 subtype、約束／觸發器、Q1–Q10、MongoDB 聚合與種子重跑 |
+| `tests/concurrency/` | 8 | 2–8 個客戶端的標籤版本、收藏、關鍵字及 Webhook 競爭 |
+| `tests/e2e/` | 8 | API 工作流程、CORS，以及前端設定／元件與跨平台腳本的靜態檢查 |
+| 合計 | 234 | 案例數隨程式版本變動，以 pytest 收集結果為準 |
 
-## 1. 測試目錄總覽
+案例數以 pytest 收集結果為準。E2E 包含 API 與靜態檢查，併行套件檢查資料正確性；效能量測見 [performance-concurrency.md](performance-concurrency.md)。
 
-| 測試套件 | 路徑 | 測試重點 | 測試數量 |
-|---|---|---|---|
-| **API 功能測試** | `tests/functional/` | 驗證所有 REST 端點：Dashboard、多條件訊息搜尋、`WITH RECURSIVE` 對話樹、使用者自動完成搜尋（`GET /api/users/search`）、事件發起者清單（`GET /api/events/initiators`）與事件篩選統計、匿名遮罩、收藏軟刪除、關鍵字追蹤、EventSub 同步場次查詢與自訂 Tag、EventSub HMAC-SHA256 簽章驗證／去重與直播場次生命週期（`stream.online`／`stream.offline`／`channel.update`）、已移除之手動場次端點拒絕回應、`POST /api/simulator/emit` 僅限 `DATA_BACKEND=mock` 模式開放（`DATA_BACKEND=database` 模式回傳 `404`）及 Mock TA 測試模式（`tests/functional/test_mock_ta_mode.py`）；以及嚴格每使用者／每實況主隔離（Guest 存取 `GET /api/events` 與個人／實況主端點回傳 `401`、跨使用者 `user_id`/`viewer_user_id` 與跨頻道 `broadcaster_id`/`stream-timeline/{stream_id}` 回傳 `403`）與完整 Twitch OAuth 認證／撤銷流程（基本登入不請求 EventSub scopes、簽章 `HttpOnly` `tw_session` Cookie 保存 `login_token`/`broadcaster_token`、`authorize-broadcaster` 帶 `force_verify=true`、`POST /api/auth/broadcaster/revoke` 撤銷實況主 Token 與 EventSub、`POST /api/auth/revoke` 撤銷所有 Token 並登出退回 Guest 且回傳 `twitch_connections_url`，`tests/functional/test_auth.py`） | 131 項 |
-| **資料庫與核心查詢測試** | `tests/db/` | 驗證 PostgreSQL 16 共 17 張正規化資料表、六大事件子類別與匿名規則 Trigger、跨頻道複合外鍵約束、父訊息刪除 `ON DELETE SET NULL`，以及報告 10 組核心 SQL／MongoDB 查詢（Q1–Q10） | 87 項 |
-| **多客戶端併行控制測試** | `tests/concurrency/` | 以 `ThreadPoolExecutor` 模擬 2～8 個前端視窗同時發送請求，驗證 `SELECT ... FOR UPDATE` Row Lock、Tag 樂觀鎖 `409 Conflict`、收藏與關鍵字原子 Upsert／唯一約束、Webhook 高併發冪等去重 | 8 項 |
-| **前後端連通 E2E 測試** | `tests/e2e/` | 驗證 Vite 前端 (`localhost:5173`) CORS 預檢請求、預設 HTTP 模式設定、深色日期區間選擇器、使用者自動完成輸入框（`UserLookupInput`）與上下雙端分頁列（`SearchPagination`）、場次 Tag 篩選、三層權限（Guest 僅開放 Message Search、User、Broadcaster）角色導覽邊界、移除「Active Channel」／「Viewing As」冒用選單與正式環境前端 EventSub Simulator（並驗證後端 `POST /api/simulator/emit` 僅限 `DATA_BACKEND=mock` 模式開放，於 `DATA_BACKEND=database` 模式回傳 `404`）、**Revoke All & Disconnect** 流程、完整 7 大頁面連續操作工作流，以及跨平台 Windows／Unix 設定與備份腳本驗證 | 8 項 |
+## 2. 真實資料庫測試
 
----
+從專案根目錄執行；`pytest.ini` 已設定 Python 路徑，不需啟用虛擬環境腳本或另設 `PYTHONPATH`。
 
-## 2. 一鍵執行全套測試（共 234 項，支援 Windows / macOS / Linux）
+**測試會寫入資料，使用專用測試庫。** 全套需要 PostgreSQL 16 與 MongoDB 7。
 
-專案根目錄 `pytest.ini` 已設定 `pythonpath = . backend` 與 `testpaths = tests`，**無須在任何作業系統設定 `PYTHONPATH`**；Windows 直接呼叫 `.venv\Scripts\python -m ...` 亦可完全避開 PowerShell `Activate.ps1` 的 `ExecutionPolicy` 權限限制。
+### 準備
+1. 依 [README](../README.md) 安裝 `backend/requirements.txt`。
+2. 準備空的專用 PostgreSQL／MongoDB；容器須先通過 readiness 檢查。
+3. 指定兩庫連線後，執行 `db/seed.py --scale medium --init-schema --apply-indexes`。`--init-schema` 只供空 schema，已有資料不得重加。
+4. `tests/db` 使用固定 `2026-11-05` 資料，不加 `--base-now`。
 
-先啟動雙資料庫容器（Windows / macOS / Linux 通用）：
+以下連線僅示範本機專用測試庫；先確認目標，按實際位置調整。
 
-```bash
-docker compose up -d
+Windows PowerShell：
+
+```powershell
+$env:DATABASE_URL="postgresql://twitch:twitch_pw@127.0.0.1:55432/twitch_witch"
+$env:MONGO_URL="mongodb://127.0.0.1:57017"
+$env:MONGO_DB="twitch_witch_test"
+$env:DATA_BACKEND="database"
+
+.\.venv\Scripts\python db/seed.py --scale medium --init-schema --apply-indexes
+.\.venv\Scripts\python -m pytest -v
 ```
 
-- **🍎 macOS / 🐧 Linux（`zsh` / `bash`）**：
-  ```bash
-  python3 -m venv .venv
-  .venv/bin/python -m pip install --upgrade pip
-  .venv/bin/python -m pip install -r backend/requirements.txt
+macOS／Linux：
 
-  # 匯入種子資料 (small 約 1,500 筆秒級完成；medium 約 25,000 筆；large 約 120,000 筆)
-  .venv/bin/python db/seed.py --scale medium
+```bash
+export DATABASE_URL=postgresql://twitch:twitch_pw@127.0.0.1:55432/twitch_witch
+export MONGO_URL=mongodb://127.0.0.1:57017
+export MONGO_DB=twitch_witch_test
+export DATA_BACKEND=database
 
-  # 一次跑完四大測試套件 (共 234 項測試)
-  .venv/bin/python -m pytest -v
-  ```
+.venv/bin/python db/seed.py --scale medium --init-schema --apply-indexes
+.venv/bin/python -m pytest -v
+```
 
-- **🪟 Windows（`PowerShell` 或 `CMD`）**：
-  ```powershell
-  python -m venv .venv
-  .venv\Scripts\python -m pip install --upgrade pip
-  .venv\Scripts\python -m pip install -r backend/requirements.txt
+此處不會替你建立容器；先確認連線埠與資料庫是本次測試專用資源。併行測試的實際情境見 [測試原始碼](../tests/concurrency/test_multi_client_concurrency.py)。
 
-  # 匯入種子資料 (small / medium / large)
-  .venv\Scripts\python db/seed.py --scale medium
+### 執行個別套件
 
-  # 一次跑完四大測試套件 (共 234 項測試)
-  .venv\Scripts\python -m pytest -v
-  ```
+```powershell
+# Windows；macOS / Linux 將 Python 路徑換成 .venv/bin/python
+.\.venv\Scripts\python -m pytest tests/db -v
+.\.venv\Scripts\python -m pytest tests/concurrency/test_multi_client_concurrency.py -v
+.\.venv\Scripts\python -m pytest --collect-only -q
+```
 
----
+`tests/db` 可使用 `--pg-url`、`--mongo-url`、`--mongo-db`，或 `TW_TEST_PG_URL`／`TW_TEST_MONGO_URL`／`TW_TEST_MONGO_DB`；未指定時會使用其 fixture 的環境設定／預設連線。測試與應用可能使用不同設定，執行前確認兩者指向相同的專用資料。
 
-## 3. 無資料庫快速驗證（Mock 模式）
+PostgreSQL 資料庫測試以 rollback 隔離；MongoDB fixture 建立並刪除自己的測試庫。HTTP／併行測試部分寫入會提交。
 
-若在尚未啟動 Docker 的環境下想單獨測試後端路由與前端契約：
+## 3. 無資料庫驗證（Mock）
 
-- **🍎 macOS / 🐧 Linux**：
-  ```bash
-  DATA_BACKEND=mock .venv/bin/python -m pytest tests/functional tests/e2e -v
-  ```
+執行 functional 與 e2e，共 139 項；Twitch HTTP 互動使用模擬。
 
-- **🪟 Windows（`PowerShell`）**：
-  ```powershell
-  $env:DATA_BACKEND="mock"
-  .venv\Scripts\python -m pytest tests/functional tests/e2e -v
-  Remove-Item Env:DATA_BACKEND
-  ```
+macOS／Linux：
 
-- **🪟 Windows（`CMD`）**：
-  ```cmd
-  set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional tests/e2e -v & set "DATA_BACKEND="
-  ```
+```bash
+DATA_BACKEND=mock .venv/bin/python -m pytest tests/functional tests/e2e -v
+```
+
+Windows PowerShell：
+
+```powershell
+$env:DATA_BACKEND="mock"
+.\.venv\Scripts\python -m pytest tests/functional tests/e2e -v
+Remove-Item Env:DATA_BACKEND
+```
+
+Windows CMD：
+
+```cmd
+set "DATA_BACKEND=mock" && .venv\Scripts\python -m pytest tests/functional tests/e2e -v & set "DATA_BACKEND="
+```
+
+測完移除自己設定的連線／容器環境變數，避免下一次誤連。只清理本次建立的專用資源；不刪除他人容器、原資料庫或既有 Volume。

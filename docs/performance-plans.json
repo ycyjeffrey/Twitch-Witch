@@ -1,102 +1,1739 @@
 {
-  "measured_at": "2026-11-21T08:03:02.809102+00:00",
-  "postgres": "PostgreSQL 16.16 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
-  "host": "macOS-15.6.1-arm64-arm-64bit",
+  "measured_at": "2026-12-11T20:33:13.175802+00:00",
+  "finished_at": "2026-12-11T20:33:30.963172+00:00",
+  "source_commit": "2cc9beadee6016d0a4972bdca52688d4a676dc51",
+  "postgres": "16.16",
   "event_count": 120000,
-  "message_count": 84339,
-  "method": "One warm-up then median of repeated EXPLAIN (ANALYZE, BUFFERS); planner defaults",
-  "runs": 5,
+  "message_count": 88342,
+  "table_count": 17,
+  "index_counts": {
+    "total": 37,
+    "primary": 17,
+    "other_unique": 8,
+    "nonunique": 12
+  },
+  "method": {
+    "scope": "Production router-resolved client operation SELECT statements; not HTTP latency",
+    "warmups_per_condition": 2,
+    "samples_per_condition": 10,
+    "metric": "Sum of PostgreSQL EXPLAIN ANALYZE Execution Time for operation SELECTs",
+    "summary": "median; Q1/Q3 use statistics.quantiles(method='inclusive')",
+    "intervention": "Remove one named nonunique index at a time; all other indexes retained; restore after each condition",
+    "cache": "Warm-cache, sequential runs; no control over all background workload",
+    "correctness": "Each statement result fingerprint equal to all-index baseline",
+    "excluded_costs": [
+      "cookie authentication",
+      "HTTP/network",
+      "Python postprocessing",
+      "MongoDB log writes",
+      "browser rendering"
+    ]
+  },
+  "index_definitions": {
+    "idx_event_broadcaster_type_occurred": "CREATE INDEX idx_event_broadcaster_type_occurred ON public.event USING btree (broadcaster_id, event_type, occurred_at DESC)",
+    "idx_event_user_occurred": "CREATE INDEX idx_event_user_occurred ON public.event USING btree (user_id, occurred_at DESC)",
+    "idx_message_event_trgm": "CREATE INDEX idx_message_event_trgm ON public.message_event USING gin (message gin_trgm_ops)",
+    "idx_message_reply_to": "CREATE INDEX idx_message_reply_to ON public.message_event USING btree (reply_to_event_id) WHERE (reply_to_event_id IS NOT NULL)"
+  },
+  "checks": {
+    "source_indexes_unchanged": true,
+    "copy_indexes_restored": true
+  },
   "queries": {
-    "keyword_substring": {
-      "sql": "SELECT event_id, message FROM message_event WHERE message ILIKE %s",
-      "params": [
-        "%clutch%"
+    "C1": {
+      "name": "訊息搜尋",
+      "endpoint": "/api/messages",
+      "effective_seed_user": "u_viewer1",
+      "matched_total_or_nodes": 12614,
+      "returned_items": 30,
+      "response_model_validated": true,
+      "statements": [
+        {
+          "sql": "SELECT * FROM users WHERE user_id = %s",
+          "params": [
+            "u_viewer1"
+          ],
+          "parameter_types": [
+            "text"
+          ]
+        },
+        {
+          "sql": "\n            WITH matched AS MATERIALIZED (\n                SELECT \n    e.event_id, COALESCE(m.twitch_chat_message_id, e.event_id) AS message_id,\n    COALESCE(e.user_id, '') AS user_id, COALESCE(u.display_name, 'Deleted user') AS user_name,\n    e.broadcaster_id, b.display_name AS broadcaster_name,\n    m.message, m.color, m.reply_to_event_id, e.occurred_at,\n    (m.reply_to_event_id IS NOT NULL OR EXISTS (\n        SELECT 1 FROM message_event child WHERE child.reply_to_event_id = e.event_id\n    )) AS has_thread,\n    COALESCE(c.status = 'in_collection', FALSE) AS is_collected\n\n    FROM message_event m JOIN event e USING (event_id)\n    LEFT JOIN users u ON u.user_id = e.user_id\n    JOIN users b ON b.user_id = e.broadcaster_id\n    LEFT JOIN collects c ON c.event_id = e.event_id AND c.user_id = %s\n WHERE m.message ILIKE %s\n            ), page AS (\n                SELECT * FROM matched ORDER BY occurred_at DESC, event_id DESC LIMIT %s OFFSET %s\n            )\n            SELECT COUNT(*) AS total,\n                   COALESCE(array_agg(DISTINCT broadcaster_id), ARRAY[]::VARCHAR[]) AS channels,\n                   COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY occurred_at DESC, event_id DESC)\n                             FROM page), '[]'::jsonb) AS items\n            FROM matched\n        ",
+          "params": [
+            "u_viewer1",
+            "%clutch%",
+            30,
+            0
+          ],
+          "parameter_types": [
+            "text",
+            "text",
+            "integer",
+            "integer"
+          ]
+        }
       ],
-      "before": {
-        "median_ms": 44.38,
-        "samples_ms": [
-          43.116,
-          51.533,
-          46.182,
-          44.38,
-          42.496
-        ],
-        "plan": "Seq Scan on message_event  (cost=0.00..2223.24 rows=11927 width=49) (actual time=0.007..44.008 rows=11975 loops=1)\n  Filter: (message ~~* '%clutch%'::text)\n  Rows Removed by Filter: 72364\n  Buffers: shared hit=1169\nPlanning Time: 0.107 ms\nExecution Time: 44.380 ms"
-      },
-      "after": {
-        "median_ms": 7.981,
-        "samples_ms": [
-          8.009,
-          7.981,
-          8.287,
-          7.96,
-          7.782
-        ],
-        "plan": "Bitmap Heap Scan on message_event  (cost=117.97..1436.06 rows=11927 width=49) (actual time=1.135..7.620 rows=11975 loops=1)\n  Recheck Cond: (message ~~* '%clutch%'::text)\n  Heap Blocks: exact=1156\n  Buffers: shared hit=1180\n  ->  Bitmap Index Scan on idx_message_event_trgm  (cost=0.00..114.99 rows=11927 width=0) (actual time=1.060..1.060 rows=11975 loops=1)\n        Index Cond: (message ~~* '%clutch%'::text)\n        Buffers: shared hit=24\nPlanning:\n  Buffers: shared hit=1\nPlanning Time: 0.073 ms\nExecution Time: 7.981 ms"
-      },
-      "speedup": 5.56
+      "used_nonunique_indexes": [
+        "idx_message_event_trgm"
+      ],
+      "conditions": {
+        "all_indexes": {
+          "removed_index": null,
+          "warmup_ms": [
+            76.481,
+            74.784
+          ],
+          "samples_ms": [
+            75.185,
+            73.946,
+            72.807,
+            71.595,
+            72.992,
+            71.355,
+            74.829,
+            74.096,
+            74.239,
+            82.85
+          ],
+          "statement_samples_ms": [
+            [
+              0.02,
+              75.165
+            ],
+            [
+              0.028,
+              73.918
+            ],
+            [
+              0.021,
+              72.786
+            ],
+            [
+              0.021,
+              71.574
+            ],
+            [
+              0.028,
+              72.964
+            ],
+            [
+              0.021,
+              71.334
+            ],
+            [
+              0.028,
+              74.801
+            ],
+            [
+              0.021,
+              74.075
+            ],
+            [
+              0.024,
+              74.215
+            ],
+            [
+              0.031,
+              82.819
+            ]
+          ],
+          "summary": {
+            "median_ms": 74.021,
+            "min_ms": 71.355,
+            "max_ms": 82.85,
+            "q1_ms": 72.85325,
+            "q3_ms": 74.6815
+          },
+          "observed_indexes": [
+            "idx_message_event_trgm"
+          ],
+          "sql_result_fingerprints": [
+            "8250dad3516b0252fff1db836ba9a1915c757fd626e152cc80260a6034e91e38",
+            "2afda37d34728868be09fa8b53ffb6ec5a158baadaa9c656fc5eb7dccd6a2819"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.028,
+              "planning_ms": 0.071,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.017; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 73.918,
+              "planning_ms": 0.998,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=70.277; Shared Hit Blocks=4240",
+                "  Hash Join; Join Type=Left; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=60.988; Shared Hit Blocks=4240",
+                "    Hash Join; Join Type=Inner; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=44.593; Shared Hit Blocks=2991",
+                "      Hash Join; Join Type=Left; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=27.413; Shared Hit Blocks=2989",
+                "        Hash Join; Join Type=Inner; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=26.052; Shared Hit Blocks=2987",
+                "          Seq Scan; Relation Name=event; Plan Rows=120000; Actual Rows=120000; Actual Loops=1; Actual Total Time=4.672; Shared Hit Blocks=1752",
+                "          Hash; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=9.599; Shared Hit Blocks=1235",
+                "            Bitmap Heap Scan; Relation Name=message_event; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=7.339; Shared Hit Blocks=1235",
+                "              Bitmap Index Scan; Index Name=idx_message_event_trgm; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=1.371; Shared Hit Blocks=24",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.044; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.024; Shared Hit Blocks=2",
+                "      Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=15.785; Shared Hit Blocks=2",
+                "        Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=15.735; Shared Hit Blocks=2",
+                "    Hash; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.023; Shared Hit Blocks=1",
+                "      Seq Scan; Relation Name=collects; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.012; Rows Removed by Filter=1; Shared Hit Blocks=1",
+                "    Seq Scan; Relation Name=message_event; Plan Rows=88342; Actual Rows=88342; Actual Loops=1; Actual Total Time=5.259; Shared Hit Blocks=1248",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=1.362",
+                "    Subquery Scan; Plan Rows=30; Actual Rows=30; Actual Loops=1; Actual Total Time=1.171",
+                "      Limit; Plan Rows=30; Actual Rows=30; Actual Loops=1; Actual Total Time=1.144",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=13385; Actual Rows=30; Actual Loops=1; Actual Total Time=1.136",
+                "          CTE Scan; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=0.449",
+                "  Sort; Sort Method=quicksort; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=68.432; Shared Hit Blocks=4240",
+                "    CTE Scan; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=66.93; Shared Hit Blocks=4240"
+              ],
+              "jit": {
+                "Functions": 59,
+                "Options": {
+                  "Inlining": false,
+                  "Optimization": false,
+                  "Expressions": true,
+                  "Deforming": true
+                },
+                "Timing": {
+                  "Generation": 2.37,
+                  "Inlining": 0.0,
+                  "Optimization": 0.763,
+                  "Emission": 17.03,
+                  "Total": 20.163
+                }
+              }
+            }
+          ]
+        },
+        "without_idx_message_event_trgm": {
+          "removed_index": "idx_message_event_trgm",
+          "warmup_ms": [
+            133.618,
+            119.139
+          ],
+          "samples_ms": [
+            111.707,
+            112.463,
+            111.779,
+            119.973,
+            118.186,
+            118.327,
+            125.008,
+            102.839,
+            94.191,
+            138.593
+          ],
+          "statement_samples_ms": [
+            [
+              0.025,
+              111.682
+            ],
+            [
+              0.023,
+              112.44
+            ],
+            [
+              0.023,
+              111.756
+            ],
+            [
+              0.025,
+              119.948
+            ],
+            [
+              0.03,
+              118.156
+            ],
+            [
+              0.028,
+              118.299
+            ],
+            [
+              0.027,
+              124.981
+            ],
+            [
+              0.029,
+              102.81
+            ],
+            [
+              0.04,
+              94.151
+            ],
+            [
+              0.022,
+              138.571
+            ]
+          ],
+          "summary": {
+            "median_ms": 115.3245,
+            "min_ms": 94.191,
+            "max_ms": 138.593,
+            "q1_ms": 111.725,
+            "q3_ms": 119.5615
+          },
+          "observed_indexes": [],
+          "sql_result_fingerprints": [
+            "8250dad3516b0252fff1db836ba9a1915c757fd626e152cc80260a6034e91e38",
+            "2afda37d34728868be09fa8b53ffb6ec5a158baadaa9c656fc5eb7dccd6a2819"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.023,
+              "planning_ms": 0.183,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.013; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 112.44,
+              "planning_ms": 0.915,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=108.143; Shared Hit Blocks=4253",
+                "  Hash Join; Join Type=Left; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=97.108; Shared Hit Blocks=4253",
+                "    Hash Join; Join Type=Inner; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=77.045; Shared Hit Blocks=3004",
+                "      Hash Join; Join Type=Left; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=56.35; Shared Hit Blocks=3002",
+                "        Hash Join; Join Type=Inner; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=54.799; Shared Hit Blocks=3000",
+                "          Seq Scan; Relation Name=event; Plan Rows=120000; Actual Rows=120000; Actual Loops=1; Actual Total Time=5.936; Shared Hit Blocks=1752",
+                "          Hash; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=32.284; Shared Hit Blocks=1248",
+                "            Seq Scan; Relation Name=message_event; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=29.291; Rows Removed by Filter=75728; Shared Hit Blocks=1248",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.05; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.02; Shared Hit Blocks=2",
+                "      Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=19.137; Shared Hit Blocks=2",
+                "        Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=19.079; Shared Hit Blocks=2",
+                "    Hash; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.019; Shared Hit Blocks=1",
+                "      Seq Scan; Relation Name=collects; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.011; Rows Removed by Filter=1; Shared Hit Blocks=1",
+                "    Seq Scan; Relation Name=message_event; Plan Rows=88342; Actual Rows=88342; Actual Loops=1; Actual Total Time=5.908; Shared Hit Blocks=1248",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=1.646",
+                "    Subquery Scan; Plan Rows=30; Actual Rows=30; Actual Loops=1; Actual Total Time=1.395",
+                "      Limit; Plan Rows=30; Actual Rows=30; Actual Loops=1; Actual Total Time=1.363",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=13385; Actual Rows=30; Actual Loops=1; Actual Total Time=1.351",
+                "          CTE Scan; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=0.614",
+                "  Sort; Sort Method=quicksort; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=105.943; Shared Hit Blocks=4253",
+                "    CTE Scan; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=104.133; Shared Hit Blocks=4253"
+              ],
+              "jit": {
+                "Functions": 59,
+                "Options": {
+                  "Inlining": false,
+                  "Optimization": false,
+                  "Expressions": true,
+                  "Deforming": true
+                },
+                "Timing": {
+                  "Generation": 3.006,
+                  "Inlining": 0.0,
+                  "Optimization": 1.026,
+                  "Emission": 20.948,
+                  "Total": 24.98
+                }
+              }
+            }
+          ]
+        },
+        "restored_check": {
+          "removed_index": null,
+          "warmup_ms": [
+            78.029,
+            73.52
+          ],
+          "samples_ms": [
+            73.612,
+            71.924,
+            76.505,
+            73.593,
+            74.008,
+            78.116,
+            75.444,
+            80.198,
+            74.466,
+            81.114
+          ],
+          "statement_samples_ms": [
+            [
+              0.021,
+              73.591
+            ],
+            [
+              0.056,
+              71.868
+            ],
+            [
+              0.029,
+              76.476
+            ],
+            [
+              0.045,
+              73.548
+            ],
+            [
+              0.024,
+              73.984
+            ],
+            [
+              0.024,
+              78.092
+            ],
+            [
+              0.025,
+              75.419
+            ],
+            [
+              0.028,
+              80.17
+            ],
+            [
+              0.024,
+              74.442
+            ],
+            [
+              0.031,
+              81.083
+            ]
+          ],
+          "summary": {
+            "median_ms": 74.955,
+            "min_ms": 71.924,
+            "max_ms": 81.114,
+            "q1_ms": 73.711,
+            "q3_ms": 77.71325
+          },
+          "observed_indexes": [
+            "idx_message_event_trgm"
+          ],
+          "sql_result_fingerprints": [
+            "8250dad3516b0252fff1db836ba9a1915c757fd626e152cc80260a6034e91e38",
+            "2afda37d34728868be09fa8b53ffb6ec5a158baadaa9c656fc5eb7dccd6a2819"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.025,
+              "planning_ms": 0.08,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.014; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 75.419,
+              "planning_ms": 0.767,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=71.5; Shared Hit Blocks=4240",
+                "  Hash Join; Join Type=Left; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=62.176; Shared Hit Blocks=4240",
+                "    Hash Join; Join Type=Inner; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=45.737; Shared Hit Blocks=2991",
+                "      Hash Join; Join Type=Left; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=29.352; Shared Hit Blocks=2989",
+                "        Hash Join; Join Type=Inner; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=27.995; Shared Hit Blocks=2987",
+                "          Seq Scan; Relation Name=event; Plan Rows=120000; Actual Rows=120000; Actual Loops=1; Actual Total Time=4.928; Shared Hit Blocks=1752",
+                "          Hash; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=9.434; Shared Hit Blocks=1235",
+                "            Bitmap Heap Scan; Relation Name=message_event; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=7.178; Shared Hit Blocks=1235",
+                "              Bitmap Index Scan; Index Name=idx_message_event_trgm; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=1.171; Shared Hit Blocks=24",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.035; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.012; Shared Hit Blocks=2",
+                "      Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=15.012; Shared Hit Blocks=2",
+                "        Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=14.967; Shared Hit Blocks=2",
+                "    Hash; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.015; Shared Hit Blocks=1",
+                "      Seq Scan; Relation Name=collects; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.007; Rows Removed by Filter=1; Shared Hit Blocks=1",
+                "    Seq Scan; Relation Name=message_event; Plan Rows=88342; Actual Rows=88342; Actual Loops=1; Actual Total Time=5.285; Shared Hit Blocks=1248",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=1.44",
+                "    Subquery Scan; Plan Rows=30; Actual Rows=30; Actual Loops=1; Actual Total Time=1.203",
+                "      Limit; Plan Rows=30; Actual Rows=30; Actual Loops=1; Actual Total Time=1.167",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=13385; Actual Rows=30; Actual Loops=1; Actual Total Time=1.158",
+                "          CTE Scan; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=0.495",
+                "  Sort; Sort Method=quicksort; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=69.499; Shared Hit Blocks=4240",
+                "    CTE Scan; Plan Rows=13385; Actual Rows=12614; Actual Loops=1; Actual Total Time=68.019; Shared Hit Blocks=4240"
+              ],
+              "jit": {
+                "Functions": 59,
+                "Options": {
+                  "Inlining": false,
+                  "Optimization": false,
+                  "Expressions": true,
+                  "Deforming": true
+                },
+                "Timing": {
+                  "Generation": 2.505,
+                  "Inlining": 0.0,
+                  "Optimization": 0.913,
+                  "Emission": 15.815,
+                  "Total": 19.233
+                }
+              }
+            }
+          ]
+        }
+      }
     },
-    "channel_type_time": {
-      "sql": "SELECT event_id, user_id, occurred_at FROM event\n           WHERE broadcaster_id = %s AND event_type = %s\n             AND occurred_at >= %s::timestamptz AND occurred_at < %s::timestamptz\n           ORDER BY occurred_at DESC",
-      "params": [
-        "u_shroud",
-        "cheer",
-        "2026-11-04T00:00:00Z",
-        "2026-11-05T00:00:00Z"
+    "C2": {
+      "name": "頻道事件搜尋",
+      "endpoint": "/api/events",
+      "effective_seed_user": "u_shroud",
+      "matched_total_or_nodes": 75,
+      "returned_items": 30,
+      "response_model_validated": true,
+      "statements": [
+        {
+          "sql": "SELECT * FROM users WHERE user_id = %s",
+          "params": [
+            "u_shroud"
+          ],
+          "parameter_types": [
+            "text"
+          ]
+        },
+        {
+          "sql": "SELECT * FROM users WHERE user_id = %s",
+          "params": [
+            "u_shroud"
+          ],
+          "parameter_types": [
+            "text"
+          ]
+        },
+        {
+          "sql": "\n            WITH scoped AS (\n        \n    SELECT e.*, COALESCE(u.display_name, 'Anonymous') AS user_name,\n           b.display_name AS broadcaster_name, m.message, ch.bits,\n           COALESCE(s.tier, se.tier, g.tier) AS tier, g.total AS gift_total,\n           COALESCE(ch.is_anonymous, g.is_anonymous, FALSE) AS is_anonymous,\n           (m.reply_to_event_id IS NOT NULL OR EXISTS (\n               SELECT 1 FROM message_event child WHERE child.reply_to_event_id = e.event_id\n           )) AS has_thread,\n           COALESCE(c.status = 'in_collection', FALSE) AS is_collected,\n           c.collected_at,\n           CASE e.event_type\n             WHEN 'message' THEN m.message\n             WHEN 'follow' THEN 'Started following the channel'\n             WHEN 'sub' THEN 'Subscribed at ' || CASE s.tier\n               WHEN '1000' THEN 'Tier 1'\n               WHEN '2000' THEN 'Tier 2'\n               WHEN '3000' THEN 'Tier 3'\n               ELSE COALESCE('Tier ' || s.tier, 'Unknown tier')\n             END\n             WHEN 'sub_end' THEN CASE se.tier\n               WHEN '1000' THEN 'Subscription ended (Tier 1)'\n               WHEN '2000' THEN 'Subscription ended (Tier 2)'\n               WHEN '3000' THEN 'Subscription ended (Tier 3)'\n               ELSE 'Subscription ended'\n             END\n             WHEN 'gifting_sub' THEN 'Gifted ' || g.total ||\n               CASE g.tier\n                 WHEN '1000' THEN ' Tier 1 '\n                 WHEN '2000' THEN ' Tier 2 '\n                 WHEN '3000' THEN ' Tier 3 '\n                 ELSE ' '\n               END ||\n               CASE WHEN g.total = 1 THEN 'subscription' ELSE 'subscriptions' END\n             WHEN 'cheer' THEN 'Cheered ' || ch.bits || ' Bits' ||\n                 CASE WHEN ch.message = '' THEN '' ELSE ': ' || ch.message END\n           END AS summary\n    FROM event e JOIN users b ON b.user_id = e.broadcaster_id\n    LEFT JOIN users u ON u.user_id = e.user_id\n    LEFT JOIN message_event m USING (event_id)\n    LEFT JOIN cheer_event ch USING (event_id)\n    LEFT JOIN sub_event s USING (event_id)\n    LEFT JOIN sub_end_event se USING (event_id)\n    LEFT JOIN gifting_sub_event g USING (event_id)\n    LEFT JOIN collects c ON c.event_id = e.event_id AND c.user_id = %s\n WHERE e.broadcaster_id = %s AND e.occurred_at >= %s AND e.occurred_at <= %s AND e.event_type <> 'message' AND e.event_type = %s\n            ), matched AS MATERIALIZED (\n                SELECT * FROM scoped WHERE user_name || ' ' || summary ILIKE %s\n            ), page AS (\n                SELECT * FROM matched ORDER BY occurred_at DESC, event_id DESC LIMIT %s OFFSET %s\n            ), relations AS (\n                SELECT DISTINCT user_id, broadcaster_id FROM matched WHERE user_id IS NOT NULL\n            ), history AS (\n                SELECT h.event_id, h.user_id, h.broadcaster_id, h.event_type, h.occurred_at\n                FROM event h JOIN relations r\n                  ON h.user_id = r.user_id AND h.broadcaster_id = r.broadcaster_id\n                WHERE h.event_type = 'follow'\n                UNION ALL\n                SELECT\n                    'fchg:' || f.sync_date::text || ':' || f.follower_user_id || ':' || f.change_type AS event_id,\n                    f.follower_user_id AS user_id,\n                    f.broadcaster_id,\n                    CASE f.change_type\n                        WHEN 'followed' THEN 'follow'\n                        ELSE 'unfollow'\n                    END AS event_type,\n                    CASE f.change_type\n                        WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)\n                        ELSE f.detected_at\n                    END AS occurred_at\n                FROM follower_daily_change f JOIN relations r\n                  ON f.follower_user_id = r.user_id AND f.broadcaster_id = r.broadcaster_id\n                WHERE f.change_type IN ('followed', 'unfollowed')\n            )\n            SELECT COUNT(*) AS total,\n                COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY occurred_at DESC, event_id DESC)\n                          FROM page), '[]'::jsonb) AS items,\n                COALESCE((SELECT jsonb_agg(to_jsonb(history)) FROM history), '[]'::jsonb) AS follow_history,\n                COUNT(*) FILTER (WHERE event_type = 'sub') AS total_subscriptions,\n                COALESCE(SUM(bits), 0) AS total_bits,\n                COALESCE(SUM(gift_total), 0) AS total_gifted_subs\n            FROM matched\n        ",
+          "params": [
+            "u_shroud",
+            "u_shroud",
+            "2026-11-04 00:00:00+00:00",
+            "2026-11-05 23:59:59.999999+00:00",
+            "cheer",
+            "%%",
+            30,
+            0
+          ],
+          "parameter_types": [
+            "text",
+            "text",
+            "timestamptz",
+            "timestamptz",
+            "text",
+            "text",
+            "integer",
+            "integer"
+          ]
+        }
       ],
-      "before": {
-        "median_ms": 6.547,
-        "samples_ms": [
-          6.411,
-          6.547,
-          6.593,
-          6.383,
-          6.701
-        ],
-        "plan": "Sort  (cost=4144.81..4144.96 rows=61 width=32) (actual time=6.516..6.519 rows=79 loops=1)\n  Sort Key: occurred_at DESC\n  Sort Method: quicksort  Memory: 29kB\n  Buffers: shared hit=1743\n  ->  Seq Scan on event  (cost=0.00..4143.00 rows=61 width=32) (actual time=0.158..6.481 rows=79 loops=1)\n        Filter: ((occurred_at >= '2026-11-04 00:00:00+00'::timestamp with time zone) AND (occurred_at < '2026-11-05 00:00:00+00'::timestamp with time zone) AND ((broadcaster_id)::text = 'u_shroud'::text) AND ((event_type)::text = 'cheer'::text))\n        Rows Removed by Filter: 119921\n        Buffers: shared hit=1743\nPlanning Time: 0.070 ms\nExecution Time: 6.547 ms"
-      },
-      "after": {
-        "median_ms": 0.095,
-        "samples_ms": [
-          0.109,
-          0.097,
-          0.095,
-          0.083,
-          0.077
-        ],
-        "plan": "Sort  (cost=175.55..175.67 rows=48 width=32) (actual time=0.067..0.070 rows=79 loops=1)\n  Sort Key: occurred_at DESC\n  Sort Method: quicksort  Memory: 29kB\n  Buffers: shared hit=79\n  ->  Bitmap Heap Scan on event  (cost=5.15..174.21 rows=48 width=32) (actual time=0.021..0.053 rows=79 loops=1)\n        Recheck Cond: (((broadcaster_id)::text = 'u_shroud'::text) AND ((event_type)::text = 'cheer'::text) AND (occurred_at >= '2026-11-04 00:00:00+00'::timestamp with time zone) AND (occurred_at < '2026-11-05 00:00:00+00'::timestamp with time zone))\n        Heap Blocks: exact=75\n        Buffers: shared hit=79\n        ->  Bitmap Index Scan on idx_event_broadcaster_type_occurred  (cost=0.00..5.14 rows=48 width=0) (actual time=0.013..0.013 rows=79 loops=1)\n              Index Cond: (((broadcaster_id)::text = 'u_shroud'::text) AND ((event_type)::text = 'cheer'::text) AND (occurred_at >= '2026-11-04 00:00:00+00'::timestamp with time zone) AND (occurred_at < '2026-11-05 00:00:00+00'::timestamp with time zone))\n              Buffers: shared hit=4\nPlanning Time: 0.061 ms\nExecution Time: 0.095 ms"
-      },
-      "speedup": 68.92
+      "used_nonunique_indexes": [
+        "idx_event_broadcaster_type_occurred",
+        "idx_event_user_occurred",
+        "idx_message_reply_to"
+      ],
+      "conditions": {
+        "all_indexes": {
+          "removed_index": null,
+          "warmup_ms": [
+            21.824,
+            21.705
+          ],
+          "samples_ms": [
+            22.365,
+            21.977,
+            22.42,
+            23.872,
+            22.032,
+            22.038,
+            22.408,
+            23.388,
+            21.498,
+            21.768
+          ],
+          "statement_samples_ms": [
+            [
+              0.023,
+              0.031,
+              22.311
+            ],
+            [
+              0.024,
+              0.016,
+              21.937
+            ],
+            [
+              0.023,
+              0.017,
+              22.38
+            ],
+            [
+              0.035,
+              0.028,
+              23.809
+            ],
+            [
+              0.026,
+              0.017,
+              21.989
+            ],
+            [
+              0.021,
+              0.015,
+              22.002
+            ],
+            [
+              0.022,
+              0.015,
+              22.371
+            ],
+            [
+              0.03,
+              0.02,
+              23.338
+            ],
+            [
+              0.025,
+              0.02,
+              21.453
+            ],
+            [
+              0.021,
+              0.017,
+              21.73
+            ]
+          ],
+          "summary": {
+            "median_ms": 22.2015,
+            "min_ms": 21.498,
+            "max_ms": 23.872,
+            "q1_ms": 21.99075,
+            "q3_ms": 22.417
+          },
+          "observed_indexes": [
+            "cheer_event_pkey",
+            "gifting_sub_event_pkey",
+            "idx_event_broadcaster_type_occurred",
+            "idx_event_user_occurred",
+            "idx_message_reply_to",
+            "message_event_pkey",
+            "sub_end_event_pkey",
+            "sub_event_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "d5492a86b7a920470784307d0378534c80608b621e9ec9ec6a43e677edba7ef7"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.023,
+              "planning_ms": 0.075,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.013; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.031,
+              "planning_ms": 0.035,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.025; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 22.311,
+              "planning_ms": 3.907,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=21.627; Shared Hit Blocks=3216",
+                "  Nested Loop; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.941; Shared Hit Blocks=1354",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.653; Shared Hit Blocks=1129",
+                "      Hash Join; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.323; Shared Hit Blocks=979",
+                "        Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.181; Shared Hit Blocks=977",
+                "          Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.952; Shared Hit Blocks=827",
+                "            Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.803; Shared Hit Blocks=677",
+                "              Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.647; Shared Hit Blocks=527",
+                "                Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.435; Shared Hit Blocks=302",
+                "                  Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.134; Shared Hit Blocks=77",
+                "                    Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=67; Actual Rows=75; Actual Loops=1; Actual Total Time=0.021; Shared Hit Blocks=4",
+                "                  Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.004; Shared Hit Blocks=225",
+                "                Index Scan; Relation Name=cheer_event; Index Name=cheer_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=225",
+                "              Index Scan; Relation Name=sub_event; Index Name=sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "            Index Scan; Relation Name=sub_end_event; Index Name=sub_end_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "          Index Scan; Relation Name=gifting_sub_event; Index Name=gifting_sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=150",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.031; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.01; Shared Hit Blocks=2",
+                "      Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.004; Rows Removed by Filter=127; Shared Hit Blocks=150",
+                "    Seq Scan; Relation Name=collects; Plan Rows=1; Actual Rows=0; Actual Loops=75; Rows Removed by Filter=5; Shared Hit Blocks=75",
+                "    Index Only Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "  Aggregate; Strategy=Hashed; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.044",
+                "    CTE Scan; Plan Rows=1; Actual Rows=63; Actual Loops=1; Actual Total Time=0.005; Rows Removed by Filter=12",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.404",
+                "    Subquery Scan; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.054",
+                "      Limit; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.03",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.027",
+                "          CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=0.004",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=19.126; Shared Hit Blocks=1862",
+                "    Subquery Scan; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=16.997; Shared Hit Blocks=1862",
+                "      Append; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=16.835; Shared Hit Blocks=1862",
+                "        Nested Loop; Join Type=Inner; Plan Rows=18; Actual Rows=824; Actual Loops=1; Actual Total Time=16.734; Shared Hit Blocks=1861",
+                "          CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.068",
+                "          Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=16; Actual Loops=50; Actual Total Time=0.32; Shared Hit Blocks=1861",
+                "            BitmapAnd; Plan Rows=18; Actual Rows=0; Actual Loops=50; Actual Total Time=0.297; Shared Hit Blocks=1039",
+                "              Bitmap Index Scan; Index Name=idx_event_user_occurred; Plan Rows=945; Actual Rows=969; Actual Loops=50; Actual Total Time=0.085; Shared Hit Blocks=389",
+                "              Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=2269; Actual Rows=2113; Actual Loops=50; Actual Total Time=0.18; Shared Hit Blocks=650",
+                "        Subquery Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.054; Shared Hit Blocks=1",
+                "          Hash Join; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.052; Shared Hit Blocks=1",
+                "            Seq Scan; Relation Name=follower_daily_change; Plan Rows=8; Actual Rows=10; Actual Loops=1; Actual Total Time=0.012; Shared Hit Blocks=1",
+                "            Hash; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.015",
+                "              CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.003",
+                "  CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.982; Shared Hit Blocks=1354"
+              ]
+            }
+          ]
+        },
+        "without_idx_event_broadcaster_type_occurred": {
+          "removed_index": "idx_event_broadcaster_type_occurred",
+          "warmup_ms": [
+            29.493,
+            27.434
+          ],
+          "samples_ms": [
+            27.186,
+            28.723,
+            29.588,
+            30.947,
+            28.456,
+            26.707,
+            28.062,
+            27.302,
+            27.696,
+            27.403
+          ],
+          "statement_samples_ms": [
+            [
+              0.017,
+              0.013,
+              27.156
+            ],
+            [
+              0.018,
+              0.013,
+              28.692
+            ],
+            [
+              0.023,
+              0.013,
+              29.552
+            ],
+            [
+              0.027,
+              0.015,
+              30.905
+            ],
+            [
+              0.027,
+              0.014,
+              28.415
+            ],
+            [
+              0.02,
+              0.013,
+              26.674
+            ],
+            [
+              0.019,
+              0.013,
+              28.03
+            ],
+            [
+              0.02,
+              0.012,
+              27.27
+            ],
+            [
+              0.017,
+              0.013,
+              27.666
+            ],
+            [
+              0.02,
+              0.029,
+              27.354
+            ]
+          ],
+          "summary": {
+            "median_ms": 27.879,
+            "min_ms": 26.707,
+            "max_ms": 30.947,
+            "q1_ms": 27.32725,
+            "q3_ms": 28.65625
+          },
+          "observed_indexes": [
+            "cheer_event_pkey",
+            "gifting_sub_event_pkey",
+            "idx_event_broadcaster_occurred",
+            "idx_event_user_occurred",
+            "idx_message_reply_to",
+            "message_event_pkey",
+            "sub_end_event_pkey",
+            "sub_event_pkey",
+            "users_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "d5492a86b7a920470784307d0378534c80608b621e9ec9ec6a43e677edba7ef7"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.019,
+              "planning_ms": 0.068,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.01; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.013,
+              "planning_ms": 0.03,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.008; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 28.03,
+              "planning_ms": 3.713,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=27.435; Shared Hit Blocks=39678",
+                "  Nested Loop; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=2.545; Shared Hit Blocks=2310",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=2.279; Shared Hit Blocks=2085",
+                "      Nested Loop; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.968; Shared Hit Blocks=1935",
+                "        Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.779; Shared Hit Blocks=1785",
+                "          Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.643; Shared Hit Blocks=1635",
+                "            Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.51; Shared Hit Blocks=1485",
+                "              Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.328; Shared Hit Blocks=1260",
+                "                Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.087; Shared Hit Blocks=1035",
+                "                  Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.982; Rows Removed by Filter=1250; Shared Hit Blocks=935",
+                "                    Bitmap Index Scan; Index Name=idx_event_broadcaster_occurred; Plan Rows=1302; Actual Rows=1325; Actual Loops=1; Actual Total Time=0.194; Shared Hit Blocks=10",
+                "                  Memoize; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.001; Shared Hit Blocks=100",
+                "                    Index Scan; Relation Name=users; Index Name=users_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=51; Actual Total Time=0.001; Shared Hit Blocks=100",
+                "                Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=225",
+                "              Index Scan; Relation Name=cheer_event; Index Name=cheer_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=225",
+                "            Index Scan; Relation Name=sub_end_event; Index Name=sub_end_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "          Index Scan; Relation Name=gifting_sub_event; Index Name=gifting_sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "        Index Scan; Relation Name=sub_event; Index Name=sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "      Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.004; Rows Removed by Filter=127; Shared Hit Blocks=150",
+                "    Seq Scan; Relation Name=collects; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.001; Rows Removed by Filter=5; Shared Hit Blocks=75",
+                "    Index Only Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "  Aggregate; Strategy=Hashed; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.041",
+                "    CTE Scan; Plan Rows=1; Actual Rows=63; Actual Loops=1; Actual Total Time=0.006; Rows Removed by Filter=12",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.299",
+                "    Subquery Scan; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.049",
+                "      Limit; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.033",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.03",
+                "          CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=0.005",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=24.458; Shared Hit Blocks=37368",
+                "    Subquery Scan; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=22.325; Shared Hit Blocks=37368",
+                "      Append; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=22.185; Shared Hit Blocks=37368",
+                "        Nested Loop; Join Type=Inner; Plan Rows=18; Actual Rows=824; Actual Loops=1; Actual Total Time=22.095; Shared Hit Blocks=37367",
+                "          CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.063",
+                "          Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=16; Actual Loops=50; Actual Total Time=0.426; Rows Removed by Filter=952; Shared Hit Blocks=37367",
+                "            Bitmap Index Scan; Index Name=idx_event_user_occurred; Plan Rows=945; Actual Rows=969; Actual Loops=50; Actual Total Time=0.078; Shared Hit Blocks=389",
+                "        Subquery Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.047; Shared Hit Blocks=1",
+                "          Hash Join; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.045; Shared Hit Blocks=1",
+                "            Seq Scan; Relation Name=follower_daily_change; Plan Rows=8; Actual Rows=10; Actual Loops=1; Actual Total Time=0.01; Shared Hit Blocks=1",
+                "            Hash; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.018",
+                "              CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.003",
+                "  CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=2.57; Shared Hit Blocks=2310"
+              ]
+            }
+          ]
+        },
+        "without_idx_event_user_occurred": {
+          "removed_index": "idx_event_user_occurred",
+          "warmup_ms": [
+            37.248,
+            36.476
+          ],
+          "samples_ms": [
+            36.516,
+            36.635,
+            37.186,
+            37.775,
+            36.429,
+            37.291,
+            36.777,
+            37.05,
+            37.054,
+            37.842
+          ],
+          "statement_samples_ms": [
+            [
+              0.024,
+              0.014,
+              36.478
+            ],
+            [
+              0.02,
+              0.016,
+              36.599
+            ],
+            [
+              0.02,
+              0.016,
+              37.15
+            ],
+            [
+              0.022,
+              0.016,
+              37.737
+            ],
+            [
+              0.023,
+              0.013,
+              36.393
+            ],
+            [
+              0.018,
+              0.015,
+              37.258
+            ],
+            [
+              0.023,
+              0.016,
+              36.738
+            ],
+            [
+              0.022,
+              0.016,
+              37.012
+            ],
+            [
+              0.02,
+              0.013,
+              37.021
+            ],
+            [
+              0.021,
+              0.015,
+              37.806
+            ]
+          ],
+          "summary": {
+            "median_ms": 37.052,
+            "min_ms": 36.429,
+            "max_ms": 37.842,
+            "q1_ms": 36.670500000000004,
+            "q3_ms": 37.26475
+          },
+          "observed_indexes": [
+            "cheer_event_pkey",
+            "gifting_sub_event_pkey",
+            "idx_event_broadcaster_type_occurred",
+            "idx_message_reply_to",
+            "message_event_pkey",
+            "sub_end_event_pkey",
+            "sub_event_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "d5492a86b7a920470784307d0378534c80608b621e9ec9ec6a43e677edba7ef7"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.022,
+              "planning_ms": 0.077,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.012; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.016,
+              "planning_ms": 0.049,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.008; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 37.012,
+              "planning_ms": 3.182,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=36.391; Shared Hit Blocks=63505",
+                "  Nested Loop; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.671; Shared Hit Blocks=1354",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.411; Shared Hit Blocks=1129",
+                "      Hash Join; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.108; Shared Hit Blocks=979",
+                "        Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.002; Shared Hit Blocks=977",
+                "          Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.866; Shared Hit Blocks=827",
+                "            Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.717; Shared Hit Blocks=677",
+                "              Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.574; Shared Hit Blocks=527",
+                "                Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.352; Shared Hit Blocks=302",
+                "                  Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.088; Shared Hit Blocks=77",
+                "                    Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=67; Actual Rows=75; Actual Loops=1; Actual Total Time=0.017; Shared Hit Blocks=4",
+                "                  Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=225",
+                "                Index Scan; Relation Name=cheer_event; Index Name=cheer_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=225",
+                "              Index Scan; Relation Name=sub_event; Index Name=sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "            Index Scan; Relation Name=sub_end_event; Index Name=sub_end_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "          Index Scan; Relation Name=gifting_sub_event; Index Name=gifting_sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.027; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=2",
+                "      Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.004; Rows Removed by Filter=127; Shared Hit Blocks=150",
+                "    Seq Scan; Relation Name=collects; Plan Rows=1; Actual Rows=0; Actual Loops=75; Rows Removed by Filter=5; Shared Hit Blocks=75",
+                "    Index Only Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "  Aggregate; Strategy=Hashed; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.052",
+                "    CTE Scan; Plan Rows=1; Actual Rows=63; Actual Loops=1; Actual Total Time=0.005; Rows Removed by Filter=12",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.297",
+                "    Subquery Scan; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.044",
+                "      Limit; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.027",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.024",
+                "          CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=0.004",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=34.287; Shared Hit Blocks=62151",
+                "    Subquery Scan; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=32.087; Shared Hit Blocks=62151",
+                "      Append; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=31.929; Shared Hit Blocks=62151",
+                "        Nested Loop; Join Type=Inner; Plan Rows=18; Actual Rows=824; Actual Loops=1; Actual Total Time=31.829; Shared Hit Blocks=62150",
+                "          CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.086",
+                "          Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=16; Actual Loops=50; Actual Total Time=0.615; Rows Removed by Filter=2097; Shared Hit Blocks=62150",
+                "            Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=2269; Actual Rows=2113; Actual Loops=50; Actual Total Time=0.188; Shared Hit Blocks=650",
+                "        Subquery Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.05; Shared Hit Blocks=1",
+                "          Hash Join; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.048; Shared Hit Blocks=1",
+                "            Seq Scan; Relation Name=follower_daily_change; Plan Rows=8; Actual Rows=10; Actual Loops=1; Actual Total Time=0.01; Shared Hit Blocks=1",
+                "            Hash; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.014",
+                "              CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.003",
+                "  CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.701; Shared Hit Blocks=1354"
+              ]
+            }
+          ]
+        },
+        "without_idx_message_reply_to": {
+          "removed_index": "idx_message_reply_to",
+          "warmup_ms": [
+            249.342,
+            232.737
+          ],
+          "samples_ms": [
+            228.67,
+            236.372,
+            228.683,
+            231.227,
+            236.686,
+            239.768,
+            238.972,
+            257.996,
+            265.934,
+            238.85
+          ],
+          "statement_samples_ms": [
+            [
+              0.019,
+              0.016,
+              228.635
+            ],
+            [
+              0.02,
+              0.014,
+              236.338
+            ],
+            [
+              0.019,
+              0.013,
+              228.651
+            ],
+            [
+              0.019,
+              0.046,
+              231.162
+            ],
+            [
+              0.02,
+              0.013,
+              236.653
+            ],
+            [
+              0.02,
+              0.015,
+              239.733
+            ],
+            [
+              0.021,
+              0.015,
+              238.936
+            ],
+            [
+              0.028,
+              0.023,
+              257.945
+            ],
+            [
+              0.026,
+              0.024,
+              265.884
+            ],
+            [
+              0.022,
+              0.014,
+              238.814
+            ]
+          ],
+          "summary": {
+            "median_ms": 237.768,
+            "min_ms": 228.67,
+            "max_ms": 265.934,
+            "q1_ms": 232.51325000000003,
+            "q3_ms": 239.569
+          },
+          "observed_indexes": [
+            "cheer_event_pkey",
+            "gifting_sub_event_pkey",
+            "idx_event_broadcaster_type_occurred",
+            "idx_event_user_occurred",
+            "message_event_pkey",
+            "sub_end_event_pkey",
+            "sub_event_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "d5492a86b7a920470784307d0378534c80608b621e9ec9ec6a43e677edba7ef7"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.02,
+              "planning_ms": 0.069,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.011; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.013,
+              "planning_ms": 0.049,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.008; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 236.653,
+              "planning_ms": 3.644,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=236.029; Shared Hit Blocks=96666",
+                "  Nested Loop; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=217.856; Shared Hit Blocks=94804",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=3.757; Shared Hit Blocks=1129",
+                "      Hash Join; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=3.042; Shared Hit Blocks=979",
+                "        Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=2.432; Shared Hit Blocks=977",
+                "          Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=2.149; Shared Hit Blocks=827",
+                "            Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.871; Shared Hit Blocks=677",
+                "              Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.573; Shared Hit Blocks=527",
+                "                Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.158; Shared Hit Blocks=302",
+                "                  Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.249; Shared Hit Blocks=77",
+                "                    Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=67; Actual Rows=75; Actual Loops=1; Actual Total Time=0.032; Shared Hit Blocks=4",
+                "                  Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.009; Shared Hit Blocks=225",
+                "                Index Scan; Relation Name=cheer_event; Index Name=cheer_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.004; Shared Hit Blocks=225",
+                "              Index Scan; Relation Name=sub_event; Index Name=sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=150",
+                "            Index Scan; Relation Name=sub_end_event; Index Name=sub_end_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=150",
+                "          Index Scan; Relation Name=gifting_sub_event; Index Name=gifting_sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=150",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.028; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.01; Shared Hit Blocks=2",
+                "      Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.005; Rows Removed by Filter=127; Shared Hit Blocks=150",
+                "    Seq Scan; Relation Name=collects; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.001; Rows Removed by Filter=5; Shared Hit Blocks=75",
+                "    Seq Scan; Relation Name=message_event; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=2.847; Rows Removed by Filter=88342; Shared Hit Blocks=93600",
+                "  Aggregate; Strategy=Hashed; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.042",
+                "    CTE Scan; Plan Rows=1; Actual Rows=63; Actual Loops=1; Actual Total Time=0.005; Rows Removed by Filter=12",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.394",
+                "    Subquery Scan; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.112",
+                "      Limit; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.081",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.077",
+                "          CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=0.006",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=17.294; Shared Hit Blocks=1862",
+                "    Subquery Scan; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=15.352; Shared Hit Blocks=1862",
+                "      Append; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=15.223; Shared Hit Blocks=1862",
+                "        Nested Loop; Join Type=Inner; Plan Rows=18; Actual Rows=824; Actual Loops=1; Actual Total Time=15.138; Shared Hit Blocks=1861",
+                "          CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.064",
+                "          Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=16; Actual Loops=50; Actual Total Time=0.289; Shared Hit Blocks=1861",
+                "            BitmapAnd; Plan Rows=18; Actual Rows=0; Actual Loops=50; Actual Total Time=0.27; Shared Hit Blocks=1039",
+                "              Bitmap Index Scan; Index Name=idx_event_user_occurred; Plan Rows=945; Actual Rows=969; Actual Loops=50; Actual Total Time=0.072; Shared Hit Blocks=389",
+                "              Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=2269; Actual Rows=2113; Actual Loops=50; Actual Total Time=0.167; Shared Hit Blocks=650",
+                "        Subquery Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.04; Shared Hit Blocks=1",
+                "          Hash Join; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.039; Shared Hit Blocks=1",
+                "            Seq Scan; Relation Name=follower_daily_change; Plan Rows=8; Actual Rows=10; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=1",
+                "            Hash; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.014",
+                "              CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.003",
+                "  CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=218.114; Shared Hit Blocks=94804"
+              ]
+            }
+          ]
+        },
+        "restored_check": {
+          "removed_index": null,
+          "warmup_ms": [
+            19.94,
+            20.293
+          ],
+          "samples_ms": [
+            20.382,
+            20.66,
+            21.373,
+            20.759,
+            20.797,
+            19.98,
+            23.031,
+            21.84,
+            22.878,
+            21.493
+          ],
+          "statement_samples_ms": [
+            [
+              0.026,
+              0.022,
+              20.334
+            ],
+            [
+              0.051,
+              0.015,
+              20.594
+            ],
+            [
+              0.036,
+              0.023,
+              21.314
+            ],
+            [
+              0.019,
+              0.016,
+              20.724
+            ],
+            [
+              0.024,
+              0.019,
+              20.754
+            ],
+            [
+              0.021,
+              0.013,
+              19.946
+            ],
+            [
+              0.022,
+              0.014,
+              22.995
+            ],
+            [
+              0.026,
+              0.014,
+              21.8
+            ],
+            [
+              0.02,
+              0.02,
+              22.838
+            ],
+            [
+              0.02,
+              0.013,
+              21.46
+            ]
+          ],
+          "summary": {
+            "median_ms": 21.085,
+            "min_ms": 19.98,
+            "max_ms": 23.031,
+            "q1_ms": 20.68475,
+            "q3_ms": 21.753249999999998
+          },
+          "observed_indexes": [
+            "cheer_event_pkey",
+            "gifting_sub_event_pkey",
+            "idx_event_broadcaster_type_occurred",
+            "idx_event_user_occurred",
+            "idx_message_reply_to",
+            "message_event_pkey",
+            "sub_end_event_pkey",
+            "sub_event_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "f389b587f94af07cb8bfec99d15cf482a1dd25a1c510f50e45a219b95efbbe55",
+            "d5492a86b7a920470784307d0378534c80608b621e9ec9ec6a43e677edba7ef7"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.036,
+              "planning_ms": 0.111,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.02; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.023,
+              "planning_ms": 0.062,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.013; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 21.314,
+              "planning_ms": 3.902,
+              "nodes": [
+                "Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=20.608; Shared Hit Blocks=3216",
+                "  Nested Loop; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.808; Shared Hit Blocks=1354",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.529; Shared Hit Blocks=1129",
+                "      Hash Join; Join Type=Left; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.216; Shared Hit Blocks=979",
+                "        Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=1.094; Shared Hit Blocks=977",
+                "          Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.932; Shared Hit Blocks=827",
+                "            Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.782; Shared Hit Blocks=677",
+                "              Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.632; Shared Hit Blocks=527",
+                "                Nested Loop; Join Type=Left; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.432; Shared Hit Blocks=302",
+                "                  Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=75; Actual Loops=1; Actual Total Time=0.152; Shared Hit Blocks=77",
+                "                    Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=67; Actual Rows=75; Actual Loops=1; Actual Total Time=0.032; Shared Hit Blocks=4",
+                "                  Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.003; Shared Hit Blocks=225",
+                "                Index Scan; Relation Name=cheer_event; Index Name=cheer_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=225",
+                "              Index Scan; Relation Name=sub_event; Index Name=sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "            Index Scan; Relation Name=sub_end_event; Index Name=sub_end_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "          Index Scan; Relation Name=gifting_sub_event; Index Name=gifting_sub_event_pkey; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "        Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.032; Shared Hit Blocks=2",
+                "          Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.012; Shared Hit Blocks=2",
+                "      Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=75; Actual Total Time=0.004; Rows Removed by Filter=127; Shared Hit Blocks=150",
+                "    Seq Scan; Relation Name=collects; Plan Rows=1; Actual Rows=0; Actual Loops=75; Rows Removed by Filter=5; Shared Hit Blocks=75",
+                "    Index Only Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=0; Actual Loops=75; Actual Total Time=0.002; Shared Hit Blocks=150",
+                "  Aggregate; Strategy=Hashed; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.046",
+                "    CTE Scan; Plan Rows=1; Actual Rows=63; Actual Loops=1; Actual Total Time=0.005; Rows Removed by Filter=12",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.344",
+                "    Subquery Scan; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.055",
+                "      Limit; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.032",
+                "        Sort; Sort Method=top-N heapsort; Plan Rows=1; Actual Rows=30; Actual Loops=1; Actual Total Time=0.028",
+                "          CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=0.004",
+                "  Aggregate; Strategy=Plain; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=18.32; Shared Hit Blocks=1862",
+                "    Subquery Scan; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=16.229; Shared Hit Blocks=1862",
+                "      Append; Plan Rows=19; Actual Rows=825; Actual Loops=1; Actual Total Time=16.087; Shared Hit Blocks=1862",
+                "        Nested Loop; Join Type=Inner; Plan Rows=18; Actual Rows=824; Actual Loops=1; Actual Total Time=15.991; Shared Hit Blocks=1861",
+                "          CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.072",
+                "          Bitmap Heap Scan; Relation Name=event; Plan Rows=18; Actual Rows=16; Actual Loops=50; Actual Total Time=0.305; Shared Hit Blocks=1861",
+                "            BitmapAnd; Plan Rows=18; Actual Rows=0; Actual Loops=50; Actual Total Time=0.284; Shared Hit Blocks=1039",
+                "              Bitmap Index Scan; Index Name=idx_event_user_occurred; Plan Rows=945; Actual Rows=969; Actual Loops=50; Actual Total Time=0.078; Shared Hit Blocks=389",
+                "              Bitmap Index Scan; Index Name=idx_event_broadcaster_type_occurred; Plan Rows=2269; Actual Rows=2113; Actual Loops=50; Actual Total Time=0.175; Shared Hit Blocks=650",
+                "        Subquery Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.049; Shared Hit Blocks=1",
+                "          Hash Join; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.047; Shared Hit Blocks=1",
+                "            Seq Scan; Relation Name=follower_daily_change; Plan Rows=8; Actual Rows=10; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=1",
+                "            Hash; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.018",
+                "              CTE Scan; Plan Rows=1; Actual Rows=50; Actual Loops=1; Actual Total Time=0.003",
+                "  CTE Scan; Plan Rows=1; Actual Rows=75; Actual Loops=1; Actual Total Time=1.845; Shared Hit Blocks=1354"
+              ]
+            }
+          ]
+        }
+      }
     },
-    "recursive_thread": {
-      "sql": "\n    WITH RECURSIVE ancestors AS (\n        SELECT event_id, reply_to_event_id, ARRAY[event_id]::VARCHAR[] AS path\n        FROM message_event WHERE event_id = %s\n        UNION ALL\n        SELECT p.event_id, p.reply_to_event_id, a.path || p.event_id\n        FROM ancestors a JOIN message_event p ON p.event_id = a.reply_to_event_id\n        WHERE NOT p.event_id = ANY(a.path)\n    ), root AS (\n        SELECT event_id FROM ancestors ORDER BY cardinality(path) DESC LIMIT 1\n    ), tree AS (\n        SELECT m.event_id, 0 AS depth, ARRAY[m.event_id]::VARCHAR[] AS path\n        FROM message_event m JOIN root USING (event_id)\n        UNION ALL\n        SELECT child.event_id, tree.depth + 1, tree.path || child.event_id\n        FROM tree JOIN message_event child ON child.reply_to_event_id = tree.event_id\n        WHERE NOT child.event_id = ANY(tree.path)\n    )\n    SELECT \n    e.event_id, COALESCE(m.twitch_chat_message_id, e.event_id) AS message_id,\n    COALESCE(e.user_id, '') AS user_id, COALESCE(u.display_name, 'Deleted user') AS user_name,\n    e.broadcaster_id, b.display_name AS broadcaster_name,\n    m.message, m.color, m.reply_to_event_id, e.occurred_at,\n    (m.reply_to_event_id IS NOT NULL OR EXISTS (\n        SELECT 1 FROM message_event child WHERE child.reply_to_event_id = e.event_id\n    )) AS has_thread,\n    COALESCE(c.status = 'in_collection', FALSE) AS is_collected\n, tree.depth, root.event_id AS root_event_id\n    \n    FROM message_event m JOIN event e USING (event_id)\n    LEFT JOIN users u ON u.user_id = e.user_id\n    JOIN users b ON b.user_id = e.broadcaster_id\n    LEFT JOIN collects c ON c.event_id = e.event_id AND c.user_id = %s\n\n    JOIN tree ON tree.event_id = e.event_id CROSS JOIN root\n    ORDER BY tree.depth, e.occurred_at, e.event_id\n",
-      "params": [
-        "ev_msg_4",
-        "u_viewer1"
+    "C3": {
+      "name": "完整對話",
+      "endpoint": "/api/messages/ev_msg_4/thread",
+      "effective_seed_user": "u_viewer1",
+      "matched_total_or_nodes": 5,
+      "returned_items": 5,
+      "response_model_validated": true,
+      "statements": [
+        {
+          "sql": "SELECT * FROM users WHERE user_id = %s",
+          "params": [
+            "u_viewer1"
+          ],
+          "parameter_types": [
+            "text"
+          ]
+        },
+        {
+          "sql": "\n    WITH RECURSIVE ancestors AS (\n        SELECT event_id, reply_to_event_id, ARRAY[event_id]::VARCHAR[] AS path\n        FROM message_event WHERE event_id = %s\n        UNION ALL\n        SELECT p.event_id, p.reply_to_event_id, a.path || p.event_id\n        FROM ancestors a JOIN message_event p ON p.event_id = a.reply_to_event_id\n        WHERE NOT p.event_id = ANY(a.path)\n    ), root AS (\n        SELECT event_id FROM ancestors ORDER BY cardinality(path) DESC LIMIT 1\n    ), tree AS (\n        SELECT m.event_id, 0 AS depth, ARRAY[m.event_id]::VARCHAR[] AS path\n        FROM message_event m JOIN root USING (event_id)\n        UNION ALL\n        SELECT child.event_id, tree.depth + 1, tree.path || child.event_id\n        FROM tree JOIN message_event child ON child.reply_to_event_id = tree.event_id\n        WHERE NOT child.event_id = ANY(tree.path)\n    )\n    SELECT \n    e.event_id, COALESCE(m.twitch_chat_message_id, e.event_id) AS message_id,\n    COALESCE(e.user_id, '') AS user_id, COALESCE(u.display_name, 'Deleted user') AS user_name,\n    e.broadcaster_id, b.display_name AS broadcaster_name,\n    m.message, m.color, m.reply_to_event_id, e.occurred_at,\n    (m.reply_to_event_id IS NOT NULL OR EXISTS (\n        SELECT 1 FROM message_event child WHERE child.reply_to_event_id = e.event_id\n    )) AS has_thread,\n    COALESCE(c.status = 'in_collection', FALSE) AS is_collected\n, tree.depth, root.event_id AS root_event_id\n    \n    FROM message_event m JOIN event e USING (event_id)\n    LEFT JOIN users u ON u.user_id = e.user_id\n    JOIN users b ON b.user_id = e.broadcaster_id\n    LEFT JOIN collects c ON c.event_id = e.event_id AND c.user_id = %s\n\n    JOIN tree ON tree.event_id = e.event_id CROSS JOIN root\n    ORDER BY tree.depth, e.occurred_at, e.event_id\n",
+          "params": [
+            "ev_msg_4",
+            "u_viewer1"
+          ],
+          "parameter_types": [
+            "text",
+            "text"
+          ]
+        }
       ],
-      "before": {
-        "median_ms": 84.724,
-        "samples_ms": [
-          83.35,
-          81.707,
-          85.669,
-          84.724,
-          91.068
-        ],
-        "plan": "Sort  (cost=249569.83..249570.08 rows=101 width=344) (actual time=82.173..82.184 rows=5 loops=1)\n  Sort Key: tree.depth, e.occurred_at, e.event_id\n  Sort Method: quicksort  Memory: 25kB\n  Buffers: shared hit=5910\n  CTE ancestors\n    ->  Recursive Union  (cost=0.42..857.45 rows=101 width=58) (actual time=0.037..0.069 rows=4 loops=1)\n          Buffers: shared hit=16\n          ->  Index Scan using message_event_pkey on message_event  (cost=0.42..8.44 rows=1 width=58) (actual time=0.035..0.036 rows=1 loops=1)\n                Index Cond: ((event_id)::text = 'ev_msg_4'::text)\n                Buffers: shared hit=4\n          ->  Nested Loop  (cost=0.42..84.80 rows=10 width=58) (actual time=0.006..0.007 rows=1 loops=4)\n                Buffers: shared hit=12\n                ->  WorkTable Scan on ancestors a  (cost=0.00..0.20 rows=10 width=178) (actual time=0.000..0.001 rows=1 loops=4)\n                ->  Index Scan using message_event_pkey on message_event p  (cost=0.42..8.45 rows=1 width=26) (actual time=0.003..0.003 rows=1 loops=4)\n                      Index Cond: ((event_id)::text = (a.reply_to_event_id)::text)\n                      Filter: ((event_id)::text <> ALL ((a.path)::text[]))\n                      Buffers: shared hit=12\n  CTE root\n    ->  Limit  (cost=2.78..2.78 rows=1 width=150) (actual time=22.774..22.776 rows=1 loops=1)\n          Buffers: shared hit=16\n          ->  Sort  (cost=2.78..3.03 rows=101 width=150) (actual time=0.089..0.090 rows=1 loops=1)\n                Sort Key: (cardinality(ancestors.path)) DESC\n                Sort Method: top-N heapsort  Memory: 25kB\n                Buffers: shared hit=16\n                ->  CTE Scan on ancestors  (cost=0.00..2.27 rows=101 width=150) (actual time=0.041..0.073 rows=4 loops=1)\n                      Buffers: shared hit=16\n  CTE tree\n    ->  Recursive Union  (cost=0.42..23302.08 rows=101 width=49) (actual time=0.014..43.315 rows=5 loops=1)\n          Buffers: shared hit=4680\n          ->  Nested Loop  (cost=0.42..8.46 rows=1 width=49) (actual time=0.014..0.018 rows=1 loops=1)\n                Buffers: shared hit=4\n                ->  CTE Scan on root root_1  (cost=0.00..0.02 rows=1 width=146) (actual time=0.002..0.004 rows=1 loops=1)\n                ->  Index Only Scan using message_event_pkey on message_event m_1  (cost=0.42..8.44 rows=1 width=13) (actual time=0.007..0.008 rows=1 loops=1)\n                      Index Cond: (event_id = (root_1.event_id)::text)\n                      Heap Fetches: 0\n                      Buffers: shared hit=4\n          ->  Hash Join  (cost=0.33..2329.26 rows=10 width=49) (actual time=3.053..10.785 rows=1 loops=4)\n                Hash Cond: ((child.reply_to_event_id)::text = (tree_1.event_id)::text)\n                Join Filter: ((child.event_id)::text <> ALL ((tree_1.path)::text[]))\n                Buffers: shared hit=4676\n                ->  Seq Scan on message_event child  (cost=0.00..2012.39 rows=84339 width=26) (actual time=0.006..4.171 rows=84339 loops=4)\n                      Buffers: shared hit=4676\n                ->  Hash  (cost=0.20..0.20 rows=10 width=182) (actual time=0.565..0.565 rows=1 loops=4)\n                      Buckets: 1024  Batches: 1  Memory Usage: 9kB\n                      ->  WorkTable Scan on tree tree_1  (cost=0.00..0.20 rows=10 width=182) (actual time=0.544..0.545 rows=1 loops=4)\n  ->  Nested Loop  (cost=5.87..225404.16 rows=101 width=344) (actual time=38.681..82.153 rows=5 loops=1)\n        Buffers: shared hit=5910\n        ->  CTE Scan on root  (cost=0.00..0.02 rows=1 width=146) (actual time=22.777..22.778 rows=1 loops=1)\n              Buffers: shared hit=16\n        ->  Nested Loop Left Join  (cost=5.87..855.89 rows=101 width=151) (actual time=0.122..43.584 rows=5 loops=1)\n              Join Filter: ((c.event_id)::text = (e.event_id)::text)\n              Rows Removed by Join Filter: 12\n              Buffers: shared hit=4725\n              ->  Nested Loop  (cost=5.87..848.76 rows=101 width=139) (actual time=0.107..43.552 rows=5 loops=1)\n                    Buffers: shared hit=4724\n                    ->  Hash Left Join  (cost=5.71..845.62 rows=101 width=129) (actual time=0.092..43.521 rows=5 loops=1)\n                          Hash Cond: ((e.user_id)::text = (u.user_id)::text)\n                          Buffers: shared hit=4722\n                          ->  Nested Loop  (cost=0.83..840.46 rows=101 width=119) (actual time=0.041..43.458 rows=5 loops=1)\n                                Buffers: shared hit=4720\n                                ->  Nested Loop  (cost=0.42..785.96 rows=101 width=238) (actual time=0.024..43.398 rows=5 loops=1)\n                                      Buffers: shared hit=4700\n                                      ->  CTE Scan on tree  (cost=0.00..2.02 rows=101 width=150) (actual time=0.015..43.319 rows=5 loops=1)\n                                            Buffers: shared hit=4680\n                                      ->  Index Scan using message_event_pkey on message_event m  (cost=0.42..7.76 rows=1 width=88) (actual time=0.011..0.011 rows=1 loops=5)\n                                            Index Cond: ((event_id)::text = (tree.event_id)::text)\n                                            Buffers: shared hit=20\n                                ->  Index Scan using event_pkey on event e  (cost=0.42..0.54 rows=1 width=40) (actual time=0.008..0.008 rows=1 loops=5)\n                                      Index Cond: ((event_id)::text = (m.event_id)::text)\n                                      Buffers: shared hit=20\n                          ->  Hash  (cost=3.28..3.28 rows=128 width=21) (actual time=0.041..0.042 rows=128 loops=1)\n                                Buckets: 1024  Batches: 1  Memory Usage: 15kB\n                                Buffers: shared hit=2\n                                ->  Seq Scan on users u  (cost=0.00..3.28 rows=128 width=21) (actual time=0.012..0.023 rows=128 loops=1)\n                                      Buffers: shared hit=2\n                    ->  Memoize  (cost=0.15..0.17 rows=1 width=21) (actual time=0.004..0.004 rows=1 loops=5)\n                          Cache Key: e.broadcaster_id\n                          Cache Mode: logical\n                          Hits: 4  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB\n                          Buffers: shared hit=2\n                          ->  Index Scan using users_pkey on users b  (cost=0.14..0.16 rows=1 width=21) (actual time=0.007..0.007 rows=1 loops=1)\n                                Index Cond: ((user_id)::text = (e.broadcaster_id)::text)\n                                Buffers: shared hit=2\n              ->  Materialize  (cost=0.00..1.08 rows=4 width=21) (actual time=0.002..0.003 rows=3 loops=5)\n                    Buffers: shared hit=1\n                    ->  Seq Scan on collects c  (cost=0.00..1.06 rows=4 width=21) (actual time=0.008..0.010 rows=4 loops=1)\n                          Filter: ((user_id)::text = 'u_viewer1'::text)\n                          Rows Removed by Filter: 1\n                          Buffers: shared hit=1\n        SubPlan 5\n          ->  Seq Scan on message_event child_1  (cost=0.00..2012.39 rows=84339 width=32) (actual time=0.119..7.326 rows=84339 loops=1)\n                Buffers: shared hit=1169\nPlanning:\n  Buffers: shared hit=28\nPlanning Time: 1.372 ms\nJIT:\n  Functions: 81\n  Options: Inlining false, Optimization false, Expressions true, Deforming true\n  Timing: Generation 2.302 ms, Inlining 0.000 ms, Optimization 0.850 ms, Emission 25.140 ms, Total 28.292 ms\nExecution Time: 84.724 ms"
-      },
-      "after": {
-        "median_ms": 0.295,
-        "samples_ms": [
-          0.309,
-          0.295,
-          0.295,
-          0.443,
-          0.256
-        ],
-        "plan": "Sort  (cost=3404.28..3404.53 rows=101 width=344) (actual time=0.166..0.169 rows=5 loops=1)\n  Sort Key: tree.depth, e.occurred_at, e.event_id\n  Sort Method: quicksort  Memory: 25kB\n  Buffers: shared hit=81\n  CTE ancestors\n    ->  Recursive Union  (cost=0.42..857.45 rows=101 width=58) (actual time=0.010..0.027 rows=4 loops=1)\n          Buffers: shared hit=16\n          ->  Index Scan using message_event_pkey on message_event  (cost=0.42..8.44 rows=1 width=58) (actual time=0.009..0.010 rows=1 loops=1)\n                Index Cond: ((event_id)::text = 'ev_msg_4'::text)\n                Buffers: shared hit=4\n          ->  Nested Loop  (cost=0.42..84.80 rows=10 width=58) (actual time=0.003..0.003 rows=1 loops=4)\n                Buffers: shared hit=12\n                ->  WorkTable Scan on ancestors a  (cost=0.00..0.20 rows=10 width=178) (actual time=0.000..0.000 rows=1 loops=4)\n                ->  Index Scan using message_event_pkey on message_event p  (cost=0.42..8.45 rows=1 width=26) (actual time=0.002..0.002 rows=1 loops=4)\n                      Index Cond: ((event_id)::text = (a.reply_to_event_id)::text)\n                      Filter: ((event_id)::text <> ALL ((a.path)::text[]))\n                      Buffers: shared hit=12\n  CTE root\n    ->  Limit  (cost=2.78..2.78 rows=1 width=150) (actual time=0.042..0.042 rows=1 loops=1)\n          Buffers: shared hit=16\n          ->  Sort  (cost=2.78..3.03 rows=101 width=150) (actual time=0.033..0.033 rows=1 loops=1)\n                Sort Key: (cardinality(ancestors.path)) DESC\n                Sort Method: top-N heapsort  Memory: 25kB\n                Buffers: shared hit=16\n                ->  CTE Scan on ancestors  (cost=0.00..2.27 rows=101 width=150) (actual time=0.011..0.029 rows=4 loops=1)\n                      Buffers: shared hit=16\n  CTE tree\n    ->  Recursive Union  (cost=0.42..844.72 rows=101 width=49) (actual time=0.010..0.027 rows=5 loops=1)\n          Buffers: shared hit=17\n          ->  Nested Loop  (cost=0.42..8.46 rows=1 width=49) (actual time=0.009..0.010 rows=1 loops=1)\n                Buffers: shared hit=4\n                ->  CTE Scan on root root_1  (cost=0.00..0.02 rows=1 width=146) (actual time=0.000..0.001 rows=1 loops=1)\n                ->  Index Only Scan using message_event_pkey on message_event m_1  (cost=0.42..8.44 rows=1 width=13) (actual time=0.008..0.008 rows=1 loops=1)\n                      Index Cond: (event_id = (root_1.event_id)::text)\n                      Heap Fetches: 0\n                      Buffers: shared hit=4\n          ->  Nested Loop  (cost=0.29..83.52 rows=10 width=49) (actual time=0.003..0.004 rows=1 loops=4)\n                Buffers: shared hit=13\n                ->  WorkTable Scan on tree tree_1  (cost=0.00..0.20 rows=10 width=182) (actual time=0.000..0.000 rows=1 loops=4)\n                ->  Index Scan using idx_message_reply_to on message_event child  (cost=0.29..8.32 rows=1 width=26) (actual time=0.002..0.002 rows=1 loops=5)\n                      Index Cond: ((reply_to_event_id)::text = (tree_1.event_id)::text)\n                      Filter: ((event_id)::text <> ALL ((tree_1.path)::text[]))\n                      Buffers: shared hit=13\n  ->  Nested Loop  (cost=5.87..1695.98 rows=101 width=344) (actual time=0.116..0.157 rows=5 loops=1)\n        Buffers: shared hit=81\n        ->  CTE Scan on root  (cost=0.00..0.02 rows=1 width=146) (actual time=0.043..0.043 rows=1 loops=1)\n              Buffers: shared hit=16\n        ->  Nested Loop Left Join  (cost=5.87..855.89 rows=101 width=151) (actual time=0.064..0.103 rows=5 loops=1)\n              Join Filter: ((c.event_id)::text = (e.event_id)::text)\n              Rows Removed by Join Filter: 12\n              Buffers: shared hit=62\n              ->  Nested Loop  (cost=5.87..848.76 rows=101 width=139) (actual time=0.060..0.095 rows=5 loops=1)\n                    Buffers: shared hit=61\n                    ->  Hash Left Join  (cost=5.71..845.62 rows=101 width=129) (actual time=0.053..0.085 rows=5 loops=1)\n                          Hash Cond: ((e.user_id)::text = (u.user_id)::text)\n                          Buffers: shared hit=59\n                          ->  Nested Loop  (cost=0.83..840.46 rows=101 width=119) (actual time=0.021..0.051 rows=5 loops=1)\n                                Buffers: shared hit=57\n                                ->  Nested Loop  (cost=0.42..785.96 rows=101 width=238) (actual time=0.016..0.040 rows=5 loops=1)\n                                      Buffers: shared hit=37\n                                      ->  CTE Scan on tree  (cost=0.00..2.02 rows=101 width=150) (actual time=0.010..0.028 rows=5 loops=1)\n                                            Buffers: shared hit=17\n                                      ->  Index Scan using message_event_pkey on message_event m  (cost=0.42..7.76 rows=1 width=88) (actual time=0.002..0.002 rows=1 loops=5)\n                                            Index Cond: ((event_id)::text = (tree.event_id)::text)\n                                            Buffers: shared hit=20\n                                ->  Index Scan using event_pkey on event e  (cost=0.42..0.54 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=5)\n                                      Index Cond: ((event_id)::text = (m.event_id)::text)\n                                      Buffers: shared hit=20\n                          ->  Hash  (cost=3.28..3.28 rows=128 width=21) (actual time=0.028..0.028 rows=128 loops=1)\n                                Buckets: 1024  Batches: 1  Memory Usage: 15kB\n                                Buffers: shared hit=2\n                                ->  Seq Scan on users u  (cost=0.00..3.28 rows=128 width=21) (actual time=0.003..0.013 rows=128 loops=1)\n                                      Buffers: shared hit=2\n                    ->  Memoize  (cost=0.15..0.17 rows=1 width=21) (actual time=0.002..0.002 rows=1 loops=5)\n                          Cache Key: e.broadcaster_id\n                          Cache Mode: logical\n                          Hits: 4  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB\n                          Buffers: shared hit=2\n                          ->  Index Scan using users_pkey on users b  (cost=0.14..0.16 rows=1 width=21) (actual time=0.006..0.006 rows=1 loops=1)\n                                Index Cond: ((user_id)::text = (e.broadcaster_id)::text)\n                                Buffers: shared hit=2\n              ->  Materialize  (cost=0.00..1.08 rows=4 width=21) (actual time=0.001..0.001 rows=3 loops=5)\n                    Buffers: shared hit=1\n                    ->  Seq Scan on collects c  (cost=0.00..1.06 rows=4 width=21) (actual time=0.002..0.003 rows=4 loops=1)\n                          Filter: ((user_id)::text = 'u_viewer1'::text)\n                          Rows Removed by Filter: 1\n                          Buffers: shared hit=1\n        SubPlan 4\n          ->  Index Only Scan using idx_message_reply_to on message_event child_1  (cost=0.29..8.30 rows=1 width=0) (actual time=0.007..0.007 rows=1 loops=1)\n                Index Cond: (reply_to_event_id = (e.event_id)::text)\n                Heap Fetches: 0\n                Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=38\nPlanning Time: 1.570 ms\nExecution Time: 0.295 ms"
-      },
-      "speedup": 287.2
+      "used_nonunique_indexes": [
+        "idx_message_reply_to"
+      ],
+      "conditions": {
+        "all_indexes": {
+          "removed_index": null,
+          "warmup_ms": [
+            1.014,
+            0.46
+          ],
+          "samples_ms": [
+            0.535,
+            0.466,
+            0.452,
+            0.466,
+            0.444,
+            0.604,
+            0.545,
+            0.472,
+            0.551,
+            0.487
+          ],
+          "statement_samples_ms": [
+            [
+              0.027,
+              0.508
+            ],
+            [
+              0.015,
+              0.451
+            ],
+            [
+              0.014,
+              0.438
+            ],
+            [
+              0.013,
+              0.453
+            ],
+            [
+              0.014,
+              0.43
+            ],
+            [
+              0.014,
+              0.59
+            ],
+            [
+              0.016,
+              0.529
+            ],
+            [
+              0.013,
+              0.459
+            ],
+            [
+              0.017,
+              0.534
+            ],
+            [
+              0.015,
+              0.472
+            ]
+          ],
+          "summary": {
+            "median_ms": 0.4795,
+            "min_ms": 0.444,
+            "max_ms": 0.604,
+            "q1_ms": 0.466,
+            "q3_ms": 0.5425000000000001
+          },
+          "observed_indexes": [
+            "event_pkey",
+            "idx_message_reply_to",
+            "message_event_pkey",
+            "users_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "8250dad3516b0252fff1db836ba9a1915c757fd626e152cc80260a6034e91e38",
+            "f03a65894b138db7cd7d3d376bba6a368502568c2621d28e86288c848a1644ca"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.013,
+              "planning_ms": 0.033,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.008; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.459,
+              "planning_ms": 1.666,
+              "nodes": [
+                "Sort; Sort Method=quicksort; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.197; Shared Hit Blocks=81",
+                "  Recursive Union; Plan Rows=101; Actual Rows=4; Actual Loops=1; Actual Total Time=0.042; Shared Hit Blocks=16",
+                "    Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.018; Shared Hit Blocks=4",
+                "    Nested Loop; Join Type=Inner; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.005; Shared Hit Blocks=12",
+                "      WorkTable Scan; Plan Rows=10; Actual Rows=1; Actual Loops=4",
+                "      Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=4; Actual Total Time=0.003; Shared Hit Blocks=12",
+                "  Limit; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.048; Shared Hit Blocks=16",
+                "    Sort; Sort Method=top-N heapsort; Plan Rows=101; Actual Rows=1; Actual Loops=1; Actual Total Time=0.047; Shared Hit Blocks=16",
+                "      CTE Scan; Plan Rows=101; Actual Rows=4; Actual Loops=1; Actual Total Time=0.044; Shared Hit Blocks=16",
+                "  Recursive Union; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.029; Shared Hit Blocks=17",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.011; Shared Hit Blocks=4",
+                "      CTE Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.001",
+                "      Index Only Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=4",
+                "    Nested Loop; Join Type=Inner; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.004; Shared Hit Blocks=13",
+                "      WorkTable Scan; Plan Rows=10; Actual Rows=1; Actual Loops=4",
+                "      Index Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=13",
+                "  Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.185; Shared Hit Blocks=81",
+                "    CTE Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.048; Shared Hit Blocks=16",
+                "    Nested Loop; Join Type=Left; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.122; Shared Hit Blocks=62",
+                "      Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.113; Shared Hit Blocks=61",
+                "        Hash Join; Join Type=Left; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.102; Shared Hit Blocks=59",
+                "          Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.064; Shared Hit Blocks=57",
+                "            Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.045; Shared Hit Blocks=37",
+                "              CTE Scan; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.031; Shared Hit Blocks=17",
+                "              Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=20",
+                "            Index Scan; Relation Name=event; Index Name=event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.003; Shared Hit Blocks=20",
+                "          Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.027; Shared Hit Blocks=2",
+                "            Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=2",
+                "        Memoize; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=2",
+                "          Index Scan; Relation Name=users; Index Name=users_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.007; Shared Hit Blocks=2",
+                "      Materialize; Plan Rows=4; Actual Rows=3; Actual Loops=5; Actual Total Time=0.001; Shared Hit Blocks=1",
+                "        Seq Scan; Relation Name=collects; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.003; Rows Removed by Filter=1; Shared Hit Blocks=1",
+                "    Index Only Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.011; Shared Hit Blocks=3"
+              ]
+            }
+          ]
+        },
+        "without_idx_message_reply_to": {
+          "removed_index": "idx_message_reply_to",
+          "warmup_ms": [
+            76.607,
+            74.859
+          ],
+          "samples_ms": [
+            74.898,
+            71.541,
+            65.687,
+            65.562,
+            66.952,
+            68.892,
+            66.015,
+            66.019,
+            65.356,
+            66.366
+          ],
+          "statement_samples_ms": [
+            [
+              0.027,
+              74.871
+            ],
+            [
+              0.027,
+              71.514
+            ],
+            [
+              0.025,
+              65.662
+            ],
+            [
+              0.024,
+              65.538
+            ],
+            [
+              0.027,
+              66.925
+            ],
+            [
+              0.025,
+              68.867
+            ],
+            [
+              0.024,
+              65.991
+            ],
+            [
+              0.05,
+              65.969
+            ],
+            [
+              0.024,
+              65.332
+            ],
+            [
+              0.023,
+              66.343
+            ]
+          ],
+          "summary": {
+            "median_ms": 66.1925,
+            "min_ms": 65.356,
+            "max_ms": 74.898,
+            "q1_ms": 65.76899999999999,
+            "q3_ms": 68.407
+          },
+          "observed_indexes": [
+            "event_pkey",
+            "message_event_pkey",
+            "users_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "8250dad3516b0252fff1db836ba9a1915c757fd626e152cc80260a6034e91e38",
+            "f03a65894b138db7cd7d3d376bba6a368502568c2621d28e86288c848a1644ca"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.05,
+              "planning_ms": 0.117,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.03; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 65.969,
+              "planning_ms": 1.685,
+              "nodes": [
+                "Sort; Sort Method=quicksort; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=62.613; Shared Hit Blocks=6305",
+                "  Recursive Union; Plan Rows=101; Actual Rows=4; Actual Loops=1; Actual Total Time=0.09; Shared Hit Blocks=16",
+                "    Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.047; Shared Hit Blocks=4",
+                "    Nested Loop; Join Type=Inner; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.009; Shared Hit Blocks=12",
+                "      WorkTable Scan; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.001",
+                "      Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=4; Actual Total Time=0.005; Shared Hit Blocks=12",
+                "  Limit; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=20.466; Shared Hit Blocks=16",
+                "    Sort; Sort Method=top-N heapsort; Plan Rows=101; Actual Rows=1; Actual Loops=1; Actual Total Time=0.11; Shared Hit Blocks=16",
+                "      CTE Scan; Plan Rows=101; Actual Rows=4; Actual Loops=1; Actual Total Time=0.093; Shared Hit Blocks=16",
+                "  Recursive Union; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=29.9; Shared Hit Blocks=4996",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.024; Shared Hit Blocks=4",
+                "      CTE Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.004",
+                "      Index Only Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.013; Shared Hit Blocks=4",
+                "    Hash Join; Join Type=Inner; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=7.434; Shared Hit Blocks=4992",
+                "      Seq Scan; Relation Name=message_event; Plan Rows=88342; Actual Rows=88342; Actual Loops=4; Actual Total Time=3.012; Shared Hit Blocks=4992",
+                "      Hash; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.332",
+                "        WorkTable Scan; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.309",
+                "  Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=62.574; Shared Hit Blocks=6305",
+                "    CTE Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=20.469; Shared Hit Blocks=16",
+                "    Nested Loop; Join Type=Left; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=30.171; Shared Hit Blocks=5041",
+                "      Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=30.13; Shared Hit Blocks=5040",
+                "        Hash Join; Join Type=Left; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=30.098; Shared Hit Blocks=5038",
+                "          Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=30.033; Shared Hit Blocks=5036",
+                "            Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=29.981; Shared Hit Blocks=5016",
+                "              CTE Scan; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=29.904; Shared Hit Blocks=4996",
+                "              Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.011; Shared Hit Blocks=20",
+                "            Index Scan; Relation Name=event; Index Name=event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.007; Shared Hit Blocks=20",
+                "          Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.039; Shared Hit Blocks=2",
+                "            Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.018; Shared Hit Blocks=2",
+                "        Memoize; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.005; Shared Hit Blocks=2",
+                "          Index Scan; Relation Name=users; Index Name=users_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=2",
+                "      Materialize; Plan Rows=4; Actual Rows=3; Actual Loops=5; Actual Total Time=0.003; Shared Hit Blocks=1",
+                "        Seq Scan; Relation Name=collects; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.009; Rows Removed by Filter=1; Shared Hit Blocks=1",
+                "    Seq Scan; Relation Name=message_event; Plan Rows=88342; Actual Rows=88342; Actual Loops=1; Actual Total Time=5.132; Shared Hit Blocks=1248"
+              ],
+              "jit": {
+                "Functions": 81,
+                "Options": {
+                  "Inlining": false,
+                  "Optimization": false,
+                  "Expressions": true,
+                  "Deforming": true
+                },
+                "Timing": {
+                  "Generation": 2.762,
+                  "Inlining": 0.0,
+                  "Optimization": 0.972,
+                  "Emission": 21.919,
+                  "Total": 25.653
+                }
+              }
+            }
+          ]
+        },
+        "restored_check": {
+          "removed_index": null,
+          "warmup_ms": [
+            0.446,
+            0.451
+          ],
+          "samples_ms": [
+            0.459,
+            0.456,
+            0.456,
+            0.484,
+            0.518,
+            0.46,
+            0.448,
+            0.484,
+            0.545,
+            0.502
+          ],
+          "statement_samples_ms": [
+            [
+              0.013,
+              0.446
+            ],
+            [
+              0.013,
+              0.443
+            ],
+            [
+              0.012,
+              0.444
+            ],
+            [
+              0.013,
+              0.471
+            ],
+            [
+              0.016,
+              0.502
+            ],
+            [
+              0.013,
+              0.447
+            ],
+            [
+              0.013,
+              0.435
+            ],
+            [
+              0.013,
+              0.471
+            ],
+            [
+              0.013,
+              0.532
+            ],
+            [
+              0.015,
+              0.487
+            ]
+          ],
+          "summary": {
+            "median_ms": 0.472,
+            "min_ms": 0.448,
+            "max_ms": 0.545,
+            "q1_ms": 0.45675000000000004,
+            "q3_ms": 0.4975
+          },
+          "observed_indexes": [
+            "event_pkey",
+            "idx_message_reply_to",
+            "message_event_pkey",
+            "users_pkey"
+          ],
+          "sql_result_fingerprints": [
+            "8250dad3516b0252fff1db836ba9a1915c757fd626e152cc80260a6034e91e38",
+            "f03a65894b138db7cd7d3d376bba6a368502568c2621d28e86288c848a1644ca"
+          ],
+          "representative_plan_summaries": [
+            {
+              "execution_ms": 0.013,
+              "planning_ms": 0.026,
+              "nodes": [
+                "Seq Scan; Relation Name=users; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.008; Rows Removed by Filter=127; Shared Hit Blocks=2"
+              ]
+            },
+            {
+              "execution_ms": 0.447,
+              "planning_ms": 1.376,
+              "nodes": [
+                "Sort; Sort Method=quicksort; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.211; Shared Hit Blocks=81",
+                "  Recursive Union; Plan Rows=101; Actual Rows=4; Actual Loops=1; Actual Total Time=0.03; Shared Hit Blocks=16",
+                "    Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.01; Shared Hit Blocks=4",
+                "    Nested Loop; Join Type=Inner; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.004; Shared Hit Blocks=12",
+                "      WorkTable Scan; Plan Rows=10; Actual Rows=1; Actual Loops=4",
+                "      Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=4; Actual Total Time=0.003; Shared Hit Blocks=12",
+                "  Limit; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.042; Shared Hit Blocks=16",
+                "    Sort; Sort Method=top-N heapsort; Plan Rows=101; Actual Rows=1; Actual Loops=1; Actual Total Time=0.041; Shared Hit Blocks=16",
+                "      CTE Scan; Plan Rows=101; Actual Rows=4; Actual Loops=1; Actual Total Time=0.032; Shared Hit Blocks=16",
+                "  Recursive Union; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.056; Shared Hit Blocks=17",
+                "    Nested Loop; Join Type=Inner; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.037; Shared Hit Blocks=4",
+                "      CTE Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.001",
+                "      Index Only Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.035; Shared Hit Blocks=4",
+                "    Nested Loop; Join Type=Inner; Plan Rows=10; Actual Rows=1; Actual Loops=4; Actual Total Time=0.004; Shared Hit Blocks=13",
+                "      WorkTable Scan; Plan Rows=10; Actual Rows=1; Actual Loops=4",
+                "      Index Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=13",
+                "  Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.198; Shared Hit Blocks=81",
+                "    CTE Scan; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.042; Shared Hit Blocks=16",
+                "    Nested Loop; Join Type=Left; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.142; Shared Hit Blocks=62",
+                "      Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.13; Shared Hit Blocks=61",
+                "        Hash Join; Join Type=Left; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.12; Shared Hit Blocks=59",
+                "          Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.086; Shared Hit Blocks=57",
+                "            Nested Loop; Join Type=Inner; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.072; Shared Hit Blocks=37",
+                "              CTE Scan; Plan Rows=101; Actual Rows=5; Actual Loops=1; Actual Total Time=0.058; Shared Hit Blocks=17",
+                "              Index Scan; Relation Name=message_event; Index Name=message_event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=20",
+                "            Index Scan; Relation Name=event; Index Name=event_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=20",
+                "          Hash; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.025; Shared Hit Blocks=2",
+                "            Seq Scan; Relation Name=users; Plan Rows=128; Actual Rows=128; Actual Loops=1; Actual Total Time=0.009; Shared Hit Blocks=2",
+                "        Memoize; Plan Rows=1; Actual Rows=1; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=2",
+                "          Index Scan; Relation Name=users; Index Name=users_pkey; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.006; Shared Hit Blocks=2",
+                "      Materialize; Plan Rows=4; Actual Rows=3; Actual Loops=5; Actual Total Time=0.002; Shared Hit Blocks=1",
+                "        Seq Scan; Relation Name=collects; Plan Rows=4; Actual Rows=4; Actual Loops=1; Actual Total Time=0.002; Rows Removed by Filter=1; Shared Hit Blocks=1",
+                "    Index Only Scan; Relation Name=message_event; Index Name=idx_message_reply_to; Plan Rows=1; Actual Rows=1; Actual Loops=1; Actual Total Time=0.01; Shared Hit Blocks=3"
+              ]
+            }
+          ]
+        }
+      }
     }
   }
 }
