@@ -143,9 +143,10 @@ def test_cross_channel_stream_tag_assignment_rejected(client, login_as, stream, 
 
 
 def test_stream_tag_missing_entities(client, login_as):
-    login_as("u_shroud")
+    login_as("u_pokimane")
     assert client.get("/api/streams", params={"broadcaster_id": "missing"}).status_code == 403
     assert client.get("/api/tags", params={"broadcaster_id": "missing"}).status_code == 403
+    login_as("u_shroud")
     assert client.post("/api/streams/missing/tags", json={"broadcaster_id": "u_shroud", "tag_id": "tag_1"}).status_code == 404
     assert client.post("/api/streams/st_101/tags", json={"broadcaster_id": "u_shroud", "tag_id": "missing"}).status_code == 404
     assert client.put("/api/tags/missing", json={"broadcaster_id": "u_shroud", "tag_name": "test",

@@ -26,6 +26,7 @@ DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 class Settings(BaseModel):
     data_backend: Literal["database", "db", "mock"] = "database"
+    enable_dev_login: bool = False
     database_url: str = Field(default=DEFAULT_PG_URL, repr=False)
     mongo_url: str = Field(default=DEFAULT_MONGO_URL, repr=False)
     mongo_db: str = "twitch_witch"
@@ -40,6 +41,10 @@ class Settings(BaseModel):
     twitch_webhook_secret: str = Field(default="", repr=False)
     eventsub_callback_url: str = ""
     auth_secret: str = Field(default=DEFAULT_AUTH_SECRET, repr=False)
+    token_encryption_key: str = Field(default="", repr=False)
+    cron_secret: str = Field(default="", repr=False)
+    admin_twitch_logins: list[str] = Field(default_factory=list)
+    admin_user_ids: list[str] = Field(default_factory=list)
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
 
     @property
@@ -94,9 +99,20 @@ def get_settings() -> Settings:
         or os.getenv("TWITCH_OAUTH_SCOPES", "").strip()
         or DEFAULT_BROADCASTER_SCOPES
     )
+    admin_twitch_logins = [
+        login.strip().lower()
+        for login in os.getenv("ADMIN_TWITCH_LOGINS", "").split(",")
+        if login.strip()
+    ]
+    admin_user_ids = [
+        uid.strip()
+        for uid in os.getenv("ADMIN_USER_IDS", "").split(",")
+        if uid.strip()
+    ]
 
     return Settings(
         data_backend=os.getenv("DATA_BACKEND", "database").strip().lower(),
+        enable_dev_login=os.getenv("ENABLE_DEV_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"},
         database_url=os.getenv("DATABASE_URL") or DEFAULT_PG_URL,
         mongo_url=os.getenv("MONGO_URL") or DEFAULT_MONGO_URL,
         mongo_db=os.getenv("MONGO_DB", "twitch_witch"),
@@ -111,5 +127,9 @@ def get_settings() -> Settings:
         twitch_webhook_secret=os.getenv("TWITCH_WEBHOOK_SECRET", "").strip(),
         eventsub_callback_url=os.getenv("EVENTSUB_CALLBACK_URL", "").strip(),
         auth_secret=os.getenv("AUTH_SECRET") or DEFAULT_AUTH_SECRET,
+        token_encryption_key=os.getenv("TOKEN_ENCRYPTION_KEY", "").strip(),
+        cron_secret=os.getenv("CRON_SECRET", "").strip(),
+        admin_twitch_logins=admin_twitch_logins,
+        admin_user_ids=admin_user_ids,
         cors_origins=cors_origins,
     )

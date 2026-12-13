@@ -1,5 +1,6 @@
 """HTTP-only functional fixtures, except for resetting the mock adapter."""
 
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
@@ -187,7 +188,7 @@ def emit(client):
                 "user_id": "u_viewer1",
                 "user_name": "Viewer1",
                 "user_login": "viewer1",
-                "followed_at": "2026-11-30T12:00:00Z",
+                "followed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             }
             extra = {}
         elif event_type == "gifting_sub":

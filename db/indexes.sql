@@ -21,3 +21,9 @@ CREATE INDEX IF NOT EXISTS idx_collects_user_status_time
     ON collects (user_id, status, collected_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_tag_broadcaster_lower_name
     ON tag (broadcaster_id, lower(tag_name));
+CREATE INDEX IF NOT EXISTS idx_follower_sync_run_broadcaster_date
+    ON follower_sync_run (broadcaster_id, sync_date DESC, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_follower_daily_change_lookup
+    ON follower_daily_change (broadcaster_id, sync_date DESC, change_type);
+CREATE INDEX IF NOT EXISTS idx_follower_daily_change_user
+    ON follower_daily_change (follower_user_id, broadcaster_id, sync_date DESC);

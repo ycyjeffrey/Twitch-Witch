@@ -1,6 +1,12 @@
 from fastapi import APIRouter
 
-from ..deps import CurrentBroadcaster, Repo, ensure_self_broadcaster
+from ..deps import (
+    CurrentBroadcaster,
+    CurrentBroadcasterOrAdmin,
+    Repo,
+    ensure_broadcaster_read_access,
+    ensure_self_broadcaster,
+)
 from ..schemas import (
     Stream,
     StreamList,
@@ -17,21 +23,21 @@ router = APIRouter(tags=["streams"])
 @router.get("/streams", response_model=StreamList)
 def streams(
     repo: Repo,
-    current_broadcaster: CurrentBroadcaster,
+    current_broadcaster: CurrentBroadcasterOrAdmin,
     broadcaster_id: str | None = None,
     tag_id: str | None = None,
 ):
-    effective_bc = ensure_self_broadcaster(current_broadcaster, broadcaster_id)
+    effective_bc = ensure_broadcaster_read_access(current_broadcaster, broadcaster_id)
     return repo.streams(effective_bc, tag_id)
 
 
 @router.get("/tags", response_model=TagList)
 def tags(
     repo: Repo,
-    current_broadcaster: CurrentBroadcaster,
+    current_broadcaster: CurrentBroadcasterOrAdmin,
     broadcaster_id: str | None = None,
 ):
-    effective_bc = ensure_self_broadcaster(current_broadcaster, broadcaster_id)
+    effective_bc = ensure_broadcaster_read_access(current_broadcaster, broadcaster_id)
     return repo.tags(effective_bc)
 
 

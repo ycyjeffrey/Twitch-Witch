@@ -2,6 +2,9 @@
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import { X, Loader2 } from 'lucide-vue-next'
 import { api } from '../api'
+import { useI18n } from '../composables/useI18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   id: { type: String, default: '' },
@@ -14,8 +17,10 @@ const props = defineProps({
     validator: (v) => ['broadcaster', 'chatter', 'initiator'].includes(v),
   },
   broadcasterId: { type: String, default: '' },
-  placeholder: { type: String, default: 'Type Twitch login or display name...' },
+  placeholder: { type: String, default: '' },
 })
+
+const effectivePlaceholder = computed(() => props.placeholder || t('components.userLookup.defaultPlaceholder'))
 
 const emit = defineEmits(['update:modelValue', 'update:selectedUser'])
 
@@ -244,7 +249,7 @@ onBeforeUnmount(() => {
         role="combobox"
         aria-autocomplete="list"
         :aria-expanded="open"
-        :placeholder="placeholder"
+        :placeholder="effectivePlaceholder"
         class="w-full bg-[#13131A] border rounded-xl py-2.5 pr-9 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-[#9146FF] transition"
         :class="[
           isSelected && selectedUser ? 'pl-9 border-[#9146FF]/60' : 'pl-3 border-zinc-700/80',
@@ -261,8 +266,8 @@ onBeforeUnmount(() => {
       <button
         v-else-if="queryText || isSelected"
         type="button"
-        aria-label="Clear selection"
-        title="Clear"
+        :aria-label="t('components.userLookup.clearSelectionAria')"
+        :title="t('components.userLookup.clearTitle')"
         class="absolute right-2 p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
         @click="clearSelection"
       >
@@ -305,7 +310,7 @@ onBeforeUnmount(() => {
         </li>
       </ul>
       <div v-else class="px-3 py-2.5 text-xs text-zinc-400">
-        No matching users found.
+        {{ t('components.userLookup.noMatches') }}
       </div>
     </div>
   </div>

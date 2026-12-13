@@ -24,7 +24,9 @@ async function http(path, options = {}) {
     } catch {
       // ignore parse error
     }
-    throw new Error(detail)
+    const error = new Error(detail)
+    error.status = res.status
+    throw error
   }
   return res.json()
 }
@@ -43,6 +45,12 @@ export const api = {
 
   getHealth: () => (API_MODE === 'mock' ? mockApi.getHealth() : http('/health')),
   getUsers: () => (API_MODE === 'mock' ? mockApi.getUsers() : http('/users')),
+  getAdminBroadcasters: () =>
+    API_MODE === 'mock' ? mockApi.getAdminBroadcasters() : http('/admin/broadcasters'),
+  syncFollowers: (broadcasterId = null) =>
+    API_MODE === 'mock'
+      ? mockApi.syncFollowers(broadcasterId)
+      : http(`/admin/sync-followers${qs({ broadcaster_id: broadcasterId })}`, { method: 'POST' }),
   getAuthMe: () => (API_MODE === 'mock' ? mockApi.getAuthMe() : http('/auth/me')),
   getTwitchLoginUrl: () => `${API_BASE}/auth/twitch/login`,
   getBroadcasterAuthorizeUrl: () => `${API_BASE}/auth/twitch/authorize-broadcaster`,
@@ -52,6 +60,12 @@ export const api = {
     API_MODE === 'mock' ? mockApi.revokeAllAuth() : http('/auth/revoke', { method: 'POST' }),
   logout: () => (API_MODE === 'mock' ? mockApi.logout() : http('/auth/logout', { method: 'POST' })),
   syncEventSub: () => (API_MODE === 'mock' ? mockApi.syncEventSub() : http('/auth/eventsub/sync', { method: 'POST' })),
+  loginMockAdmin: () =>
+    API_MODE === 'mock' ? mockApi.loginMockAdmin() : http('/auth/mock/login', { method: 'POST' }),
+  emitMockEvent: (body) =>
+    API_MODE === 'mock'
+      ? mockApi.emitMockEvent(body)
+      : http('/simulator/emit', { method: 'POST', body: JSON.stringify(body) }),
   loginMockTwitch: () => mockApi.loginMockTwitch(),
   authorizeMockBroadcaster: () => mockApi.authorizeMockBroadcaster(),
 
@@ -218,10 +232,9 @@ export const api = {
 
   getAnalyticsInteractions: async (params) => {
     if (API_MODE === 'mock') return mockApi.getAnalyticsInteractions(params)
-    const [tagPerf, topInteractors, behavior] = await Promise.all([
+    const [tagPerf, topInteractors] = await Promise.all([
       http(`/analytics/tag-performance${qs(params)}`),
       http(`/analytics/top-interactors${qs(params)}`),
-      http(`/analytics/behavior-insights${qs(params)}`),
     ])
     return {
       broadcaster_id: params?.broadcaster_id,
@@ -239,16 +252,6 @@ export const api = {
         replies_sent: v.replies_sent ?? v.replies_received ?? 0,
         bits_cheered: v.bits_cheered ?? v.bits ?? 0,
         interaction_score: v.interaction_score ?? v.score ?? 0,
-      })),
-      behavior_insights: behavior,
-      trending_searches: (behavior.trending_searches || []).map((s) => ({
-        keyword: s.keyword,
-        search_count: s.search_count ?? s.count ?? 0,
-      })),
-      hot_threads: (behavior.hot_threads || []).map((th) => ({
-        ...th,
-        preview: th.preview || th.message || '',
-        author_name: th.author_name || th.author || 'Thread Root',
       })),
     }
   },

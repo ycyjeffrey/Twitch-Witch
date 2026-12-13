@@ -2,7 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Query
 
-from ..deps import CurrentUser, Repo, ensure_self_broadcaster, ensure_self_user
+from ..deps import CurrentUser, Repo, ensure_broadcaster_read_access, ensure_self_user
 from ..repositories.base import RepositoryError
 from ..schemas import ChannelEventType, DateBoundary, EventList, UsersResponse
 
@@ -15,7 +15,7 @@ def event_initiators(
     current_user: CurrentUser,
     broadcaster_id: str | None = None,
 ):
-    effective_bc = ensure_self_broadcaster(current_user, broadcaster_id)
+    effective_bc = ensure_broadcaster_read_access(current_user, broadcaster_id)
     return repo.event_initiators(effective_bc)
 
 
@@ -35,7 +35,7 @@ def events(
     offset: int = Query(0, ge=0),
 ):
     if role == "broadcaster":
-        effective_bc: str | None = ensure_self_broadcaster(current_user, broadcaster_id)
+        effective_bc: str | None = ensure_broadcaster_read_access(current_user, broadcaster_id)
         effective_viewer = ensure_self_user(current_user, viewer_user_id)
         effective_user_id = user_id
     else:

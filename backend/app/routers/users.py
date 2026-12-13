@@ -2,7 +2,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 
-from ..deps import Repo, ensure_self_broadcaster, get_optional_user
+from ..deps import Repo, ensure_broadcaster_read_access, get_optional_user
 from ..repositories.base import RepositoryError
 from ..schemas import UsersResponse
 
@@ -27,7 +27,7 @@ def search_users(
     if scope == "initiator":
         if current_user is None:
             raise RepositoryError(401, "Authentication required")
-        effective_bc = ensure_self_broadcaster(current_user, broadcaster_id)
+        effective_bc = ensure_broadcaster_read_access(current_user, broadcaster_id)
     return repo.search_users(
         query=q,
         scope=scope,

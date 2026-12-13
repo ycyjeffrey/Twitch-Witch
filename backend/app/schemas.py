@@ -7,8 +7,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 
 EntityId = str | int
 Period = Literal["7d", "15d", "30d"]
-EventType = Literal["message", "follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer"]
-ChannelEventType = Literal["follow", "unfollow", "sub", "sub_end", "gifting_sub", "cheer"]
+EventType = Literal["message", "follow", "sub", "sub_end", "gifting_sub", "cheer"]
+ChannelEventType = Literal["follow", "sub", "sub_end", "gifting_sub", "cheer"]
 def parse_date_boundary(value: Any) -> datetime | date:
     if isinstance(value, str):
         return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -42,8 +42,50 @@ class User(BaseModel):
 class AuthStatus(BaseModel):
     authenticated: bool
     user: User | None = None
+    is_admin: bool = False
     twitch_configured: bool
+    mock_mode: bool = False
+    dev_login_enabled: bool = False
     twitch_connections_url: str | None = None
+    missing_broadcaster_scopes: list[str] | None = None
+
+
+class AdminBroadcasterItem(BaseModel):
+    user_id: str
+    user_login: str
+    user_name: str
+    profile_image_url: str | None = None
+    token_status: Literal["active", "refresh_failed", "revoked", "missing"]
+    token_expires_at: datetime | None = None
+    granted_scopes: list[str] = Field(default_factory=list)
+    missing_scopes: list[str] = Field(default_factory=list)
+    total_events: int = 0
+    total_messages: int = 0
+    total_streams: int = 0
+    last_event_at: datetime | None = None
+
+
+class AdminBroadcasterList(BaseModel):
+    total: int
+    items: list[AdminBroadcasterItem]
+
+
+class BroadcasterFollowerSyncResult(BaseModel):
+    broadcaster_id: str
+    status: Literal["completed", "failed"]
+    is_baseline: bool = False
+    follower_count: int = 0
+    gained_count: int = 0
+    lost_count: int = 0
+    error: str | None = None
+
+
+class FollowerSyncResponse(BaseModel):
+    sync_date: str
+    total_broadcasters: int
+    succeeded: int
+    failed: int
+    results: list[BroadcasterFollowerSyncResult]
 
 
 class EventSubSyncResult(BaseModel):
@@ -153,6 +195,7 @@ class DashboardResponse(BaseModel):
     period: Period
     metrics: DashboardMetrics
     event_activity: list[DailyActivity]
+    event_activity_by_type: dict[EventType, list[DailyActivity]]
     recent_events: list[EventSummary]
 
 
@@ -427,3 +470,29 @@ class WebhookResult(BaseModel):
     duplicate: bool
     event_id: EntityId | None = None
     stream_id: EntityId | None = None
+
+
+class MockEmitRequest(RequestModel):
+    broadcaster_id: NonEmpty
+    subscription_type: Literal[
+        "channel.chat.message",
+        "channel.follow",
+        "channel.subscribe",
+        "channel.subscription.end",
+        "channel.subscription.gift",
+        "channel.cheer",
+        "stream.online",
+        "stream.offline",
+    ]
+    user_id: str | None = None
+    message: str | None = None
+    color: str | None = None
+    reply_to_event_id: EntityId | None = None
+    tier: Literal["1000", "2000", "3000"] | None = None
+    total: int | None = Field(default=None, ge=1, le=100)
+    bits: int | None = Field(default=None, ge=1, le=1000000)
+    is_gift: bool = False
+    is_anonymous: bool = False
+    title: str | None = None
+    game_name: str | None = None
+    notification_id: str | None = None

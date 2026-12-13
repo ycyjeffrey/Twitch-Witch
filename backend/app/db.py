@@ -23,6 +23,100 @@ _lock = RLock()
 _pool: ConnectionPool | None = None
 _mongo: MongoClient | None = None
 _mongo_indexes_ready: bool = False
+_pg_migrations_ready: bool = False
+
+
+_BROADCASTER_OAUTH_TOKEN_MIGRATION_SQL = """
+CREATE TABLE IF NOT EXISTS broadcaster_oauth_token (
+    broadcaster_id VARCHAR(64) PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    access_token_enc TEXT NOT NULL,
+    refresh_token_enc TEXT NOT NULL,
+    granted_scopes TEXT[] NOT NULL DEFAULT '{}',
+    expires_at TIMESTAMPTZ NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'revoked', 'refresh_failed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgname = 'touch_broadcaster_oauth_token'
+          AND tgrelid = 'broadcaster_oauth_token'::regclass
+    ) AND EXISTS (
+        SELECT 1 FROM pg_proc WHERE proname = 'touch_updated_at'
+    ) THEN
+        CREATE TRIGGER touch_broadcaster_oauth_token BEFORE UPDATE ON broadcaster_oauth_token
+            FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+    END IF;
+END;
+$$;
+"""
+
+_FOLLOWER_SYNC_MIGRATION_SQL = """
+CREATE TABLE IF NOT EXISTS follower_sync_run (
+    run_id VARCHAR(64) PRIMARY KEY,
+    broadcaster_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    sync_date DATE NOT NULL,
+    is_baseline BOOLEAN NOT NULL DEFAULT FALSE,
+    status VARCHAR(16) NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+    follower_count INT NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
+    gained_count INT NOT NULL DEFAULT 0 CHECK (gained_count >= 0),
+    lost_count INT NOT NULL DEFAULT 0 CHECK (lost_count >= 0),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+    error_message TEXT
+);
+
+CREATE TABLE IF NOT EXISTS follower_daily_change (
+    broadcaster_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    sync_date DATE NOT NULL,
+    follower_user_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    change_type VARCHAR(16) NOT NULL CHECK (change_type IN ('followed', 'unfollowed')),
+    followed_at TIMESTAMPTZ,
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (broadcaster_id, sync_date, follower_user_id, change_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_follower_sync_run_broadcaster_date
+    ON follower_sync_run (broadcaster_id, sync_date DESC, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_follower_daily_change_lookup
+    ON follower_daily_change (broadcaster_id, sync_date DESC, change_type);
+CREATE INDEX IF NOT EXISTS idx_follower_daily_change_user
+    ON follower_daily_change (follower_user_id, broadcaster_id, sync_date DESC);
+
+DROP TABLE IF EXISTS unfollow_event CASCADE;
+
+DO $$
+DECLARE
+    con_name TEXT;
+    dropped BOOLEAN := FALSE;
+BEGIN
+    IF to_regclass('event') IS NOT NULL THEN
+        DELETE FROM event WHERE event_type = 'unfollow';
+        FOR con_name IN
+            SELECT conname
+            FROM pg_constraint
+            WHERE conrelid = 'event'::regclass
+              AND contype = 'c'
+              AND pg_get_constraintdef(oid) LIKE '%unfollow%'
+        LOOP
+            EXECUTE format('ALTER TABLE event DROP CONSTRAINT %I', con_name);
+            dropped := TRUE;
+        END LOOP;
+        IF dropped AND NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'event'::regclass
+              AND conname = 'event_event_type_check'
+        ) THEN
+            ALTER TABLE event ADD CONSTRAINT event_event_type_check
+                CHECK (event_type IN ('message', 'follow', 'sub', 'sub_end', 'gifting_sub', 'cheer'));
+        END IF;
+    END IF;
+END;
+$$;
+"""
 
 
 def get_pg_pool() -> ConnectionPool:
@@ -72,8 +166,25 @@ def get_mongo_db():
     return get_mongo_client()[get_settings().mongo_db]
 
 
+def ensure_pg_migrations() -> bool:
+    global _pg_migrations_ready
+    with _lock:
+        if _pg_migrations_ready:
+            return True
+        try:
+            with get_pg_pool().connection() as conn:
+                conn.execute("SELECT pg_advisory_xact_lock(774202601)")
+                conn.execute(_BROADCASTER_OAUTH_TOKEN_MIGRATION_SQL)
+                conn.execute(_FOLLOWER_SYNC_MIGRATION_SQL)
+                conn.commit()
+        except (psycopg.Error, PoolTimeout, RepositoryError):
+            return False
+        _pg_migrations_ready = True
+        return True
+
+
 def close_db_clients() -> None:
-    global _pool, _mongo, _mongo_indexes_ready
+    global _pool, _mongo, _mongo_indexes_ready, _pg_migrations_ready
     with _lock:
         try:
             if _pool is not None:
@@ -81,6 +192,7 @@ def close_db_clients() -> None:
         finally:
             _pool = None
             _mongo_indexes_ready = False
+            _pg_migrations_ready = False
             if _mongo is not None:
                 _mongo.close()
                 _mongo = None

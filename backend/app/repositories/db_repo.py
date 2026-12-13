@@ -9,7 +9,7 @@ import psycopg
 from psycopg_pool import PoolTimeout
 from pymongo.errors import PyMongoError
 
-from ..db import get_mongo_db, get_pg_pool
+from ..db import ensure_pg_migrations, get_mongo_db, get_pg_pool
 from .base import RepositoryError
 from .follow_duration import follow_days
 
@@ -50,10 +50,26 @@ EVENT_SELECT = """
            CASE e.event_type
              WHEN 'message' THEN m.message
              WHEN 'follow' THEN 'Started following the channel'
-             WHEN 'unfollow' THEN 'Stopped following the channel'
-             WHEN 'sub' THEN 'Subscribed at tier ' || s.tier
-             WHEN 'sub_end' THEN 'Subscription ended'
-             WHEN 'gifting_sub' THEN 'Gifted ' || g.total || ' subscriptions'
+             WHEN 'sub' THEN 'Subscribed at ' || CASE s.tier
+               WHEN '1000' THEN 'Tier 1'
+               WHEN '2000' THEN 'Tier 2'
+               WHEN '3000' THEN 'Tier 3'
+               ELSE COALESCE('Tier ' || s.tier, 'Unknown tier')
+             END
+             WHEN 'sub_end' THEN CASE se.tier
+               WHEN '1000' THEN 'Subscription ended (Tier 1)'
+               WHEN '2000' THEN 'Subscription ended (Tier 2)'
+               WHEN '3000' THEN 'Subscription ended (Tier 3)'
+               ELSE 'Subscription ended'
+             END
+             WHEN 'gifting_sub' THEN 'Gifted ' || g.total ||
+               CASE g.tier
+                 WHEN '1000' THEN ' Tier 1 '
+                 WHEN '2000' THEN ' Tier 2 '
+                 WHEN '3000' THEN ' Tier 3 '
+                 ELSE ' '
+               END ||
+               CASE WHEN g.total = 1 THEN 'subscription' ELSE 'subscriptions' END
              WHEN 'cheer' THEN 'Cheered ' || ch.bits || ' Bits' ||
                  CASE WHEN ch.message = '' THEN '' ELSE ': ' || ch.message END
            END AS summary
@@ -314,6 +330,122 @@ class DatabaseRepository:
         return row
 
     @transaction
+    def upsert_broadcaster_token(
+        self,
+        conn,
+        broadcaster_id: str,
+        access_token_enc: str,
+        refresh_token_enc: str,
+        granted_scopes: list[str],
+        expires_at,
+        status: str = "active",
+    ):
+        ensure_pg_migrations()
+        row = conn.execute("""
+            INSERT INTO broadcaster_oauth_token (
+                broadcaster_id, access_token_enc, refresh_token_enc,
+                granted_scopes, expires_at, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (broadcaster_id) DO UPDATE SET
+                access_token_enc = EXCLUDED.access_token_enc,
+                refresh_token_enc = EXCLUDED.refresh_token_enc,
+                granted_scopes = EXCLUDED.granted_scopes,
+                expires_at = EXCLUDED.expires_at,
+                status = EXCLUDED.status,
+                updated_at = NOW()
+            RETURNING broadcaster_id, access_token_enc, refresh_token_enc,
+                      granted_scopes, expires_at, status, created_at, updated_at
+        """, (
+            broadcaster_id,
+            access_token_enc,
+            refresh_token_enc,
+            list(granted_scopes),
+            expires_at,
+            status,
+        )).fetchone()
+        return row
+
+    @transaction
+    def get_broadcaster_token(self, conn, broadcaster_id: str):
+        ensure_pg_migrations()
+        return conn.execute("""
+            SELECT broadcaster_id, access_token_enc, refresh_token_enc,
+                   granted_scopes, expires_at, status, created_at, updated_at
+            FROM broadcaster_oauth_token
+            WHERE broadcaster_id = %s
+        """, (broadcaster_id,)).fetchone()
+
+    @transaction
+    def delete_broadcaster_token(self, conn, broadcaster_id: str) -> bool:
+        ensure_pg_migrations()
+        cur = conn.execute(
+            "DELETE FROM broadcaster_oauth_token WHERE broadcaster_id = %s",
+            (broadcaster_id,),
+        )
+        return cur.rowcount > 0
+
+    @transaction
+    def mark_broadcaster_token_status(
+        self, conn, broadcaster_id: str, status: str, expected_refresh_token_enc: str | None = None
+    ):
+        ensure_pg_migrations()
+        if expected_refresh_token_enc is not None:
+            return conn.execute("""
+                UPDATE broadcaster_oauth_token
+                SET status = %s,
+                    updated_at = NOW()
+                WHERE broadcaster_id = %s AND refresh_token_enc = %s
+                RETURNING broadcaster_id, access_token_enc, refresh_token_enc,
+                          granted_scopes, expires_at, status, created_at, updated_at
+            """, (status, broadcaster_id, expected_refresh_token_enc)).fetchone()
+        return conn.execute("""
+            UPDATE broadcaster_oauth_token
+            SET status = %s,
+                updated_at = NOW()
+            WHERE broadcaster_id = %s
+            RETURNING broadcaster_id, access_token_enc, refresh_token_enc,
+                      granted_scopes, expires_at, status, created_at, updated_at
+        """, (status, broadcaster_id)).fetchone()
+
+    @transaction
+    def admin_broadcasters(self, conn):
+        ensure_pg_migrations()
+        return conn.execute("""
+            WITH event_stats AS (
+                SELECT broadcaster_id,
+                       COUNT(*) FILTER (WHERE event_type <> 'message') AS total_events,
+                       COUNT(*) FILTER (WHERE event_type = 'message') AS total_messages,
+                       MAX(occurred_at) AS last_event_at
+                FROM event
+                GROUP BY broadcaster_id
+            ),
+            stream_stats AS (
+                SELECT broadcaster_id,
+                       COUNT(*) AS total_streams
+                FROM stream
+                GROUP BY broadcaster_id
+            )
+            SELECT u.user_id,
+                   u.login AS user_login,
+                   u.display_name AS user_name,
+                   u.profile_image_url,
+                   COALESCE(t.status, 'missing') AS token_status,
+                   t.expires_at AS token_expires_at,
+                   COALESCE(t.granted_scopes, ARRAY[]::TEXT[]) AS granted_scopes,
+                   COALESCE(es.total_events, 0) AS total_events,
+                   COALESCE(es.total_messages, 0) AS total_messages,
+                   COALESCE(ss.total_streams, 0) AS total_streams,
+                   es.last_event_at
+            FROM users u
+            LEFT JOIN broadcaster_oauth_token t ON t.broadcaster_id = u.user_id
+            LEFT JOIN event_stats es ON es.broadcaster_id = u.user_id
+            LEFT JOIN stream_stats ss ON ss.broadcaster_id = u.user_id
+            WHERE u.is_broadcaster = TRUE
+            ORDER BY es.last_event_at DESC NULLS LAST, LOWER(u.display_name), u.user_id
+        """).fetchall()
+
+    @transaction
     def messages(self, conn, keyword=None, broadcaster_id=None, chatter_id=None,
                  start_date=None, end_date=None, viewer_user_id=None, limit=30, offset=0):
         self._scope(conn, broadcaster_id, viewer_user_id, chatter_id)
@@ -392,7 +524,23 @@ class DatabaseRepository:
                 SELECT h.event_id, h.user_id, h.broadcaster_id, h.event_type, h.occurred_at
                 FROM event h JOIN relations r
                   ON h.user_id = r.user_id AND h.broadcaster_id = r.broadcaster_id
-                WHERE h.event_type IN ('follow', 'unfollow')
+                WHERE h.event_type = 'follow'
+                UNION ALL
+                SELECT
+                    'fchg:' || f.sync_date::text || ':' || f.follower_user_id || ':' || f.change_type AS event_id,
+                    f.follower_user_id AS user_id,
+                    f.broadcaster_id,
+                    CASE f.change_type
+                        WHEN 'followed' THEN 'follow'
+                        ELSE 'unfollow'
+                    END AS event_type,
+                    CASE f.change_type
+                        WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)
+                        ELSE f.detected_at
+                    END AS occurred_at
+                FROM follower_daily_change f JOIN relations r
+                  ON f.follower_user_id = r.user_id AND f.broadcaster_id = r.broadcaster_id
+                WHERE f.change_type IN ('followed', 'unfollowed')
             )
             SELECT COUNT(*) AS total,
                 COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY occurred_at DESC, event_id DESC)
@@ -633,7 +781,7 @@ class DatabaseRepository:
     def _metrics(conn, broadcaster_id, start, as_of, days):
         rows = conn.execute("""
             SELECT occurred_at >= %s AS current,
-                   COUNT(*) AS total_events,
+                   COUNT(*) FILTER (WHERE event_type <> 'message') AS total_events,
                    COUNT(*) FILTER (WHERE event_type = 'message') AS messages,
                    COUNT(*) FILTER (WHERE event_type = 'follow') AS followers,
                    COUNT(*) FILTER (WHERE event_type = 'sub') AS total_subscriptions
@@ -654,7 +802,7 @@ class DatabaseRepository:
         rows = conn.execute("""
             SELECT (occurred_at AT TIME ZONE 'UTC')::date AS date, COUNT(*) AS count
             FROM event WHERE broadcaster_id = %s AND occurred_at >= %s AND occurred_at <= %s
-        """ + (" AND event_type = 'message'" if messages else "") + " GROUP BY 1",
+        """ + (" AND event_type = 'message'" if messages else " AND event_type <> 'message'") + " GROUP BY 1",
                             (broadcaster_id, start, as_of)).fetchall()
         counts = {row["date"]: row["count"] for row in rows}
         return [{"date": (start + timedelta(days=i)).date(),
@@ -664,17 +812,42 @@ class DatabaseRepository:
     @staticmethod
     def _followers(conn, broadcaster_id, period, start, as_of):
         rows = conn.execute("""
-            SELECT e.event_id, COALESCE(e.user_id, '') AS user_id,
-                   COALESCE(u.display_name, 'Deleted user') AS user_name, e.occurred_at, e.event_type
-            FROM event e LEFT JOIN users u ON u.user_id = e.user_id
-            WHERE e.broadcaster_id = %s AND e.occurred_at >= %s AND e.occurred_at <= %s
-              AND e.event_type IN ('follow', 'unfollow')
-            ORDER BY e.occurred_at DESC, e.event_id DESC
-        """, (broadcaster_id, start, as_of)).fetchall()
-        new = [row for row in rows if row["event_type"] == "follow"]
-        lost = [row for row in rows if row["event_type"] == "unfollow"]
+            SELECT
+                'fchg:' || f.sync_date::text || ':' || f.follower_user_id || ':' || f.change_type AS event_id,
+                f.follower_user_id AS user_id,
+                COALESCE(u.display_name, f.follower_user_id) AS user_name,
+                CASE f.change_type
+                    WHEN 'followed' THEN COALESCE(f.followed_at, f.detected_at)
+                    ELSE f.detected_at
+                END AS occurred_at,
+                f.change_type
+            FROM follower_daily_change f
+            LEFT JOIN users u ON u.user_id = f.follower_user_id
+            WHERE f.broadcaster_id = %s
+              AND f.sync_date >= %s::date
+              AND f.sync_date <= %s::date
+            ORDER BY f.sync_date DESC, f.detected_at DESC, f.follower_user_id DESC
+        """, (broadcaster_id, start.date(), as_of.date())).fetchall()
+        new = [row for row in rows if row["change_type"] == "followed"]
+        lost = [row for row in rows if row["change_type"] == "unfollowed"]
         return {"broadcaster_id": broadcaster_id, "period": period,
                 "new_followers": new, "lost_followers": lost, "net_change": len(new) - len(lost)}
+
+    @staticmethod
+    def _activity_by_type(conn, broadcaster_id, start, as_of, days):
+        rows = conn.execute("""
+            SELECT (occurred_at AT TIME ZONE 'UTC')::date AS date, event_type, COUNT(*) AS count
+            FROM event WHERE broadcaster_id = %s AND occurred_at >= %s AND occurred_at <= %s
+            GROUP BY 1, 2
+        """, (broadcaster_id, start, as_of)).fetchall()
+        counts = {(row["event_type"], row["date"]): row["count"] for row in rows}
+        dates = [(start + timedelta(days=i)).date() for i in range(days)]
+        labels = [(start + timedelta(days=i)).strftime("%a") for i in range(days)]
+        return {
+            kind: [{"date": day, "label": label, "count": counts.get((kind, day), 0)}
+                   for day, label in zip(dates, labels)]
+            for kind in ("message", "follow", "sub", "sub_end", "gifting_sub", "cheer")
+        }
 
     @transaction
     def dashboard(self, conn, broadcaster_id, period="7d"):
@@ -682,11 +855,23 @@ class DatabaseRepository:
         start, as_of, days = self._period(conn, broadcaster_id, period)
         recent = conn.execute(EVENT_SELECT + """
             WHERE e.broadcaster_id = %s AND e.occurred_at >= %s AND e.occurred_at <= %s
+              AND e.event_type <> 'message'
             ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT 10
         """, (None, broadcaster_id, start, as_of)).fetchall()
+        by_type = self._activity_by_type(conn, broadcaster_id, start, as_of, days)
+        non_message_kinds = ("follow", "sub", "sub_end", "gifting_sub", "cheer")
+        event_activity = [
+            {
+                "date": by_type["follow"][i]["date"],
+                "label": by_type["follow"][i]["label"],
+                "count": sum(by_type[kind][i]["count"] for kind in non_message_kinds),
+            }
+            for i in range(days)
+        ]
         return {"broadcaster_id": broadcaster_id, "period": period,
                 "metrics": self._metrics(conn, broadcaster_id, start, as_of, days),
-                "event_activity": self._activity(conn, broadcaster_id, start, as_of, days),
+                "event_activity": event_activity,
+                "event_activity_by_type": by_type,
                 "recent_events": recent}
 
     @transaction
@@ -767,7 +952,7 @@ class DatabaseRepository:
         top_gifter = top[0][1] if top and quantities_known else None
         summaries = conn.execute("""
             SELECT (e.occurred_at AT TIME ZONE 'UTC')::date AS day,
-                   COUNT(*) AS events, COALESCE(SUM(c.bits), 0) AS bits,
+                   COUNT(*) FILTER (WHERE event_type <> 'message') AS events, COALESCE(SUM(c.bits), 0) AS bits,
                    COUNT(*) FILTER (WHERE event_type = 'message') AS messages,
                    COUNT(*) FILTER (WHERE event_type = 'sub') AS subscriptions,
                    COUNT(*) FILTER (WHERE event_type = 'follow') AS follows

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="850" viewBox="0 0 1000 850">
+<title>三個既有查詢的單一索引移除實驗</title>
+<desc>各組先暖機兩次、測量十次，顯示資料庫執行時間中位數。只移除指定索引，其餘保持不變；每個面板採獨立毫秒座標。</desc>
+<rect width="1000" height="850" fill="white"/>
+<g font-family="Microsoft JhengHei,Noto Sans TC,Segoe UI,sans-serif" fill="#172033">
+<text x="24" y="34" font-size="21">既有查詢：保留索引與單一索引移除對照</text>
+<text x="24" y="58" font-size="13">十次執行時間中位數（ms），越短越快；每個面板使用獨立座標。</text>
+<rect x="20" y="80" width="960" height="198" rx="7" fill="#f8fafc" stroke="#d7dee8"/>
+<text x="38" y="108" font-size="17">C1 訊息搜尋</text>
+<text x="38" y="147" font-size="13">All indexes retained</text>
+<rect x="290" y="130" width="306.9716" height="25" fill="#3869c7"/>
+<text x="604.972" y="148" font-size="13">74.0210 ms</text>
+<text x="38" y="197" font-size="11">Without idx_message_event_trgm</text>
+<rect x="290" y="180" width="478.2609" height="25" fill="#cf713c"/>
+<text x="776.261" y="198" font-size="13">115.3245 ms</text>
+<rect x="20" y="294" width="960" height="298" rx="7" fill="#f8fafc" stroke="#d7dee8"/>
+<text x="38" y="322" font-size="17">C2 頻道事件搜尋</text>
+<text x="38" y="361" font-size="13">All indexes retained</text>
+<rect x="290" y="344" width="44.6574" height="25" fill="#3869c7"/>
+<text x="342.657" y="362" font-size="13">22.2015 ms</text>
+<text x="38" y="411" font-size="11">Without idx_event_broadcaster_type_occurred</text>
+<rect x="290" y="394" width="56.0775" height="25" fill="#cf713c"/>
+<text x="354.077" y="412" font-size="13">27.8790 ms</text>
+<text x="38" y="461" font-size="11">Without idx_event_user_occurred</text>
+<rect x="290" y="444" width="74.5286" height="25" fill="#cf713c"/>
+<text x="372.529" y="462" font-size="13">37.0520 ms</text>
+<text x="38" y="511" font-size="11">Without idx_message_reply_to</text>
+<rect x="290" y="494" width="478.2609" height="25" fill="#cf713c"/>
+<text x="776.261" y="512" font-size="13">237.7680 ms</text>
+<rect x="20" y="608" width="960" height="218" rx="7" fill="#f8fafc" stroke="#d7dee8"/>
+<text x="38" y="636" font-size="17">C3 完整對話</text>
+<text x="38" y="675" font-size="13">All indexes retained</text>
+<rect x="290" y="658" width="3.4645" height="25" fill="#3869c7"/>
+<text x="301.465" y="676" font-size="13">0.4795 ms</text>
+<text x="38" y="725" font-size="11">Without idx_message_reply_to</text>
+<rect x="290" y="708" width="478.2609" height="25" fill="#cf713c"/>
+<text x="776.261" y="726" font-size="13">66.1925 ms</text>
+</g></svg>

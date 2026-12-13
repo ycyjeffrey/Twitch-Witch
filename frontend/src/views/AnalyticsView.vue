@@ -12,15 +12,17 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js'
-import { Flame, Trophy, Sparkles, Database } from 'lucide-vue-next'
+import { Flame, Trophy, Sparkles, Search, MessageSquareText, Database } from 'lucide-vue-next'
 import { api } from '../api'
 import { useSession } from '../composables/useSession'
+import { useI18n } from '../composables/useI18n'
 import StatCard from '../components/StatCard.vue'
 import FollowerChangesDrawer from '../components/FollowerChangesDrawer.vue'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Filler, Tooltip, Legend)
 
 const { state, usePageDraft } = useSession()
+const { t } = useI18n()
 
 const { subTab, period } = toRefs(usePageDraft('analytics', { subTab: 'overview', period: '7d' }).value)
 const drawerOpen = ref(false)
@@ -42,7 +44,12 @@ const overview = ref({
 const interactions = ref({
   tag_effectiveness: [],
   top_viewers: [],
-  nosql_behavior: { trending_searches: [], hot_threads: [] },
+})
+
+const behaviorInsights = ref({
+  trending_searches: [],
+  hot_threads: [],
+  mongo_available: true,
 })
 
 const streams = ref([])
@@ -70,7 +77,6 @@ async function loadInteractions() {
     api.getAnalyticsInteractions({ broadcaster_id: state.broadcasterId }),
     api.getStreams({ broadcaster_id: state.broadcasterId }),
   ])
-  const nb = interRes.nosql_behavior || interRes.behavior_insights || {}
   interactions.value = {
     tag_effectiveness: (interRes.tag_effectiveness || interRes.tag_comparison || []).map((t) => ({
       ...t,
@@ -84,16 +90,6 @@ async function loadInteractions() {
       replies_sent: v.replies_sent ?? v.replies_sparked ?? 0,
       bits_cheered: v.bits_cheered ?? v.total_bits ?? 0,
     })),
-    nosql_behavior: {
-      trending_searches: (interRes.trending_searches || nb.trending_searches || nb.top_searched_keywords || []).map((s) => ({
-        keyword: s.keyword,
-        search_count: s.search_count ?? s.count ?? 0,
-      })),
-      hot_threads: (interRes.hot_threads || nb.hot_threads || nb.most_viewed_threads || []).map((th) => ({
-        ...th,
-        author_name: th.author_name || th.author || 'chatter',
-      })),
-    },
   }
   streams.value = streamRes.items || []
   if (streams.value.length > 0) {
@@ -120,8 +116,36 @@ async function loadStreamTimeline() {
   }
 }
 
+async function loadBehaviorInsights() {
+  try {
+    const res = await api.getBehaviorInsights({ broadcaster_id: state.broadcasterId })
+    const rawSearches = res?.trending_searches || res?.top_searched_keywords || []
+    const rawThreads = res?.hot_threads || res?.most_viewed_threads || []
+    behaviorInsights.value = {
+      trending_searches: rawSearches.map((item) => ({
+        keyword: item.keyword ?? item.query ?? '',
+        count: item.count ?? item.search_count ?? 0,
+      })),
+      hot_threads: rawThreads.map((item) => ({
+        root_event_id: item.root_event_id ?? item.parent_message_id ?? item.event_id,
+        message: item.message ?? item.preview ?? '',
+        author: item.author ?? null,
+        view_count: item.view_count ?? item.views ?? 0,
+        unique_viewers: item.unique_viewers ?? null,
+      })),
+      mongo_available: res?.mongo_available !== false,
+    }
+  } catch {
+    behaviorInsights.value = {
+      trending_searches: [],
+      hot_threads: [],
+      mongo_available: false,
+    }
+  }
+}
+
 async function loadAll() {
-  await Promise.all([loadOverview(), loadInteractions()])
+  await Promise.all([loadOverview(), loadInteractions(), loadBehaviorInsights()])
 }
 
 watch(() => [state.broadcasterId, state.refreshTick], loadAll)
@@ -133,7 +157,7 @@ const followerChartData = computed(() => ({
   labels: overview.value.daily_follows.map((d) => d.label),
   datasets: [
     {
-      label: 'Recorded follow events',
+      label: t('analytics.dailyFollowsDataset'),
       data: overview.value.daily_follows.map((d) => d.count),
       borderColor: '#10B981',
       backgroundColor: 'rgba(16, 185, 129, 0.14)',
@@ -148,7 +172,7 @@ const bitsChartData = computed(() => ({
   labels: overview.value.daily_bits.map((d) => d.label),
   datasets: [
     {
-      label: 'Recorded Bits (quantity)',
+      label: t('analytics.dailyBitsDataset'),
       data: overview.value.daily_bits.map((d) => d.bits),
       backgroundColor: '#F59E0B',
       borderRadius: 8,
@@ -157,11 +181,11 @@ const bitsChartData = computed(() => ({
 }))
 
 const tagChartData = computed(() => ({
-  labels: interactions.value.tag_effectiveness.map((t) => t.tag_name),
+  labels: interactions.value.tag_effectiveness.map((row) => row.tag_name),
   datasets: [
     {
-      label: 'Messages / Hour',
-      data: interactions.value.tag_effectiveness.map((t) => t.msgs_per_hour),
+      label: t('analytics.tagVelocityDataset'),
+      data: interactions.value.tag_effectiveness.map((row) => row.msgs_per_hour),
       backgroundColor: '#9146FF',
       borderRadius: 8,
     },
@@ -172,7 +196,7 @@ const timelineChartData = computed(() => ({
   labels: timeline.value.buckets.map((b) => b.minute_label),
   datasets: [
     {
-      label: 'Messages',
+      label: t('analytics.timelineDatasetMessages'),
       data: timeline.value.buckets.map((b) => b.messages),
       borderColor: '#9146FF',
       backgroundColor: 'rgba(145, 70, 255, 0.18)',
@@ -181,7 +205,7 @@ const timelineChartData = computed(() => ({
       fill: true,
     },
     {
-      label: 'Subs + Follows (x20 scale)',
+      label: t('analytics.timelineDatasetSubsFollows'),
       data: timeline.value.buckets.map((b) => b.subs_and_follows * 20),
       borderColor: '#10B981',
       borderWidth: 2,
@@ -211,8 +235,8 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
     <!-- Header & Sub-tab Switcher -->
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-3xl font-bold text-white">Analytics</h1>
-        <p class="text-sm text-zinc-400 mt-1">Channel growth metrics & deep stream interaction analytics</p>
+        <h1 class="text-3xl font-bold text-white">{{ t('analytics.title') }}</h1>
+        <p class="text-sm text-zinc-400 mt-1">{{ t('analytics.subtitle') }}</p>
       </div>
 
       <div class="flex items-center gap-3">
@@ -223,7 +247,7 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
             :class="subTab === 'overview' ? 'bg-[#9146FF] text-white' : 'text-zinc-400 hover:text-white'"
             @click="subTab = 'overview'"
           >
-            Channel Overview
+            {{ t('analytics.tabOverview') }}
           </button>
           <button
             type="button"
@@ -231,7 +255,7 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
             :class="subTab === 'interactions' ? 'bg-[#9146FF] text-white' : 'text-zinc-400 hover:text-white'"
             @click="subTab = 'interactions'"
           >
-            <Sparkles class="w-3.5 h-3.5" /> Interaction Lab
+            <Sparkles class="w-3.5 h-3.5" /> {{ t('analytics.tabInteractions') }}
           </button>
         </div>
 
@@ -240,9 +264,9 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
           v-model="period"
           class="bg-[#1C1C24] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-sm text-zinc-100 focus:outline-none focus:border-[#9146FF]"
         >
-          <option value="7d">Last 7 Days</option>
-          <option value="15d">Half a month</option>
-          <option value="30d">A month</option>
+          <option value="7d">{{ t('common.periods.7d') }}</option>
+          <option value="15d">{{ t('common.periods.15d') }}</option>
+          <option value="30d">{{ t('common.periods.30d') }}</option>
         </select>
       </div>
     </div>
@@ -250,41 +274,40 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
     <!-- TAB 1: Channel Overview (Figma Pages 16-18) -->
     <div v-if="subTab === 'overview'" class="space-y-6">
       <p class="text-sm text-zinc-400">
-        Recorded events in the selected UTC period, not current follower/subscriber membership.
-        Membership totals and monetary revenue are unavailable. Missing quantities are shown as N/A.
+        {{ t('analytics.disclaimer') }}
       </p>
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-xl p-5 flex flex-col justify-between min-h-[126px]">
           <div class="flex items-center justify-between">
-            <span class="text-sm text-zinc-400 font-medium">Recorded Follow Events</span>
+            <span class="text-sm text-zinc-400 font-medium">{{ t('analytics.kpiFollowEvents') }}</span>
             <button
               type="button"
               class="text-xs font-semibold text-[#A970FF] hover:underline"
               @click="openFollowerDrawer"
             >
-              View Changes
+              {{ t('analytics.viewChanges') }}
             </button>
           </div>
           <div class="text-3xl font-bold tracking-tight text-white my-2">
             {{ overview.metrics.followers.value.toLocaleString() }}
           </div>
           <div class="text-xs font-medium" :class="overview.metrics.followers.change_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-            {{ overview.metrics.followers.change_pct >= 0 ? '+' : '' }}{{ overview.metrics.followers.change_pct.toFixed(1) }}% vs previous period
+            {{ overview.metrics.followers.change_pct >= 0 ? '+' : '' }}{{ overview.metrics.followers.change_pct.toFixed(1) }}% {{ t('components.statCard.vsPreviousPeriod') }}
           </div>
         </div>
 
         <StatCard
-          title="Recorded Subscription Events"
+          :title="t('analytics.kpiSubEvents')"
           :value="overview.metrics.total_subscriptions.value"
           :change-pct="overview.metrics.total_subscriptions.change_pct"
         />
         <StatCard
-          title="Recorded Bits (Quantity)"
-          :value="overview.metrics.total_bits.value ?? 'N/A'"
+          :title="t('analytics.kpiBitsQuantity')"
+          :value="overview.metrics.total_bits.value ?? t('common.na')"
           :change-pct="overview.metrics.total_bits.change_pct"
         />
         <StatCard
-          title="Avg Messages / Day"
+          :title="t('analytics.kpiAvgMessages')"
           :value="overview.metrics.avg_messages_per_day.value"
           :change-pct="overview.metrics.avg_messages_per_day.change_pct"
         />
@@ -292,14 +315,14 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white mb-4">Daily Recorded Follow Events</h2>
+          <h2 class="text-lg font-bold text-white mb-4">{{ t('analytics.dailyFollowsTitle') }}</h2>
           <div class="h-64">
             <Line :data="followerChartData" :options="baseChartOpts" />
           </div>
         </div>
 
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white mb-4">Daily Recorded Bits</h2>
+          <h2 class="text-lg font-bold text-white mb-4">{{ t('analytics.dailyBitsTitle') }}</h2>
           <div class="h-64">
             <Bar :data="bitsChartData" :options="baseChartOpts" />
           </div>
@@ -308,8 +331,8 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
-          <h2 class="text-lg font-bold text-white">Recorded Subscription Events by Tier</h2>
-          <p v-if="totalTierSubs === 0" class="text-sm text-zinc-400">No subscription events recorded in this period.</p>
+          <h2 class="text-lg font-bold text-white">{{ t('analytics.subByTierTitle') }}</h2>
+          <p v-if="totalTierSubs === 0" class="text-sm text-zinc-400">{{ t('analytics.noSubEvents') }}</p>
           <div v-for="tier in overview.subscription_distribution" :key="tier.tier" class="space-y-1.5">
             <div class="flex justify-between text-xs text-zinc-300">
               <span class="font-semibold">{{ tier.tier }}</span>
@@ -325,22 +348,22 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
         </div>
 
         <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 flex flex-col justify-between">
-          <h2 class="text-lg font-bold text-white mb-4">Recorded Gift Subscription Stats</h2>
+          <h2 class="text-lg font-bold text-white mb-4">{{ t('analytics.giftStatsTitle') }}</h2>
           <div class="grid grid-cols-3 gap-4">
             <div class="bg-[#252530] rounded-xl p-4">
-              <div class="text-xs text-zinc-400 mb-1">Gifted Subscriptions (Quantity)</div>
-              <div class="text-2xl font-bold text-fuchsia-300">{{ overview.gift_stats.total_gifted?.toLocaleString() ?? 'N/A' }}</div>
+              <div class="text-xs text-zinc-400 mb-1">{{ t('analytics.giftedSubsQuantity') }}</div>
+              <div class="text-2xl font-bold text-fuchsia-300">{{ overview.gift_stats.total_gifted?.toLocaleString() ?? t('common.na') }}</div>
             </div>
             <div class="bg-[#252530] rounded-xl p-4">
-              <div class="text-xs text-zinc-400 mb-1">Top Identified Gifter</div>
-              <div class="text-xl font-bold text-white truncate">{{ overview.gift_stats.top_gifter ?? 'N/A' }}</div>
+              <div class="text-xs text-zinc-400 mb-1">{{ t('analytics.topIdentifiedGifter') }}</div>
+              <div class="text-xl font-bold text-white truncate">{{ overview.gift_stats.top_gifter ?? t('common.na') }}</div>
             </div>
             <div class="bg-[#252530] rounded-xl p-4">
-              <div class="text-xs text-zinc-400 mb-1">Subscriptions / Gift Event</div>
-              <div class="text-2xl font-bold text-purple-300">{{ overview.gift_stats.avg_gift_batch ?? 'N/A' }}</div>
+              <div class="text-xs text-zinc-400 mb-1">{{ t('analytics.subsPerGiftEvent') }}</div>
+              <div class="text-2xl font-bold text-purple-300">{{ overview.gift_stats.avg_gift_batch ?? t('common.na') }}</div>
             </div>
           </div>
-          <p class="text-xs text-zinc-400 mt-3">Top gifter excludes anonymous or unidentified senders; N/A when none can be ranked. Average batch is N/A when no gift events are recorded.</p>
+          <p class="text-xs text-zinc-400 mt-3">{{ t('analytics.giftStatsNote') }}</p>
         </div>
       </div>
     </div>
@@ -350,33 +373,33 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
       <!-- 1. Stream Tag Effectiveness -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white mb-1">Tag Interaction Velocity</h2>
-          <p class="text-xs text-zinc-400 mb-4">Average chat messages per hour by custom stream tag</p>
+          <h2 class="text-lg font-bold text-white mb-1">{{ t('analytics.tagVelocityTitle') }}</h2>
+          <p class="text-xs text-zinc-400 mb-4">{{ t('analytics.tagVelocitySubtitle') }}</p>
           <div class="h-60">
             <Bar :data="tagChartData" :options="baseChartOpts" />
           </div>
         </div>
 
         <div class="lg:col-span-7 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 overflow-x-auto">
-          <h2 class="text-lg font-bold text-white mb-1">Tag & Category Performance Matrix</h2>
-          <p class="text-xs text-zinc-400 mb-4">Multi-table join across stream + stream_tag + tag + event</p>
+          <h2 class="text-lg font-bold text-white mb-1">{{ t('analytics.tagMatrixTitle') }}</h2>
+          <p class="text-xs text-zinc-400 mb-4">{{ t('analytics.tagMatrixSubtitle') }}</p>
           <table class="w-full text-left text-sm">
             <thead>
               <tr class="text-xs text-zinc-400 border-b border-zinc-800">
-                <th class="pb-2.5">Tag</th>
-                <th class="pb-2.5">Streams</th>
-                <th class="pb-2.5">Msgs / Hr</th>
-                <th class="pb-2.5">Total Bits</th>
-                <th class="pb-2.5">Subs Gained</th>
+                <th class="pb-2.5">{{ t('analytics.colTag') }}</th>
+                <th class="pb-2.5">{{ t('analytics.colStreams') }}</th>
+                <th class="pb-2.5">{{ t('analytics.colMsgsPerHr') }}</th>
+                <th class="pb-2.5">{{ t('analytics.colTotalBits') }}</th>
+                <th class="pb-2.5">{{ t('analytics.colSubsGained') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-zinc-800/60">
-              <tr v-for="t in interactions.tag_effectiveness" :key="t.tag_name" class="text-zinc-200">
-                <td class="py-3 font-semibold text-[#A970FF]">#{{ t.tag_name }}</td>
-                <td class="py-3">{{ t.stream_count }}</td>
-                <td class="py-3 font-mono">{{ t.msgs_per_hour.toLocaleString() }}</td>
-                <td class="py-3 text-amber-300 font-mono">{{ t.bits_total.toLocaleString() }}</td>
-                <td class="py-3 text-emerald-400 font-mono">+{{ t.subs_gained }}</td>
+              <tr v-for="row in interactions.tag_effectiveness" :key="row.tag_name" class="text-zinc-200">
+                <td class="py-3 font-semibold text-[#A970FF]">#{{ row.tag_name }}</td>
+                <td class="py-3">{{ row.stream_count }}</td>
+                <td class="py-3 font-mono">{{ row.msgs_per_hour.toLocaleString() }}</td>
+                <td class="py-3 text-amber-300 font-mono">{{ row.bits_total.toLocaleString() }}</td>
+                <td class="py-3 text-emerald-400 font-mono">+{{ row.subs_gained }}</td>
               </tr>
             </tbody>
           </table>
@@ -388,9 +411,9 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-lg font-bold text-white flex items-center gap-2">
-              <Flame class="w-5 h-5 text-amber-400" /> Stream Interaction Highlight Timeline
+              <Flame class="w-5 h-5 text-amber-400" /> {{ t('analytics.timelineTitle') }}
             </h2>
-            <p class="text-xs text-zinc-400">15-minute time-bucketed chat & monetization spikes</p>
+            <p class="text-xs text-zinc-400">{{ t('analytics.timelineSubtitle') }}</p>
           </div>
           <select
             v-model="selectedStreamId"
@@ -412,77 +435,135 @@ const tierPercent = (count) => totalTierSubs.value ? Math.round(count * 100 / to
               v-if="b.highlight_note"
               class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200"
             >
-              <strong>{{ b.minute_label }}</strong> · {{ b.highlight_note }} ({{ b.cheers_bits }} bits)
+              <strong>{{ b.minute_label }}</strong> · {{ b.highlight_note }} ({{ b.cheers_bits }} {{ t('analytics.bitsUnit') }})
             </div>
           </template>
         </div>
       </div>
 
-      <!-- 3. Top Engaged Viewers + 4. MongoDB Behavior Insights -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-7 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
-          <h2 class="text-lg font-bold text-white flex items-center gap-2 mb-4">
-            <Trophy class="w-5 h-5 text-amber-400" /> Top Engaged Viewers Leaderboard
-          </h2>
-          <div class="space-y-2.5">
-            <div
-              v-for="v in interactions.top_viewers"
-              :key="v.user_id"
-              class="p-3.5 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-4"
-            >
-              <div class="flex items-center gap-3">
-                <span class="w-7 h-7 rounded-full bg-[#9146FF]/25 text-[#A970FF] font-bold text-xs flex items-center justify-center">
-                  #{{ v.rank }}
-                </span>
-                <div>
-                  <div class="font-semibold text-sm text-white">{{ v.user_name }}</div>
-                  <div class="text-xs text-zinc-400">
-                    {{ v.messages }} msgs · {{ v.replies_sent }} replies · {{ v.bits_cheered }} bits · {{ v.gifted_subs }} gifts
-                  </div>
+      <!-- 3. Top Engaged Viewers -->
+      <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6">
+        <h2 class="text-lg font-bold text-white flex items-center gap-2 mb-4">
+          <Trophy class="w-5 h-5 text-amber-400" /> {{ t('analytics.leaderboardTitle') }}
+        </h2>
+        <div class="space-y-2.5">
+          <div
+            v-for="v in interactions.top_viewers"
+            :key="v.user_id"
+            class="p-3.5 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-4"
+          >
+            <div class="flex items-center gap-3">
+              <span class="w-7 h-7 rounded-full bg-[#9146FF]/25 text-[#A970FF] font-bold text-xs flex items-center justify-center">
+                #{{ v.rank }}
+              </span>
+              <div>
+                <div class="font-semibold text-sm text-white">{{ v.user_name }}</div>
+                <div class="text-xs text-zinc-400">
+                  {{ t('analytics.viewerStatsLine', { messages: v.messages, replies: v.replies_sent, bits: v.bits_cheered, gifts: v.gifted_subs }) }}
                 </div>
               </div>
-              <div class="text-right">
-                <div class="text-lg font-bold text-emerald-400">{{ v.interaction_score }}</div>
-                <div class="text-[10px] uppercase tracking-wider text-zinc-500">Score</div>
-              </div>
+            </div>
+            <div class="text-right">
+              <div class="text-lg font-bold text-emerald-400">{{ v.interaction_score }}</div>
+              <div class="text-[10px] uppercase tracking-wider text-zinc-500">{{ t('analytics.scoreLabel') }}</div>
             </div>
           </div>
         </div>
+      </div>
 
-        <div class="lg:col-span-5 bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-5">
+      <!-- 4. NoSQL Behavior Insights (MongoDB search_logs + thread_view_logs) -->
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-lg font-bold text-white flex items-center gap-2">
-              <Database class="w-4 h-4 text-emerald-400" /> NoSQL Recall Behavior (MongoDB)
+              <Database class="w-5 h-5 text-[#A970FF]" /> {{ t('analytics.behaviorInsightsTitle') }}
             </h2>
-            <p class="text-xs text-zinc-400 mt-0.5">Aggregated from search_logs & thread_view_logs</p>
+            <p class="text-xs text-zinc-400 mt-0.5">{{ t('analytics.behaviorInsightsSubtitle') }}</p>
           </div>
+        </div>
 
-          <div>
-            <h3 class="text-xs uppercase tracking-wider text-zinc-400 mb-2">Trending Search Keywords</h3>
-            <div class="flex flex-wrap gap-2">
-              <span
-                v-for="s in interactions.nosql_behavior.trending_searches"
-                :key="s.keyword"
-                class="px-3 py-1.5 rounded-xl bg-[#252530] border border-zinc-700/70 text-xs text-zinc-100"
-              >
-                "{{ s.keyword }}" <strong class="text-[#A970FF] ml-1">{{ s.search_count }}</strong>
+        <div
+          v-if="!behaviorInsights.mongo_available"
+          class="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200"
+        >
+          {{ t('analytics.mongoUnavailableNotice') }}
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Trending Searches -->
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <Search class="w-4 h-4 text-[#A970FF]" /> {{ t('analytics.trendingSearchesTitle') }}
+              </h3>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {{ t('analytics.trendingSearchesSource') }}
               </span>
+            </div>
+
+            <div v-if="!behaviorInsights.trending_searches.length" class="py-6 text-center text-sm text-zinc-400">
+              {{ t('analytics.trendingSearchesEmpty') }}
+            </div>
+
+            <div v-else class="space-y-2.5">
+              <div
+                v-for="(item, idx) in behaviorInsights.trending_searches"
+                :key="`${item.keyword}-${idx}`"
+                class="p-3 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-3"
+              >
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-6 h-6 rounded-full bg-[#9146FF]/20 text-[#A970FF] font-bold text-xs flex items-center justify-center shrink-0">
+                    #{{ idx + 1 }}
+                  </span>
+                  <span class="text-sm font-semibold text-white truncate">{{ item.keyword }}</span>
+                </div>
+                <span class="text-xs font-mono px-2.5 py-1 rounded-full bg-[#181820] border border-zinc-700 text-purple-200 shrink-0">
+                  {{ t('analytics.searchCountUnit', { count: item.count.toLocaleString() }) }}
+                </span>
+              </div>
             </div>
           </div>
 
-          <div>
-            <h3 class="text-xs uppercase tracking-wider text-zinc-400 mb-2">Most Viewed Conversation Threads</h3>
-            <div class="space-y-2">
+          <!-- Hot Threads -->
+          <div class="bg-[#1C1C24] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <MessageSquareText class="w-4 h-4 text-amber-400" /> {{ t('analytics.hotThreadsTitle') }}
+              </h3>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {{ t('analytics.hotThreadsSource') }}
+              </span>
+            </div>
+
+            <div v-if="!behaviorInsights.hot_threads.length" class="py-6 text-center text-sm text-zinc-400">
+              {{ t('analytics.hotThreadsEmpty') }}
+            </div>
+
+            <div v-else class="space-y-2.5">
               <div
-                v-for="th in interactions.nosql_behavior.hot_threads"
-                :key="th.root_event_id"
-                class="p-3 rounded-xl bg-[#252530] border border-zinc-800 flex items-center justify-between gap-2"
+                v-for="(thread, idx) in behaviorInsights.hot_threads"
+                :key="`${thread.root_event_id}-${idx}`"
+                class="p-3.5 rounded-xl bg-[#252530] border border-zinc-800 flex items-start justify-between gap-3"
               >
-                <div class="min-w-0">
-                  <div class="text-xs font-semibold text-[#A970FF]">{{ th.author_name }}</div>
-                  <p class="text-xs text-zinc-200 truncate">{{ th.preview }}</p>
+                <div class="min-w-0 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="font-mono font-semibold text-[#A970FF]">
+                      {{ t('analytics.threadIdLabel', { id: thread.root_event_id }) }}
+                    </span>
+                    <span v-if="thread.author" class="text-zinc-400">@{{ thread.author }}</span>
+                  </div>
+                  <p class="text-sm text-zinc-200 line-clamp-2 break-words">
+                    {{ thread.message || t('analytics.threadNoPreview') }}
+                  </p>
                 </div>
-                <span class="text-xs font-bold text-emerald-400 shrink-0">{{ th.view_count }} views</span>
+                <div class="text-right shrink-0 space-y-1">
+                  <div class="text-xs font-mono px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-200">
+                    {{ t('analytics.threadViewsUnit', { count: thread.view_count.toLocaleString() }) }}
+                  </div>
+                  <div v-if="thread.unique_viewers !== null" class="text-[11px] text-zinc-400">
+                    {{ t('analytics.threadUniqueViewers', { count: thread.unique_viewers.toLocaleString() }) }}
+                  </div>
+                </div>
               </div>
             </div>
           </div>

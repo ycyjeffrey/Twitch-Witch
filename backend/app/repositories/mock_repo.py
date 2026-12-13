@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from copy import deepcopy
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from functools import wraps
 from threading import RLock
 from typing import Any
@@ -25,6 +25,29 @@ def iso(value: datetime) -> str:
 def instant(value: str | datetime) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
+TIER_LABELS = {"1000": "Tier 1", "2000": "Tier 2", "3000": "Tier 3"}
+
+
+def tier_label(code: str | None) -> str | None:
+    return TIER_LABELS.get(code) if code is not None else None
+
+
+def format_sub_summary(tier: str | None) -> str:
+    label = tier_label(tier)
+    return f"Subscribed at {label}" if label else (f"Subscribed at Tier {tier}" if tier else "Subscribed at Unknown tier")
+
+
+def format_sub_end_summary(tier: str | None) -> str:
+    label = tier_label(tier)
+    return f"Subscription ended ({label})" if label else "Subscription ended"
+
+
+def format_gift_summary(total: int | None, tier: str | None) -> str:
+    label = tier_label(tier)
+    noun = "subscription" if total == 1 else "subscriptions"
+    return f"Gifted {total} {label} {noun}" if label else f"Gifted {total} {noun}"
 
 
 def locked(method):
@@ -108,7 +131,6 @@ class MockRepository:
             ("ev_follow_1", "follow", "u_viewer1", "u_shroud", timedelta(days=6), {}),
             ("ev_follow_2", "follow", "u_gamer99", "u_shroud", timedelta(minutes=30), {}),
             ("ev_follow_3", "follow", "u_chatfan", "u_pokimane", timedelta(minutes=25), {}),
-            ("ev_unfollow_1", "unfollow", "u_nightowl", "u_shroud", timedelta(days=1), {}),
             ("ev_sub_1", "sub", "u_viewer1", "u_shroud", timedelta(days=2), {"tier": "1000"}),
             ("ev_sub_2", "sub", "u_subking", "u_shroud", timedelta(minutes=20), {"tier": "3000"}),
             ("ev_sub_end_1", "sub_end", "u_nightowl", "u_shroud", timedelta(days=1), {"tier": "1000"}),
@@ -123,14 +145,55 @@ class MockRepository:
             stream = self._stream_at(broadcaster, occurred)
             summary = {
                 "follow": "Started following the channel",
-                "unfollow": "Stopped following the channel",
-                "sub": f"Subscribed at tier {details.get('tier')}",
-                "sub_end": "Subscription ended",
-                "gifting_sub": f"Gifted {details.get('gift_total')} subscriptions",
+                "sub": format_sub_summary(details.get("tier")),
+                "sub_end": format_sub_end_summary(details.get("tier")),
+                "gifting_sub": format_gift_summary(details.get("gift_total"), details.get("tier")),
                 "cheer": f"Cheered {details.get('bits')} Bits: Amazing play!",
             }[kind]
             event = self._new_event(event_id, kind, user, broadcaster, summary, occurred, stream)
             event.update(details)
+        self.follower_daily_changes: list[dict[str, Any]] = [
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": (now - timedelta(days=6)).date().isoformat(),
+                "follower_user_id": "u_viewer1",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(days=6)),
+                "detected_at": iso(now - timedelta(days=6)),
+            },
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": now.date().isoformat(),
+                "follower_user_id": "u_gamer99",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(minutes=30)),
+                "detected_at": iso(now - timedelta(minutes=30)),
+            },
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": (now - timedelta(days=1)).date().isoformat(),
+                "follower_user_id": "u_nightowl",
+                "change_type": "unfollowed",
+                "followed_at": None,
+                "detected_at": iso(now - timedelta(days=1)),
+            },
+            {
+                "broadcaster_id": "u_pokimane",
+                "sync_date": now.date().isoformat(),
+                "follower_user_id": "u_chatfan",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(minutes=25)),
+                "detected_at": iso(now - timedelta(minutes=25)),
+            },
+            {
+                "broadcaster_id": "u_shroud",
+                "sync_date": (now - timedelta(days=10)).date().isoformat(),
+                "follower_user_id": "u_subking",
+                "change_type": "followed",
+                "followed_at": iso(now - timedelta(days=10)),
+                "detected_at": iso(now - timedelta(days=10)),
+            },
+        ]
         self._collections = {
             ("u_viewer1", "ev_msg_1"): {"user_id": "u_viewer1", "event_id": "ev_msg_1", "status": "in_collection", "collected_at": iso(now - timedelta(minutes=7))},
             ("u_viewer1", "ev_cheer_1"): {"user_id": "u_viewer1", "event_id": "ev_cheer_1", "status": "in_collection", "collected_at": iso(now - timedelta(minutes=6))},
@@ -143,6 +206,7 @@ class MockRepository:
         }
         self._search_logs: list[dict[str, Any]] = []
         self._thread_view_logs: list[dict[str, Any]] = []
+        self._broadcaster_tokens: dict[str, dict[str, Any]] = {}
         self._notifications: dict[str, dict[str, str | None]] = {}
 
     def _require_user(self, user_id: str, broadcaster: bool = False) -> dict[str, Any]:
@@ -176,7 +240,7 @@ class MockRepository:
             "broadcaster_id": broadcaster_id, "broadcaster_name": self._users[broadcaster_id]["user_name"],
             "summary": summary, "occurred_at": iso(occurred), "is_anonymous": user_id is None,
             "bits": None, "tier": None, "gift_total": None, "stream_id": stream_id,
-            "event_source": "system" if kind == "unfollow" else "eventsub",
+            "event_source": "eventsub",
         }
         self._events[event_id] = event
         return event
@@ -336,6 +400,99 @@ class MockRepository:
         return {"profile_image_url": None, **existing}
 
     @locked
+    def upsert_broadcaster_token(
+        self,
+        broadcaster_id: str,
+        access_token_enc: str,
+        refresh_token_enc: str,
+        granted_scopes: list[str],
+        expires_at,
+        status: str = "active",
+    ):
+        self._require_user(broadcaster_id)
+        now = utcnow()
+        existing = self._broadcaster_tokens.get(broadcaster_id)
+        record = {
+            "broadcaster_id": broadcaster_id,
+            "access_token_enc": access_token_enc,
+            "refresh_token_enc": refresh_token_enc,
+            "granted_scopes": list(granted_scopes),
+            "expires_at": expires_at,
+            "status": status,
+            "created_at": existing["created_at"] if existing else now,
+            "updated_at": now,
+        }
+        self._broadcaster_tokens[broadcaster_id] = record
+        return dict(record)
+
+    @locked
+    def get_broadcaster_token(self, broadcaster_id: str):
+        record = self._broadcaster_tokens.get(broadcaster_id)
+        return dict(record) if record else None
+
+    @locked
+    def delete_broadcaster_token(self, broadcaster_id: str) -> bool:
+        return self._broadcaster_tokens.pop(broadcaster_id, None) is not None
+
+    @locked
+    def mark_broadcaster_token_status(
+        self, broadcaster_id: str, status: str, expected_refresh_token_enc: str | None = None
+    ):
+        record = self._broadcaster_tokens.get(broadcaster_id)
+        if not record:
+            return None
+        if expected_refresh_token_enc is not None and record["refresh_token_enc"] != expected_refresh_token_enc:
+            return None
+        record["status"] = status
+        record["updated_at"] = utcnow()
+        return dict(record)
+
+    @locked
+    def admin_broadcasters(self):
+        event_counts = Counter()
+        message_counts = Counter()
+        last_event: dict[str, datetime] = {}
+        for event in self._events.values():
+            bc = event["broadcaster_id"]
+            if event["event_type"] == "message":
+                message_counts[bc] += 1
+            else:
+                event_counts[bc] += 1
+            ts = instant(event["occurred_at"])
+            if bc not in last_event or ts > last_event[bc]:
+                last_event[bc] = ts
+
+        stream_counts = Counter(stream["broadcaster_id"] for stream in self._streams.values())
+        rows = []
+        for user in self._users.values():
+            if not user.get("is_broadcaster"):
+                continue
+            uid = user["user_id"]
+            tok = self._broadcaster_tokens.get(uid)
+            rows.append({
+                "user_id": uid,
+                "user_login": user["user_login"],
+                "user_name": user["user_name"],
+                "profile_image_url": user.get("profile_image_url"),
+                "token_status": tok["status"] if tok else "missing",
+                "token_expires_at": tok["expires_at"] if tok else None,
+                "granted_scopes": list(tok["granted_scopes"]) if tok else [],
+                "total_events": event_counts[uid],
+                "total_messages": message_counts[uid],
+                "total_streams": stream_counts[uid],
+                "last_event_at": last_event.get(uid),
+            })
+        rows.sort(
+            key=lambda r: (
+                0 if r["last_event_at"] is not None else 1,
+                -(r["last_event_at"].timestamp()) if r["last_event_at"] is not None else 0.0,
+                r["user_name"].lower(),
+                r["user_id"],
+            )
+        )
+        return rows
+
+    @locked
     def messages(self, keyword=None, broadcaster_id=None, chatter_id=None, start_date=None,
                  end_date=None, viewer_user_id=None, limit=30, offset=0):
         self._validate_scope(broadcaster_id, viewer_user_id, chatter_id)
@@ -406,8 +563,22 @@ class MockRepository:
         history = [
             event for event in self._events.values()
             if (event["user_id"], event["broadcaster_id"]) in relations
-            and event["event_type"] in ("follow", "unfollow")
+            and event["event_type"] == "follow"
         ]
+        for row in self.follower_daily_changes:
+            if (
+                (row["follower_user_id"], row["broadcaster_id"]) in relations
+                and row["change_type"] in ("followed", "unfollowed")
+            ):
+                history.append({
+                    "event_id": f"fchg:{row['sync_date']}:{row['follower_user_id']}:{row['change_type']}",
+                    "user_id": row["follower_user_id"],
+                    "broadcaster_id": row["broadcaster_id"],
+                    "event_type": "follow" if row["change_type"] == "followed" else "unfollow",
+                    "occurred_at": (row["followed_at"] or row["detected_at"])
+                    if row["change_type"] == "followed"
+                    else row["detected_at"],
+                })
         subs = sum(item["event_type"] == "sub" for item in items)
         statistics = {
             "follow_days": follow_days(history, utcnow(), start, end),
@@ -605,7 +776,7 @@ class MockRepository:
     def _metrics(events, previous):
         def counts(items):
             return {
-                "total_events": len(items),
+                "total_events": sum(item["event_type"] != "message" for item in items),
                 "messages": sum(item["event_type"] == "message" for item in items),
                 "followers": sum(item["event_type"] == "follow" for item in items),
                 "total_subscriptions": sum(item["event_type"] == "sub" for item in items),
@@ -631,20 +802,102 @@ class MockRepository:
     @locked
     def dashboard(self, broadcaster_id, period="7d"):
         events, previous, start, days = self._period_events(broadcaster_id, period)
+        non_message_events = [event for event in events if event["event_type"] != "message"]
+        by_type = {
+            kind: self._activity([event for event in events if event["event_type"] == kind], start, days)
+            for kind in ("message", "follow", "sub", "sub_end", "gifting_sub", "cheer")
+        }
         return {
             "broadcaster_id": broadcaster_id, "period": period,
             "metrics": self._metrics(events, previous),
-            "event_activity": self._activity(events, start, days),
-            "recent_events": self._newest(events)[:10],
+            "event_activity": self._activity(non_message_events, start, days),
+            "event_activity_by_type": by_type,
+            "recent_events": self._newest(non_message_events)[:10],
         }
 
     @locked
     def follower_changes(self, broadcaster_id, period="7d"):
-        events, _, _, _ = self._period_events(broadcaster_id, period)
-        new = self._newest([event for event in events if event["event_type"] == "follow"])
-        lost = self._newest([event for event in events if event["event_type"] == "unfollow"])
-        return {"broadcaster_id": broadcaster_id, "period": period,
-                "new_followers": new, "lost_followers": lost, "net_change": len(new) - len(lost)}
+        self._require_user(broadcaster_id, broadcaster=True)
+        days = int(period[:-1])
+        today = utcnow().date()
+        start_date = today - timedelta(days=days - 1)
+        matching = [
+            row for row in self.follower_daily_changes
+            if row["broadcaster_id"] == broadcaster_id
+            and start_date <= date.fromisoformat(row["sync_date"]) <= today
+        ]
+        matching.sort(
+            key=lambda row: (row["sync_date"], row["detected_at"], row["follower_user_id"]),
+            reverse=True,
+        )
+
+        def to_entry(row):
+            uid = row["follower_user_id"]
+            user = self._users.get(uid)
+            return {
+                "event_id": f"fchg:{row['sync_date']}:{uid}:{row['change_type']}",
+                "user_id": uid,
+                "user_name": user["user_name"] if user else uid,
+                "occurred_at": (row["followed_at"] or row["detected_at"])
+                if row["change_type"] == "followed"
+                else row["detected_at"],
+            }
+
+        new = [to_entry(row) for row in matching if row["change_type"] == "followed"]
+        lost = [to_entry(row) for row in matching if row["change_type"] == "unfollowed"]
+        return {
+            "broadcaster_id": broadcaster_id,
+            "period": period,
+            "new_followers": new,
+            "lost_followers": lost,
+            "net_change": len(new) - len(lost),
+        }
+
+    @locked
+    def sync_followers(self, broadcaster_id: str | None = None):
+        today_str = utcnow().date().isoformat()
+        if broadcaster_id is not None:
+            user = self._users.get(broadcaster_id)
+            broadcaster_ids = [broadcaster_id] if (user and user.get("is_broadcaster")) else []
+        else:
+            broadcaster_ids = sorted(
+                uid for uid, user in self._users.items() if user.get("is_broadcaster")
+            )
+
+        results = []
+        for bid in broadcaster_ids:
+            changes = [row for row in self.follower_daily_changes if row["broadcaster_id"] == bid]
+            gained_today = sum(
+                1 for row in changes
+                if row["sync_date"] == today_str and row["change_type"] == "followed"
+            )
+            lost_today = sum(
+                1 for row in changes
+                if row["sync_date"] == today_str and row["change_type"] == "unfollowed"
+            )
+            active_followers = {
+                row["follower_user_id"] for row in changes if row["change_type"] == "followed"
+            }
+            for row in changes:
+                if row["change_type"] == "unfollowed":
+                    active_followers.discard(row["follower_user_id"])
+            results.append({
+                "broadcaster_id": bid,
+                "status": "completed",
+                "is_baseline": False,
+                "follower_count": len(active_followers),
+                "gained_count": gained_today,
+                "lost_count": lost_today,
+                "error": None,
+            })
+
+        return {
+            "sync_date": today_str,
+            "total_broadcasters": len(results),
+            "succeeded": len(results),
+            "failed": 0,
+            "results": results,
+        }
 
     @locked
     def overview(self, broadcaster_id, period="7d"):
@@ -694,7 +947,8 @@ class MockRepository:
             items = [event for event in events if instant(event["occurred_at"]).date() == day]
             return {
                 "messages": sum(item["event_type"] == "message" for item in items),
-                "events": len(items), "bits": sum(item["bits"] or 0 for item in items),
+                "events": sum(item["event_type"] != "message" for item in items),
+                "bits": sum(item["bits"] or 0 for item in items),
                 "subscriptions": sum(item["event_type"] == "sub" for item in items),
                 "follows": sum(item["event_type"] == "follow" for item in items),
             }
@@ -907,7 +1161,7 @@ class MockRepository:
             return {"status": "accepted", "duplicate": False, "event_id": None, "stream_id": stream_id}
         mapping = {
             "channel.chat.message": "message", "channel.follow": "follow", "channel.subscribe": "sub",
-            "channel.subscription.gift": "gifting_sub", "channel.cheer": "cheer",
+            "channel.subscription.end": "sub_end", "channel.subscription.gift": "gifting_sub", "channel.cheer": "cheer",
         }
         kind = mapping.get(subscription_type)
         if not kind:
@@ -973,11 +1227,17 @@ class MockRepository:
                 summary += f": {text}" if text else ""
         else:
             summary = "Started following the channel" if kind == "follow" else "Subscribed to the channel"
-        if kind in ("sub", "gifting_sub"):
+        if kind in ("sub", "sub_end", "gifting_sub"):
             tier = event.get("tier", "1000")
             if tier not in ("1000", "2000", "3000"):
                 raise RepositoryError(400, "Invalid subscription tier")
             details["tier"] = tier
+            if kind == "sub":
+                summary = format_sub_summary(tier)
+            elif kind == "sub_end":
+                summary = format_sub_end_summary(tier)
+            else:
+                summary = format_gift_summary(details["gift_total"], tier)
         # Validate the entire payload before mutating users, events, or the dedup index.
         if user_id and user_id not in self._users:
             self._users[user_id] = {

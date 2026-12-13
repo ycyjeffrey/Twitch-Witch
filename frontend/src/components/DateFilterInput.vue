@@ -1,6 +1,9 @@
 <script setup>
 import { ref } from 'vue'
 import { Calendar } from 'lucide-vue-next'
+import { useI18n } from '../composables/useI18n'
+
+const { t } = useI18n()
 
 defineProps({
   id: {
@@ -43,13 +46,13 @@ function clearDate() {
           class="text-[11px] text-zinc-400 hover:text-white transition cursor-pointer"
           @click="clearDate"
         >
-          Clear
+          {{ t('common.clear') }}
         </button>
         <button
           type="button"
           class="text-zinc-400 hover:text-[#A970FF] transition cursor-pointer"
-          :title="`Pick ${label.toLowerCase()}`"
-          :aria-label="`Open ${label.toLowerCase()} calendar picker`"
+          :title="t('components.dateFilter.pickTitle', { label: label.toLowerCase() })"
+          :aria-label="t('components.dateFilter.openCalendarAria', { label: label.toLowerCase() })"
           @click="openPicker"
         >
           <Calendar class="w-3.5 h-3.5" />
